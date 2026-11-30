@@ -168,6 +168,32 @@ describe("CommandPalette reaches every page the person may open", () => {
     await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
     expect(nav.push).toHaveBeenCalledWith("/acme/projects/ED");
   });
+
+  it("does not open a result for an older query when Enter comes before the new search", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const q = new URL(url, "http://x").searchParams.get("q");
+        return {
+          ok: true,
+          json: async () => [{ id: q, type: "project", name: `Hit for ${q}`, url: `/acme/projects/${q}` }],
+        };
+      }),
+    );
+    await openPalette("OWNER");
+    type("zq");
+    await screen.findByText("Hit for zq");
+    // Type more and press Enter at once: the "zq" row is still on screen, but it
+    // answers the old text, so Enter must not open it.
+    type("zqx");
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    expect(nav.push).not.toHaveBeenCalled();
+    // Once the new search lands, Enter opens its first result.
+    await screen.findByText("Hit for zqx");
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
+    expect(nav.push).toHaveBeenCalledWith("/acme/projects/zqx");
+  });
 });
 
 describe("CommandPalette offers only the actions the person may use", () => {

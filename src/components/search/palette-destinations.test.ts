@@ -140,7 +140,7 @@ describe("rankPageMatches", () => {
     names.map((label) => ({ key: label, label, group: "goto", icon: Blocks, href: `/${label}` }));
 
   it("matches nothing for a fragment from the middle of a word", () => {
-    // On a substring match these hit Feedback, Partners/Contracts, Runtime Config.
+    // On the old substring match, "ed" hit Feedback and "art" hit CRM › Partners.
     expect(ranked("ed")).toEqual([]);
     expect(ranked("art")).toEqual([]);
   });
@@ -154,6 +154,21 @@ describe("rankPageMatches", () => {
     expect(ranked("api keys")).toEqual(["Settings › API Keys"]);
     expect(ranked("keys SETTINGS")).toEqual(["Settings › API Keys"]);
     expect(ranked("ai model")).toEqual(["Settings › AI / Model"]);
+  });
+
+  it("splits on symbols as well as spaces, so a name's own punctuation can be typed", () => {
+    expect(ranked("ai/model")).toEqual(["Settings › AI / Model"]);
+    expect(ranked("roles&access")).toEqual(["Settings › Roles & Access"]);
+  });
+
+  it("matches nothing when a typed symbol is not in the name", () => {
+    // These split down to "c" and "me"; without the symbol check "c++" would put
+    // CRM › Contacts on top, and "@me" Meetings.
+    expect(ranked("c++")).toEqual([]);
+    expect(ranked("c#")).toEqual([]);
+    expect(ranked("@me")).toEqual([]);
+    expect(ranked("+++")).toEqual([]);
+    expect(ranked("c")).not.toEqual([]);
   });
 
   it("ranks an exact name first, then a name that starts with the text", () => {

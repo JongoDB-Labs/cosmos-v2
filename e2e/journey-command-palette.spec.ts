@@ -104,11 +104,13 @@ test.describe("journey — command palette", () => {
       timeout: 10_000,
     });
     await expect(page.getByText("Pages", { exact: true })).toHaveCount(0);
+    // The seeded project (key TEST) is the top row, so Enter must open it.
+    await expect(page.getByRole("option").first()).toContainText(/Test Project/i);
 
     await input.press("Enter");
     await page.waitForURL((u) => u.pathname !== `/${ORG}`, { timeout: 10_000 });
     const path = new URL(page.url()).pathname;
     expect(path).not.toBe(`/${ORG}/projects`);
-    expect(path.startsWith(`/${ORG}/`)).toBe(true);
+    expect(path).toMatch(new RegExp(`^/${ORG}/projects/TEST(/|$)`));
   });
 });

@@ -101,9 +101,9 @@ export function paletteDestinations({
  * Pages group uses the stricter `rankPageMatches` instead.
  */
 export function matchesWords(label: string, query: string): boolean {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const typed = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const hay = label.toLowerCase();
-  return words.every((w) => hay.includes(w));
+  return typed.every((w) => hay.includes(w));
 }
 
 /** Lowercase words of a text, split on anything that is not a letter or digit. */
@@ -127,8 +127,14 @@ export function rankPageMatches(
   const q = words(query);
   if (q.length === 0) return [];
   const typed = q.join(" ");
+  // Symbols typed must be in the name too, so "c++" or "#5" (which split down
+  // to "c" and "5") don't put an unrelated page on top, while "ai/model" still
+  // finds "AI / Model".
+  const symbols = [...new Set(query.toLowerCase().replace(/[\p{L}\p{N}\s]+/gu, ""))];
 
   const rank = (label: string): number | null => {
+    const lower = label.toLowerCase();
+    if (!symbols.every((c) => lower.includes(c))) return null;
     const all = words(label);
     if (!q.every((w) => all.some((lw) => lw.startsWith(w)))) return null;
     const segments = label.split("›");

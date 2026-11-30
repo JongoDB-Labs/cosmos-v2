@@ -120,6 +120,9 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
+  // The query `results` answer. Until the next search lands (300 ms debounce +
+  // fetch), the rows on screen answer an older query.
+  const [resultsFor, setResultsFor] = useState("");
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("search");
   const [projects, setProjects] = useState<PaletteProject[]>([]);
@@ -231,6 +234,7 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
         if (!cancelled && res.ok) {
           const data: SearchResult[] = await res.json();
           setResults(data);
+          setResultsFor(query);
         }
       } catch {
         // Silently fail
@@ -245,6 +249,10 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
     };
   }, [query, currentOrg, mode]);
   /* eslint-enable react-hooks/set-state-in-effect */
+
+  // Rows from an older query stay visible (no flicker while typing) but can't be
+  // picked, so a quick Enter never opens a result for text you've since changed.
+  const resultsStale = resultsFor !== query;
 
   const handleSelect = useCallback(
     (result: SearchResult) => {
@@ -572,6 +580,7 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
                     <CommandItem
                       key={result.id}
                       value={`${result.type}-${result.id}`}
+                      disabled={resultsStale}
                       onSelect={() => handleSelect(result)}
                     >
                       {typeIcons[result.type]}
