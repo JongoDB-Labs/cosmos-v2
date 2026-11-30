@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.567.3",
+    date: "2026-11-30",
+    title: "Lists stay on screen when a refresh fails",
+    highlights: [
+      {
+        kind: "fix",
+        text: "If a background refresh fails (for example while the server restarts), Work Items, Goals and its Objectives panel, Milestones and the Sprint Planning Capacity tab now keep what you were looking at, with a \"Couldn't refresh\" notice, instead of replacing it with an error. The notice clears on the next good refresh. Boards already worked this way.",
+      },
+      {
+        kind: "fix",
+        text: "When Notes, the CRM pipeline or the Capacity tab can't load at all, the error now has a \"Try again\" button.",
+      },
+    ],
+  },
+  {
     version: "2.566.0",
     date: "2026-11-30",
     title: "The assistant stays on top, stays put, and can be minimized",

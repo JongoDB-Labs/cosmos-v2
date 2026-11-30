@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { vi } from "vitest";
-import { describeRefreshError } from "@/components/boards/shared/refresh-error-kit";
+import { describeRefreshError } from "@/hooks/refresh-error-kit";
 
 if (!("ResizeObserver" in globalThis)) {
   globalThis.ResizeObserver = class {

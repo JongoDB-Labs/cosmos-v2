@@ -8,6 +8,9 @@ import { cn } from "@/lib/utils";
 import { jsonFetch, FetchError } from "@/lib/query/json-fetcher";
 import { useOrgQueryKey } from "@/lib/query/keys";
 import { useWorkItemRealtime } from "@/hooks/use-work-item-realtime";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
+import { statusOf } from "@/lib/query/load-state";
 import { DataTable } from "@/components/ui/data-table";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -380,14 +383,7 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
   };
   const qs = searchQs(page, pageSize);
   const resultsKey = useOrgQueryKey("issues", "search", qs);
-  const {
-    data: results,
-    isLoading,
-    isError,
-    isFetching,
-    refetch,
-    error: resultsError,
-  } = useQuery({
+  const resultsQuery = useQuery({
     queryKey: resultsKey,
     queryFn: () =>
       jsonFetch<SearchResponse>(`/api/v1/orgs/${orgId}/work-items/search?${qs}`),
@@ -395,6 +391,26 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
     // Wait for the flag, so a CQL org doesn't first run the legacy search.
     enabled: !cqlSchema.isLoading,
   });
+  const {
+    data: results,
+    isLoading,
+    isFetching,
+    refetch,
+    error: resultsError,
+  } = resultsQuery;
+  // Fatal vs stale (lib/query/load-state.ts): a failed BACKGROUND refresh (a
+  // realtime event, the refetch after an edit) keeps the loaded rows and shows a
+  // toast; only a search that never loaded, or a 401/403 — or a 404, the saved
+  // filter being run is gone or hidden — replaces the table with LoadError.
+  // React Query only shows placeholder (previous-query) rows while the new
+  // query is pending, so a NEW search whose first fetch fails has no data and is
+  // fatal: the old query's rows are never passed off as this one's.
+  const load = useLoadState([{ queryKey: resultsKey, query: resultsQuery, notFoundIsAccess: true }]);
+  // A 400 is the query's fault, not the network's: it can't run, so even rows
+  // loaded earlier for it are not shown as its answer.
+  const rejected400 = statusOf(resultsError) === 400;
+  const resultsFatal = load.fatal || rejected400;
+  useRefreshFailedNotice(load.refreshFailed && !rejected400, load.noticeKey);
 
   // Live updates: re-run the current cross-project search whenever ANY project's
   // work items change (FR: "issue updates without manual refresh"). keepPrevious
@@ -1110,7 +1126,7 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
   const archivedOnly = cqlOn ? hasClause(cqlQuery, ARCHIVED_ONLY) : filters.showArchived;
   const filtering = cqlOn ? cqlText.trim() !== "" || runById : activeCount > 0;
   // A query the server refused (400) is the query's fault, not the network's.
-  const queryRejected = cqlOn && resultsError instanceof FetchError && resultsError.status === 400;
+  const queryRejected = cqlOn && rejected400;
   // The project the view is pinned to, if exactly one: new work items and boards default to it.
   const pinnedProject = cqlOn
     ? cqlFilter?.projectIds?.length === 1
@@ -1362,7 +1378,7 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
           change it. So: always rendered; only the COUNT waits for an answer. */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
         <span>
-          {isError || isLoading || cqlSchema.isLoading ? null : (
+          {resultsFatal || isLoading || cqlSchema.isLoading ? null : (
             <>
               {total.toLocaleString()} work item{total === 1 ? "" : "s"}
               {isFetching && <span className="ml-2 opacity-70">updating…</span>}
@@ -1386,7 +1402,10 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
           )}
         </div>
       </div>
-      {isError ? (
+      {resultsFatal && load.fetching ? (
+        // "Try again" in flight: the skeleton, so it can't be clicked twice.
+        <TableSkeleton />
+      ) : resultsFatal ? (
         <LoadError
           title="Couldn't load work items"
           description={

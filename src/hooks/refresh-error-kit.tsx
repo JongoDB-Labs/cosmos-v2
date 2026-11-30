@@ -1,12 +1,13 @@
-// Test helper (not a test file): the shared cases every React Query board view
-// runs for "a failed background refresh keeps the loaded board". Each view's
+// Test helper (not a test file): the shared cases every React Query view (boards,
+// Issues, milestones, goals, capacity...) runs for "a failed background refresh
+// keeps the loaded data". Each view's
 // `*.refresh-error.test.tsx` mocks what that view needs and calls
-// describeRefreshError. See board-load-state.ts for the rule under test.
+// describeRefreshError. See lib/query/load-state.ts for the rule under test.
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
-import { REFRESH_FAILED_MESSAGE } from "./use-refresh-failed-notice";
+import { REFRESH_FAILED_MESSAGE, resetRefreshFailedNoticeForTests } from "@/hooks/use-refresh-failed-notice";
 
 export interface RefreshErrorCase {
   name: string;
@@ -26,11 +27,12 @@ const ok = (body: unknown) => new Response(JSON.stringify({ data: body }), { sta
 const fail = (status: number) => new Response(JSON.stringify({ error: `HTTP ${status}` }), { status });
 
 export function describeRefreshError(c: RefreshErrorCase) {
-  describe(`${c.name}: a failed background refresh keeps the loaded board`, () => {
+  describe(`${c.name}: a failed background refresh keeps the loaded data`, () => {
     const failing: Record<string, number> = {};
 
     beforeEach(() => {
       for (const k of Object.keys(failing)) delete failing[k];
+      resetRefreshFailedNoticeForTests();
       c.toasts.warning.mockClear();
       c.toasts.dismiss.mockClear();
       vi.stubGlobal(
@@ -60,7 +62,7 @@ export function describeRefreshError(c: RefreshErrorCase) {
     const tryAgain = () => screen.queryByRole("button", { name: "Try again" });
 
     for (const read of Object.keys(c.reads)) {
-      it(`keeps the board when the ${read} refresh fails, then clears the notice`, async () => {
+      it(`keeps the data when the ${read} refresh fails, then clears the notice`, async () => {
         const qc = renderView();
         await screen.findAllByText(c.content, {}, { timeout: 5000 });
 
@@ -79,7 +81,7 @@ export function describeRefreshError(c: RefreshErrorCase) {
         expect(c.toasts.warning).toHaveBeenCalledTimes(1);
       });
 
-      it(`a 403 on the ${read} refresh replaces the board with a LoadError`, async () => {
+      it(`a 403 on the ${read} refresh replaces the view with a LoadError`, async () => {
         const qc = renderView();
         await screen.findAllByText(c.content, {}, { timeout: 5000 });
 

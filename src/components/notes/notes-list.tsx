@@ -23,6 +23,7 @@ import {
 import { usePermissions, Permission } from "@/components/providers/permissions-provider";
 import type { Note } from "@/types/models";
 import { fetchErrorOf } from "@/lib/query/json-fetcher";
+import { LoadError } from "@/components/ui/load-error";
 
 interface NotesListProps {
   orgId: string;
@@ -47,6 +48,9 @@ export function NotesList({ orgId }: NotesListProps) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Bumped by "Try again" to re-run the load. This list has no background
+  // refresh (it loads once per mount), so its only error is a first-load one.
+  const [reloadKey, setReloadKey] = useState(0);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<VisibilityFilter>("ALL");
   const [editingNote, setEditingNote] = useState<Note | null | "new">(null);
@@ -78,7 +82,7 @@ export function NotesList({ orgId }: NotesListProps) {
     return () => {
       cancelled = true;
     };
-  }, [orgId]);
+  }, [orgId, reloadKey]);
 
   const filteredNotes = notes.filter((note) => {
     if (filter !== "ALL" && note.visibility !== filter) return false;
@@ -178,12 +182,11 @@ export function NotesList({ orgId }: NotesListProps) {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-center">
-          <p className="text-sm text-destructive mb-2">Failed to load notes</p>
-          <p className="text-xs text-muted-foreground">{error}</p>
-        </div>
-      </div>
+      <LoadError
+        title="Failed to load notes"
+        description={error}
+        onRetry={() => setReloadKey((k) => k + 1)}
+      />
     );
   }
 

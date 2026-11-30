@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describeRefreshError } from "@/components/boards/shared/refresh-error-kit";
+import { describeRefreshError } from "@/hooks/refresh-error-kit";
 
 if (!("ResizeObserver" in globalThis)) {
   globalThis.ResizeObserver = class {
@@ -41,7 +41,7 @@ vi.mock("./action-items", () => ({ ActionItems: () => null }));
 vi.mock("./capacity-panel", () => ({ CapacityPanel: () => null }));
 
 import { CeremonyBoard } from "./ceremony-board";
-import { REFRESH_FAILED_MESSAGE } from "@/components/boards/shared/use-refresh-failed-notice";
+import { REFRESH_FAILED_MESSAGE } from "@/hooks/use-refresh-failed-notice";
 
 const sprint = (id: string, number: number, status: "ACTIVE" | "COMPLETED") => ({
   id, number, name: `Sprint ${number}`, status, intervalKind: "SPRINT",

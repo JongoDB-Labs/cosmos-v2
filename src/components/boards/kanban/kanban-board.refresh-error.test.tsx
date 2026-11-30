@@ -41,7 +41,7 @@ vi.mock("@/hooks/use-work-item-realtime", () => ({
 }));
 
 import { KanbanBoard } from "./kanban-board";
-import { REFRESH_FAILED_MESSAGE } from "@/components/boards/shared/use-refresh-failed-notice";
+import { REFRESH_FAILED_MESSAGE } from "@/hooks/use-refresh-failed-notice";
 
 function board(id: string, column: string) {
   return {

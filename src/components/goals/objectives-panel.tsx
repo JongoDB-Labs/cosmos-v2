@@ -5,6 +5,10 @@ import { useQueries } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Compass, Flag, Plus, Target } from "lucide-react";
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import { useOrgQueryKey } from "@/lib/query/keys";
+import { loadErrorMessage } from "@/lib/query/load-state";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
+import { LoadError } from "@/components/ui/load-error";
 import { useOrgMutation } from "@/lib/query/use-org-mutation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,6 +66,12 @@ export function ObjectivesPanel({
       },
     ],
   });
+
+  const load = useLoadState([
+    { queryKey: objectivesKey, query: objectivesQ },
+    { queryKey: intervalsKey, query: intervalsQ },
+  ]);
+  useRefreshFailedNotice(load.refreshFailed, load.noticeKey);
 
   const objectives = useMemo(() => objectivesQ.data ?? [], [objectivesQ.data]);
   const intervals = useMemo(() => intervalsQ.data ?? [], [intervalsQ.data]);
@@ -184,13 +194,30 @@ export function ObjectivesPanel({
   // intervals don't, so every group would resolve to "Unknown interval" — the
   // same dishonest label this release removes from the activity feed. A panel
   // that can't name the timebox an objective belongs to isn't worth showing.
-  if (objectivesQ.isError || intervalsQ.isError) return null;
+  //
+  // That hide is for access (401/403) only. Any other failure follows the
+  // shared rule (lib/query/load-state.ts): a failed background refresh keeps the
+  // loaded panel and shows the "couldn't refresh" toast; a first load that fails
+  // for another reason says so, with "Try again", rather than vanishing.
+  if (load.fatal && load.accessDenied) return null;
 
-  if (objectivesQ.isLoading || intervalsQ.isLoading) {
+  if (objectivesQ.isLoading || intervalsQ.isLoading || (load.fatal && load.fetching)) {
     return (
       <section className="space-y-2">
         <Skeleton className="h-4 w-32" />
         <Skeleton className="h-16 w-full" />
+      </section>
+    );
+  }
+
+  if (load.fatal) {
+    return (
+      <section className="space-y-2">
+        <LoadError
+          title="Couldn't load objectives"
+          description={loadErrorMessage(load.fatalError)}
+          onRetry={load.retry}
+        />
       </section>
     );
   }

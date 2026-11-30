@@ -1,19 +1,20 @@
 /**
- * When a board's load failure should replace the board, and when it should not.
+ * When a load failure should replace what a view shows, and when it should not.
  *
- * A board view reads a few things it cannot draw without (its CRITICAL reads:
- * the board, its items...). Any of them can fail on a background refresh while
- * the view still holds data from an earlier load. Treating "any error" as
- * "nothing to show" threw a loaded board away whenever one refresh failed.
+ * A view (a board, the Issues list, milestones, goals, capacity...) reads a few
+ * things it cannot draw without: its CRITICAL reads. Any of them can fail on a
+ * background refresh while the view still holds data from an earlier load.
+ * Treating "any error" as "nothing to show" threw loaded data away whenever one
+ * refresh failed.
  *
  * The rule:
- * - FATAL (show LoadError in place of the board) when a read has never loaded,
+ * - FATAL (show LoadError in place of the view) when a read has never loaded,
  *   or when the server says the user may no longer see it: 401/403 on any
- *   critical read, or 404 on a read whose 404 means "hidden or gone" (the board
- *   detail, the ceremony payload, the project's items). An access error wins
+ *   critical read, or 404 on a read whose 404 means "hidden or gone" (a board,
+ *   a ceremony payload, a project's items or milestones). An access error wins
  *   over everything else, and it LATCHES: it stays fatal until that read next
- *   succeeds over the network, so a later 500 cannot bring the old board back.
- * - REFRESH FAILED (keep the board, show a notice) when the last network fetch
+ *   succeeds over the network, so a later 500 cannot bring the old data back.
+ * - REFRESH FAILED (keep the data, show a notice) when the last network fetch
  *   of a read failed for any other reason while it still has data.
  *
  * This decides fatal vs stale only. Each view keeps its own loading predicate.
@@ -33,15 +34,17 @@ export interface CriticalRead {
   notFoundIsAccess?: boolean;
 }
 
-export interface BoardLoadVerdict {
+export interface LoadVerdict {
   fatal: boolean;
   /** The error to describe when fatal (null when the fatal cause is a latch with no current error). */
   fatalError: unknown;
+  /** Fatal because the server refused access (401/403, an access 404, or a latched one), not because nothing loaded yet. */
+  accessDenied: boolean;
   refreshFailed: boolean;
 }
 
 /** The HTTP status a failed read carries (a FetchError's `status`), if any. */
-function statusOf(error: unknown): number | undefined {
+export function statusOf(error: unknown): number | undefined {
   // Read structurally rather than `instanceof FetchError`: tests that mock the
   // json-fetcher module replace the class, and a status is all this needs.
   const status = (error as Partial<FetchError> | null)?.status;
@@ -54,20 +57,22 @@ export function isAccessError(error: unknown, notFoundIsAccess = false): boolean
   return notFoundIsAccess && status === 404;
 }
 
-export function classifyBoardLoad(reads: readonly CriticalRead[]): BoardLoadVerdict {
+export function classifyLoad(reads: readonly CriticalRead[]): LoadVerdict {
   // Access first: a 403 must not hide behind another read's 500.
   for (const r of reads) {
     if (r.accessLatched || isAccessError(r.error, r.notFoundIsAccess)) {
-      return { fatal: true, fatalError: r.error ?? null, refreshFailed: false };
+      return { fatal: true, fatalError: r.error ?? null, accessDenied: true, refreshFailed: false };
     }
   }
   for (const r of reads) {
-    if (r.error && !r.hasData) return { fatal: true, fatalError: r.error, refreshFailed: false };
+    if (r.error && !r.hasData) {
+      return { fatal: true, fatalError: r.error, accessDenied: false, refreshFailed: false };
+    }
   }
   const refreshFailed = reads.some(
     (r) => r.hasData && (r.lastFetchFailed ?? Boolean(r.error)),
   );
-  return { fatal: false, fatalError: null, refreshFailed };
+  return { fatal: false, fatalError: null, accessDenied: false, refreshFailed };
 }
 
 /** What a view remembers about one critical read between fetches. */

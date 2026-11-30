@@ -28,6 +28,7 @@ import { ContactDetailSheet } from "./contact-detail-sheet";
 import { notifyError } from "@/lib/errors/notify";
 import type { CrmContact, OrgMember } from "@/types/models";
 import { fetchErrorOf } from "@/lib/query/json-fetcher";
+import { LoadError } from "@/components/ui/load-error";
 
 interface PipelineBoardProps {
   orgId: string;
@@ -91,6 +92,9 @@ export function PipelineBoard({ orgId }: PipelineBoardProps) {
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Bumped by "Try again" to re-run the load. This list has no background
+  // refresh (it loads once per mount), so its only error is a first-load one.
+  const [reloadKey, setReloadKey] = useState(0);
   const [activeContact, setActiveContact] = useState<CrmContact | null>(null);
   const [detailContact, setDetailContact] = useState<CrmContact | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -138,7 +142,7 @@ export function PipelineBoard({ orgId }: PipelineBoardProps) {
     return () => {
       cancelled = true;
     };
-  }, [basePath]);
+  }, [basePath, reloadKey]);
 
   // Hybrid: mouse uses PointerSensor (5px drag), touch uses TouchSensor
   // with 250ms long-press + 5px tolerance so accidental drags during
@@ -301,14 +305,11 @@ export function PipelineBoard({ orgId }: PipelineBoardProps) {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="text-center">
-          <p className="text-sm text-destructive mb-2">
-            Failed to load pipeline
-          </p>
-          <p className="text-xs text-muted-foreground">{error}</p>
-        </div>
-      </div>
+      <LoadError
+        title="Failed to load pipeline"
+        description={error}
+        onRetry={() => setReloadKey((k) => k + 1)}
+      />
     );
   }
 
