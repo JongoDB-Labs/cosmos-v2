@@ -148,7 +148,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
   // the neutral product's agent instead.
   const brand = useBrand();
   // What the opener wanted asked, when something opened this with a question.
-  const { seed } = useDrawers();
+  const { seed, minimized } = useDrawers();
   const pathname = usePathname();
   const orgSlug = pathname.split("/")[1] ?? "";
   const [showSettings, setShowSettings] = useState(false);
@@ -879,6 +879,34 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
     window.addEventListener("cosmos:assistant:dictation:start", onStart);
     return () => window.removeEventListener("cosmos:assistant:dictation:start", onStart);
   }, [dictation]);
+
+  // Minimized to the side tab: the panel stays mounted (so the conversation,
+  // draft and a streaming reply survive), but a hidden panel must not keep the
+  // microphone open.
+  useEffect(() => {
+    if (minimized && dictation.listening) dictation.stop();
+  }, [minimized, dictation]);
+
+  // Minimizing also closes an open @-list. The list listens for keys on the
+  // window, so a hidden one would otherwise keep taking Enter and the arrows
+  // (Enter would insert a mention into the hidden draft). Cleared during
+  // render, on the change itself, rather than in an effect.
+  const [wasMinimized, setWasMinimized] = useState(minimized);
+  if (minimized !== wasMinimized) {
+    setWasMinimized(minimized);
+    if (minimized) setMentionState(null);
+  }
+
+  // Restored: `display:none` dropped the message list's scroll position, so
+  // pin it to the end again if the user was following the conversation.
+  useEffect(() => {
+    if (minimized) return;
+    const id = requestAnimationFrame(() => {
+      const el = scrollContainerRef.current;
+      if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    return () => cancelAnimationFrame(id);
+  }, [minimized]);
 
   // Tell the wake-word provider when the chat mic is live so the two listeners
   // never fight over the microphone (reference: okr-dashboard's chatOpen gate).

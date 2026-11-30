@@ -49,13 +49,43 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.566.0",
+    version: "2.567.0",
     date: "2026-11-30",
     title: "The assistant knows what you have open",
     highlights: [
       {
         kind: "feature",
         text: "The assistant now knows which project, board and work item you have open, and the board's filters (assignee, status, type and label), so \"move this to Done\" or \"what's blocking these?\" just work. A row above the message box shows what it will use: remove any part with its ×, or turn it off. It only ever uses what you and its own tools can already see, and your search text is never sent.",
+      },
+    ],
+  },
+  {
+    version: "2.566.0",
+    date: "2026-11-30",
+    title: "The assistant stays on top, stays put, and can be minimized",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Full-screen timelines and presentations no longer hide the assistant, and on desktop, toasts and the Preferences save bar no longer slide underneath an open side panel.",
+      },
+      {
+        kind: "fix",
+        text: "The assistant's button stays in the same corner instead of moving around the page. Pages leave room at the bottom so nothing is stuck underneath it.",
+      },
+      {
+        kind: "feature",
+        text: "Minimize the assistant (or any side panel) to a slim tab on the right edge to get the corner of the screen back. While minimized, the assistant keeps your conversation and anything you were typing (opening another panel replaces it, as before), and the tab is remembered after a reload. Escape now minimizes instead of closing.",
+      },
+    ],
+  },
+  {
+    version: "2.565.2",
+    date: "2026-11-30",
+    title: "Command palette reaches every page you can open",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Press Ctrl+K (\u2318K) and type a page name, e.g. \"API keys\", to jump to any Settings page or sidebar page. The palette no longer offers pages your role can't open or create actions it can't use (New board still shows on project pages, where a project lead can add boards), and it hides the sections your organization has turned off or hidden from the sidebar.",
       },
     ],
   },
