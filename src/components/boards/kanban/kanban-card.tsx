@@ -262,8 +262,8 @@ export function KanbanCard({
         title={highlightLabel(highlight) ?? undefined}
         {...attributes}
         // In select mode the card is a checkbox toggle, NOT a draggable — omit
-        // the drag listeners so a tap selects instead of starting a drag (the
-        // board also disables the DndContext sensors in select mode).
+        // the drag listeners so a tap selects instead of starting a drag. The
+        // sensors only activate from these listeners, so this alone disables drag.
         {...(selectMode ? {} : listeners)}
         // No aria-label: the card is named by what it shows, so its name is
         // the key, the title, the type, the points ("5 points") and the

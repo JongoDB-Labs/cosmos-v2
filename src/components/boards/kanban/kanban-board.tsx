@@ -242,7 +242,7 @@ function KanbanBoardInner({
   const [detailItem, setDetailItem] = useState<WorkItem | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
 
-  // Bulk-select mode: toggling it disables drag (the DndContext gets no sensors)
+  // Bulk-select mode: toggling it disables drag (cards drop their drag listeners)
   // and turns cards into checkbox toggles, so selection never fights dnd-kit.
   const { can } = usePermissions();
   const newIssueRef = useRef<NewWorkItemHandle>(null);
@@ -1408,9 +1408,11 @@ function KanbanBoardInner({
 
 
       <DndContext
-        // No sensors while selecting → drag is fully disabled, so toggling a
-        // card can never start a drag.
-        sensors={selectMode ? [] : sensors}
+        // The same sensors in every mode: dnd-kit keys an effect on this list,
+        // so swapping in [] while selecting changes its size and React warns.
+        // Select mode still can't start a drag: the cards drop their drag
+        // listeners then (kanban-card.tsx), and sensors only start from those.
+        sensors={sensors}
         collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
         onDragOver={handleDragOver}
