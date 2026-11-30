@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
+import { usePageContextStore } from "@/lib/assistant/page-context-store";
 import {
   Sparkles,
   MessagesSquare,
@@ -68,6 +70,16 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
   const drag = useRef<AbortController | null>(null);
 
   const docked = tool !== null && Boolean(orgId) && Boolean(orgSlug);
+
+  // The assistant's "last opened" work item and board filters belong to the
+  // page they were set on. This component is always mounted (its hooks run
+  // before the early return below, even with the drawer closed), so it sees
+  // every navigation and drops them on the first pathname change: coming back
+  // to the same page later does not bring an old "this" back.
+  const pathname = usePathname();
+  useEffect(() => {
+    if (pathname) usePageContextStore.getState().clearIfNavigated(pathname);
+  }, [pathname]);
 
   // Reflow the main content beside the drawer (desktop only) by publishing the
   // width as a CSS var the shell's content column consumes. Cleared when closed.

@@ -48,6 +48,8 @@ import {
   ArrowUpRight,
 } from "lucide-react";
 import { fetchErrorOf } from "@/lib/query/json-fetcher";
+import { contextForSend, usePageContextStore, type AcceptedContext } from "@/lib/assistant/page-context-store";
+import { PageContextChip } from "./page-context-chip";
 
 // =============================================================================
 // Types
@@ -603,6 +605,13 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    // What the user has open, read NOW (not from a captured render): the store
+    // and the pathname at the moment of sending. Ids only; the server checks
+    // every one. Undefined when the user turned page context off.
+    const pageStore = usePageContextStore.getState();
+    const context = contextForSend(pageStore, window.location.pathname);
+    if (context) pageStore.recordSent(context);
+
     try {
       const res = await fetch(
         `/api/v1/orgs/${orgId}/assistant/conversations/${currentActiveId}/messages`,
@@ -612,7 +621,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
           },
-          body: JSON.stringify({ content: payloadContent, model }),
+          body: JSON.stringify({ content: payloadContent, model, ...(context && { context }) }),
           signal: controller.signal,
         }
       );
@@ -624,6 +633,9 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
       if (!res.body) {
         // OK but non-streaming: use the JSON payload directly.
         const data = await res.json();
+        if (data && !Array.isArray(data) && data.contextAccepted) {
+          usePageContextStore.getState().recordAccepted(data.contextAccepted as AcceptedContext);
+        }
         const newMsgs: AssistantMessage[] = Array.isArray(data) ? data : [data];
         setMessages((prev) => {
           const filtered = prev.filter(
@@ -667,6 +679,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                 messageId?: string;
                 message?: string;
                 title?: string;
+                accepted?: AcceptedContext;
               };
               if (evt.type === "text" && evt.text) {
                 accumulated += evt.text;
@@ -735,6 +748,10 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                       : m,
                   ),
                 );
+              } else if (evt.type === "context" && evt.accepted) {
+                // What the server could use of the page context; the chip
+                // strikes through the parts it dropped.
+                usePageContextStore.getState().recordAccepted(evt.accepted);
               } else if (evt.type === "title") {
                 // Auto-title arrived (first exchange). Update the sidebar + header
                 // title for this conversation, replacing "New conversation".
@@ -1243,6 +1260,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
 
         <div className="border-t bg-background px-4 py-3">
           <div className="flex flex-col gap-2 max-w-3xl mx-auto">
+            <PageContextChip />
             {(attachments.length > 0 || attachmentError) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {attachments.map((a, idx) => (

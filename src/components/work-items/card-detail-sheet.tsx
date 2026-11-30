@@ -37,6 +37,7 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { notifyError } from "@/lib/errors/notify";
 import { usePermissions } from "@/components/providers/permissions-provider";
+import { useWorkItemPageContext } from "@/components/assistant/page-context-registrars";
 import { Permission } from "@/lib/rbac/permissions";
 import { useOrgMembers } from "@/components/chat/mention-typeahead";
 import { useRefResolver } from "@/components/mentions/hooks";
@@ -203,6 +204,9 @@ export function CardDetailSheet({
   finalFocus,
 }: CardDetailSheetProps) {
   const { can } = usePermissions();
+  // The assistant's "this": the card opened last on this page (the sheet is
+  // modal, so it is closed by the time the user can type to Cosmo).
+  useWorkItemPageContext(open, item ? { id: item.id, label: `#${item.ticketNumber}` } : null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dupPrompt, setDupPrompt] = useState(false);
   const [dragChildIdx, setDragChildIdx] = useState<number | null>(null);

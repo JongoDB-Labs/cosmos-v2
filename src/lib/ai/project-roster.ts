@@ -78,8 +78,19 @@ export interface ProjectRosterOptions {
  * decides; this returns text only when there is text.
  */
 export async function projectRosterBlock(opts: ProjectRosterOptions): Promise<string | null> {
+  return (await projectRoster(opts)).block;
+}
+
+/**
+ * The roster block AND the project ids it printed. The page context
+ * (`page-context.ts`) keeps the user's open project only when it is one of
+ * these, so "the model was already shown this id" is true by construction,
+ * not by recomputing the same set a second way.
+ */
+export async function projectRoster(opts: ProjectRosterOptions): Promise<{ block: string | null; ids: string[] }> {
+  const none = { block: null, ids: [] as string[] };
   const rows = await resolveRoster(opts.auth, opts.orgId);
-  if (rows.length === 0) return null;
+  if (rows.length === 0) return none;
 
   // Resolved HERE, after the roster is known non-empty — see `ceiling` in the options.
   const ceiling = opts.ceiling ?? (await conservativeCeiling(opts.orgId));
@@ -102,11 +113,14 @@ export async function projectRosterBlock(opts: ProjectRosterOptions): Promise<st
 
   if (gated.decision.exposed) {
     const lines = rows.map((p) => `- ${p.name} (key ${p.key}, id ${p.id})${p.archived ? " [archived]" : ""}`);
-    return [
-      `The person you are helping works in these ${rows.length} project${rows.length === 1 ? "" : "s"}, and you can only read and write within them:`,
-      ...lines,
-      "Use these ids directly — do not call list_projects to rediscover them. If the person names a project that is not in this list, say you do not have access to it rather than searching for it.",
-    ].join("\n");
+    return {
+      block: [
+        `The person you are helping works in these ${rows.length} project${rows.length === 1 ? "" : "s"}, and you can only read and write within them:`,
+        ...lines,
+        "Use these ids directly — do not call list_projects to rediscover them. If the person names a project that is not in this list, say you do not have access to it rather than searching for it.",
+      ].join("\n"),
+      ids: rows.map((p) => p.id),
+    };
   }
 
   // WITHHELD: ids only, via the same structural projection a withheld tool result gets.
@@ -114,12 +128,15 @@ export async function projectRosterBlock(opts: ProjectRosterOptions): Promise<st
   const ids = Array.isArray(structural)
     ? structural.map((p) => (p as { id?: string }).id).filter((id): id is string => typeof id === "string")
     : [];
-  if (ids.length === 0) return null;
-  return [
-    `The person you are helping works in these ${ids.length} project${ids.length === 1 ? "" : "s"}, and you can only read and write within them. Their names are withheld at this data classification; use the ids:`,
-    ...ids.map((id) => `- ${id}`),
-    "Do not call list_projects to rediscover them — the names are withheld there too. If the person names a project, match it by asking them rather than guessing.",
-  ].join("\n");
+  if (ids.length === 0) return none;
+  return {
+    block: [
+      `The person you are helping works in these ${ids.length} project${ids.length === 1 ? "" : "s"}, and you can only read and write within them. Their names are withheld at this data classification; use the ids:`,
+      ...ids.map((id) => `- ${id}`),
+      "Do not call list_projects to rediscover them — the names are withheld there too. If the person names a project, match it by asking them rather than guessing.",
+    ].join("\n"),
+    ids,
+  };
 }
 
 /**
