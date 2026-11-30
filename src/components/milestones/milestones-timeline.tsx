@@ -29,7 +29,7 @@ import {
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import { dueDateFollowsLinkedWork } from "@/lib/pm/milestone-date";
 import { useOrgQueryKey } from "@/lib/query/keys";
-import { loadErrorMessage } from "@/lib/query/load-state";
+import { isAccessError, loadErrorMessage } from "@/lib/query/load-state";
 import { useLoadState } from "@/hooks/use-load-state";
 import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import { LoadError } from "@/components/ui/load-error";
@@ -887,9 +887,9 @@ function LinkDialog({
                   <Skeleton key={i} className="h-6 w-full" />
                 ))}
               </div>
-            ) : itemsQ.error && !itemsQ.data ? (
-              // A failed refresh keeps the list it already has; only a list
-              // that never loaded is an error here.
+            ) : itemsQ.error && (!itemsQ.data || isAccessError(itemsQ.error)) ? (
+              // A failed refresh keeps the list it already has, unless access
+              // was lost (401/403): then the cached list is no longer theirs.
               <p className="p-3 text-sm text-[var(--status-critical-text)]">
                 Failed to load work items.
               </p>
