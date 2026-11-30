@@ -95,12 +95,52 @@ export function paletteDestinations({
 }
 
 /**
- * Word-by-word match: every word typed must appear somewhere in the label,
- * ignoring case, so "settings api" finds "Settings › API Keys". An empty query
- * matches everything.
+ * Word-by-word match for the ">" actions view: every word typed must appear
+ * somewhere in the label, ignoring case, so "settings api" finds
+ * "Settings › API Keys". An empty query matches everything. The plain-text
+ * Pages group uses the stricter `rankPageMatches` instead.
  */
 export function matchesWords(label: string, query: string): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const hay = label.toLowerCase();
   return words.every((w) => hay.includes(w));
+}
+
+/** Lowercase words of a text, split on anything that is not a letter or digit. */
+function words(text: string): string[] {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+/**
+ * The pages to show above the search results for plain text (no ">"), best
+ * first. Enter opens the top one, so a page must earn its place: every word
+ * typed has to start a word of the label ("settings api" finds
+ * "Settings › API Keys", "tim" finds "Time Tracking"), and a fragment from the
+ * middle of a word ("ed", "art") matches nothing, leaving Enter to the first
+ * search result. Order: exact name, then names that start with what was typed,
+ * then the other matches; ties keep the list's own order.
+ */
+export function rankPageMatches(
+  destinations: PaletteDestination[],
+  query: string,
+): PaletteDestination[] {
+  const q = words(query);
+  if (q.length === 0) return [];
+  const typed = q.join(" ");
+
+  const rank = (label: string): number | null => {
+    const all = words(label);
+    if (!q.every((w) => all.some((lw) => lw.startsWith(w)))) return null;
+    const segments = label.split("›");
+    const names = [all.join(" "), words(segments[segments.length - 1]).join(" ")];
+    if (names.includes(typed)) return 0;
+    if (names.some((n) => n.startsWith(typed))) return 1;
+    return 2;
+  };
+
+  return destinations
+    .map((d, i) => ({ d, i, r: rank(d.label) }))
+    .filter((x): x is { d: PaletteDestination; i: number; r: number } => x.r !== null)
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.d);
 }

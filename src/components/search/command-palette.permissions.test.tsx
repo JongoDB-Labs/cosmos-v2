@@ -150,6 +150,24 @@ describe("CommandPalette reaches every page the person may open", () => {
     await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
     expect(nav.push).toHaveBeenCalledWith("/acme/settings");
   });
+
+  it("leaves Enter to the first search result when a short fragment starts no page word", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => [{ id: "p1", type: "project", name: "Editorial calendar", url: "/acme/projects/ED" }],
+      })),
+    );
+    await openPalette("OWNER");
+    // "ed" sits inside "Feedback"; a substring match would put that page on top.
+    type("ed");
+    await screen.findByText("Editorial calendar");
+    expect(screen.queryByText("Pages")).toBeNull();
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
+    expect(nav.push).toHaveBeenCalledWith("/acme/projects/ED");
+  });
 });
 
 describe("CommandPalette offers only the actions the person may use", () => {
