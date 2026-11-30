@@ -3259,6 +3259,12 @@ model OrgSecuritySettings {
   /// API_KEY_MANAGE may mint, and keys made by anyone else stop authenticating
   /// (src/lib/auth/api-key-policy.ts `mayHoldApiKeys`), until it is on again.
   memberApiKeysEnabled Boolean @default(true) @map("member_api_keys_enabled")
+  /// The roles whose people may not hold API keys here, even with
+  /// API_KEY_CREATE from a work role; their existing keys stop authenticating
+  /// until the role is allowed again. Only BILLING_ADMIN, MEMBER, VIEWER and
+  /// GUEST may be listed (the policy route refuses OWNER and ADMIN). Empty,
+  /// the default: no role blocked. Holders of API_KEY_MANAGE are never blocked.
+  apiKeyBlockedRoles OrgRole[] @default([]) @map("api_key_blocked_roles")
 
   // ── Session policy (prod-parity; enforced server-side in the auth path) ──────
   // Absolute max age of a session regardless of activity (minutes). 0 disables

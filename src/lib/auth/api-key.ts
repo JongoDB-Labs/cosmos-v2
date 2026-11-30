@@ -70,7 +70,8 @@ export function hasBearer(req: Request): boolean {
  * a malformed/absent token, an unknown prefix, a hash mismatch, an expired key,
  * a key whose minting user was removed (createdById null), a user who no
  * longer has a membership in the org, a key that no longer works for its
- * creator (`keyInactiveReason`: their role, the org's switch, the 366-day
+ * creator (`keyInactiveReason`: their role, the org's switch and per-role
+ * block, the 366-day
  * limit, the org's single sign-on), or a request from outside the org's IP
  * allowlist. The
  * acting principal is `createdById`, and the returned permissions are that
@@ -81,16 +82,20 @@ export async function verifyApiKey(req: Request, orgId: string): Promise<AuthCon
 }
 
 /**
- * The org's key switch, read once. A missing settings row means the default,
- * on. A caller that already holds the settings row can pass the switch to
- * `apiKeyAuthContext` instead.
+ * The org's key policy (the switch and the blocked roles), read once. A
+ * missing settings row means the default: on, no role blocked. A caller that
+ * already holds the settings row can pass the policy to `apiKeyAuthContext`
+ * instead.
  */
 export async function loadKeyPolicy(orgId: string): Promise<KeyPolicy> {
   const sec = await prisma.orgSecuritySettings.findUnique({
     where: { orgId },
-    select: { memberApiKeysEnabled: true },
+    select: { memberApiKeysEnabled: true, apiKeyBlockedRoles: true },
   });
-  return { memberApiKeysEnabled: sec?.memberApiKeysEnabled ?? true };
+  return {
+    memberApiKeysEnabled: sec?.memberApiKeysEnabled ?? true,
+    blockedRoles: sec?.apiKeyBlockedRoles ?? [],
+  };
 }
 
 /**
@@ -171,7 +176,7 @@ export async function apiKeyAuthContext(
     /** The IdP the minting session came through (ApiKey.idpConnId). Omitted: none. */
     idpConnId?: string | null;
   },
-  /** The org's key switch when the caller already read it; read here otherwise. */
+  /** The org's key policy when the caller already read it; read here otherwise. */
   policy?: KeyPolicy,
 ): Promise<AuthContext | null> {
   // forApiKey: a key gets no OWNER break-glass, so the org's restrictions bind
@@ -181,15 +186,16 @@ export async function apiKeyAuthContext(
   // Whether the key still works for its creator, asked of their OWN
   // permissions (as a key sees them: no break-glass), before the mask below,
   // which never carries an API_KEY_* bit. Without API_KEY_MANAGE that means
-  // API_KEY_CREATE and the org's switch now (so turning member keys off, or a
-  // demotion to GUEST, switches existing keys off too), at most 366 days since
+  // API_KEY_CREATE, the org's switch, and their role not blocked by the org,
+  // now (so turning member keys off, blocking a role, or a demotion to GUEST,
+  // switches existing keys off too), at most 366 days since
   // it was made, and, where the org requires single sign-on, a key made from a
   // session of that org's IdP: a key has no sign-in of its own, so the one it
   // was made from is what the requirement is held to. Keys of someone who
   // manages keys are not held to it, as no key was before: that person sees
   // and can revoke every key in the org.
   const refusal = keyInactiveReason({
-    creatorPermissions: eff.permissions,
+    creator: { permissions: eff.permissions, role: eff.orgRole },
     policy: policy ?? (await loadKeyPolicy(orgId)),
     requiredIdpConnId: managesAllApiKeys(eff.permissions) ? null : await requiredIdpConnectionId(orgId),
   }, key, new Date());

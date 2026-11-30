@@ -41,6 +41,7 @@ vi.mock("next/cache", async (orig) => ({ ...(await orig<typeof import("next/cach
 
 import { GET as listKeys, POST as mintKey } from "./route";
 import { DELETE as revokeKey } from "./[keyId]/route";
+import { PUT as putPolicy } from "./policy/route";
 import { GET as listProjects } from "../projects/route";
 import { PUT as updateProject } from "../projects/[projectId]/route";
 import { PUT as updateItem } from "../projects/[projectId]/work-items/[itemId]/route";
@@ -51,7 +52,7 @@ import { GET as listKpis } from "../projects/[projectId]/kpis/route";
 import { GET as listKpiPoints } from "../projects/[projectId]/kpis/[kpiId]/data-points/route";
 import { POST as postTeamsDigest } from "../integrations/teams/digest/route";
 import { Permission, RolePermissions, maskToDb } from "@/lib/rbac/permissions";
-import { scopeGrantable } from "@/lib/auth/api-key-policy";
+import { MINT_REFUSAL_TEXT, scopeGrantable } from "@/lib/auth/api-key-policy";
 import { completeSsoLogin, type SsoClaims } from "@/lib/auth/sso";
 
 const stamp = Math.random().toString(36).slice(2, 8);
@@ -181,6 +182,18 @@ async function fixtureKeyRow(
 const fixtureKey = async (p: Person, scopes: string[], opts?: Parameters<typeof fixtureKeyRow>[2]) =>
   (await fixtureKeyRow(p, scopes, opts)).token;
 const keyExists = async (id: string) => !!(await prisma.apiKey.findUnique({ where: { id } }));
+/** Save the org's key policy through its route, as `p` (a security admin). */
+async function setPolicy(p: Person, body: { memberApiKeysEnabled: boolean; blockedRoles: string[] }) {
+  asSession(p);
+  return putPolicy(req("PUT", body), orgParams());
+}
+/** Give `p` a work role granting `grants`, as an admin would on Settings, Roles. */
+async function grantWorkRole(p: Person, grants: bigint) {
+  const role = await prisma.workRole.create({
+    data: { orgId, key: `wr-${randomBytes(4).toString("hex")}`, name: "Work role", grants: maskToDb(grants) },
+  });
+  await prisma.orgMemberWorkRole.create({ data: { orgMemberId: p.memberId, workRoleId: role.id } });
+}
 const errorText = (j: { error?: string; detail?: string } | null) => `${j?.error ?? ""} ${j?.detail ?? ""}`;
 
 // ── tests ───────────────────────────────────────────────────────────────────
@@ -307,8 +320,7 @@ describe("the org switch", () => {
     const adminKeyId = (await prisma.apiKey.findFirstOrThrow({ where: { prefix: adminKey.split("_")[1] } })).id;
     expect(await standingIn(people.admin)).toMatchObject({ [memberKeyId]: null, [adminKeyId]: null });
 
-    asSession(people.admin);
-    expect((await putSecurity(req("PUT", { memberApiKeysEnabled: false }), orgParams())).status).toBe(200);
+    expect((await setPolicy(people.admin, { memberApiKeysEnabled: false, blockedRoles: [] })).status).toBe(200);
     try {
       // The list says so, rather than showing an expiry the key won't reach.
       expect(await standingIn(people.admin)).toMatchObject({ [memberKeyId]: "switch_off", [adminKeyId]: null });
@@ -317,11 +329,155 @@ describe("the org switch", () => {
       expect((await mintAs(people.member, { scopes: ["read"] })).res.status).toBe(403);
       expect((await mintAs(people.admin, { scopes: ["read"] })).res.status).toBe(201);
     } finally {
-      asSession(people.admin);
-      expect((await putSecurity(req("PUT", { memberApiKeysEnabled: true }), orgParams())).status).toBe(200);
+      expect((await setPolicy(people.admin, { memberApiKeysEnabled: true, blockedRoles: [] })).status).toBe(200);
     }
     // It is the switch, not a deletion: the same key works again.
     expect((await projectsWithKey(memberKey)).status).toBe(200);
+  });
+
+  it("the Security settings PUT no longer changes it: the field is ignored, and the column stays as it was", async () => {
+    const memberKey = await fixtureKey(people.member, ["read"]);
+    asSession(people.admin);
+    const res = await putSecurity(req("PUT", { memberApiKeysEnabled: false, sessionTimeoutMins: 123 }), orgParams());
+    expect(res.status).toBe(200);
+    const row = await prisma.orgSecuritySettings.findUniqueOrThrow({ where: { orgId } });
+    expect(row.sessionTimeoutMins).toBe(123); // positive control: the save itself happened
+    expect(row.memberApiKeysEnabled).toBe(true);
+    expect((await projectsWithKey(memberKey)).status).toBe(200);
+  });
+});
+
+describe("roles the org blocks from keys", () => {
+  // Every test leaves the policy as it found it (nothing blocked), in a finally.
+  const allowAll = async () => expect((await setPolicy(people.admin, { memberApiKeysEnabled: true, blockedRoles: [] })).status).toBe(200);
+  const block = async (...roles: string[]) =>
+    expect((await setPolicy(people.admin, { memberApiKeysEnabled: true, blockedRoles: roles })).status).toBe(200);
+
+  beforeAll(async () => {
+    await person("bviewer", "VIEWER");
+    await person("bmember", "MEMBER");
+    await person("bmover", "MEMBER");
+    // A viewer a work role makes a key admin: key admins are never blocked.
+    await grantWorkRole(await person("bkeyadmin", "VIEWER"), Permission.API_KEY_MANAGE);
+    // A viewer and a guest a work role gives API_KEY_CREATE: a block beats it.
+    await grantWorkRole(await person("bgrantviewer", "VIEWER"), Permission.API_KEY_CREATE);
+    await grantWorkRole(await person("bgrantguest", "GUEST"), Permission.API_KEY_CREATE);
+  });
+
+  it("blocking VIEWER: a viewer can't mint, their key is refused and listed as role_blocked, they can still list and revoke it; unblocking restores it", async () => {
+    // Allowed (the default): a viewer mints, and the key works.
+    const minted = await mintAs(people.bviewer, { scopes: ["read"] });
+    expect(minted.res.status).toBe(201);
+    const keyId = minted.json!.id;
+    const viewerKey = minted.json!.token;
+    const spare = await fixtureKeyRow(people.bviewer, ["read"]);
+    const memberKey = await fixtureKey(people.bmember, ["read"]);
+    expect((await projectsWithKey(viewerKey)).status).toBe(200);
+    expect((await standingIn(people.bviewer))[keyId]).toBeNull();
+
+    await block("VIEWER");
+    try {
+      // Minting: refused, in the role_blocked words, and nothing is written.
+      const before = await prisma.apiKey.count({ where: { orgId, createdById: people.bviewer.userId } });
+      const refused = await mintAs(people.bviewer, { scopes: ["read"] });
+      expect(refused.res.status).toBe(403);
+      expect(errorText(refused.json)).toContain(MINT_REFUSAL_TEXT.role_blocked);
+      expect(await prisma.apiKey.count({ where: { orgId, createdById: people.bviewer.userId } })).toBe(before);
+
+      // The verifier: the existing key stops at once, not deleted.
+      expect((await projectsWithKey(viewerKey)).status).toBe(401);
+      expect(await keyExists(keyId)).toBe(true);
+
+      // The list agrees with the verifier, for the viewer and for a key admin.
+      expect((await standingIn(people.bviewer))[keyId]).toBe("role_blocked");
+      expect((await standingIn(people.admin))[keyId]).toBe("role_blocked");
+
+      // Other roles are untouched.
+      expect((await projectsWithKey(memberKey)).status).toBe(200);
+      expect((await mintAs(people.bmember, { scopes: ["read"] })).res.status).toBe(201);
+
+      // The viewer can still clean up: list and revoke their own key.
+      const listed = await listAs(people.bviewer);
+      expect(listed.res.status).toBe(200);
+      expect(listed.rows.map((r) => r.id)).toContain(spare.id);
+      expect((await revokeAs(people.bviewer, spare.id)).status).toBe(204);
+      expect(await keyExists(spare.id)).toBe(false);
+    } finally {
+      await allowAll();
+    }
+    // A block, not a deletion: the same key works again.
+    expect((await projectsWithKey(viewerKey)).status).toBe(200);
+    expect((await standingIn(people.bviewer))[keyId]).toBeNull();
+  });
+
+  it("a member moved into a blocked role loses their key on the next request", async () => {
+    const key = await fixtureKey(people.bmover, ["read"]);
+    await block("VIEWER");
+    try {
+      expect((await projectsWithKey(key)).status).toBe(200); // still a MEMBER: not blocked
+      await prisma.orgMember.update({ where: { id: people.bmover.memberId }, data: { role: "VIEWER" } });
+      expect((await projectsWithKey(key)).status).toBe(401);
+    } finally {
+      await prisma.orgMember.update({ where: { id: people.bmover.memberId }, data: { role: "MEMBER" } });
+      await allowAll();
+    }
+    expect((await projectsWithKey(key)).status).toBe(200);
+  });
+
+  it("a block beats a work role's API_KEY_CREATE, for a viewer and for a guest", async () => {
+    const viewerKey = await fixtureKeyRow(people.bgrantviewer, ["read"]);
+    const guestKey = await fixtureKeyRow(people.bgrantguest, ["read"]);
+    // Positive control: with nothing blocked, the grant is what lets them hold keys.
+    // A guest may not list projects, so their key gets a 403 there, not a 401:
+    // it authenticated.
+    expect((await projectsWithKey(viewerKey.token)).status).toBe(200);
+    expect((await projectsWithKey(guestKey.token)).status).toBe(403);
+    expect(await standingIn(people.admin)).toMatchObject({ [viewerKey.id]: null, [guestKey.id]: null });
+    expect((await mintAs(people.bgrantguest, { scopes: ["read"] })).res.status).toBe(201);
+
+    await block("VIEWER", "GUEST");
+    try {
+      expect((await projectsWithKey(viewerKey.token)).status).toBe(401);
+      expect((await projectsWithKey(guestKey.token)).status).toBe(401);
+      expect(await standingIn(people.admin)).toMatchObject({ [viewerKey.id]: "role_blocked", [guestKey.id]: "role_blocked" });
+      expect((await mintAs(people.bgrantviewer, { scopes: ["read"] })).res.status).toBe(403);
+      expect((await mintAs(people.bgrantguest, { scopes: ["read"] })).res.status).toBe(403);
+    } finally {
+      await allowAll();
+    }
+  });
+
+  it("a viewer a work role makes a key admin (API_KEY_MANAGE) is not blocked", async () => {
+    const key = await fixtureKeyRow(people.bkeyadmin, ["read"]);
+    await block("VIEWER");
+    try {
+      expect((await projectsWithKey(key.token)).status).toBe(200);
+      expect((await standingIn(people.admin))[key.id]).toBeNull();
+      expect((await mintAs(people.bkeyadmin, { scopes: ["read"] })).res.status).toBe(201);
+    } finally {
+      await allowAll();
+    }
+  });
+
+  it("an owner's and an admin's keys and minting are never blocked: the policy route refuses to list them", async () => {
+    const ownerKey = await fixtureKey(people.owner, ["read"]);
+    const adminKey = await fixtureKey(people.admin, ["read"]);
+    for (const role of ["OWNER", "ADMIN"]) {
+      const res = await setPolicy(people.admin, { memberApiKeysEnabled: true, blockedRoles: [role] });
+      expect(res.status, role).toBe(400);
+    }
+    const row = await prisma.orgSecuritySettings.findUnique({ where: { orgId }, select: { apiKeyBlockedRoles: true } });
+    expect(row?.apiKeyBlockedRoles ?? []).toEqual([]);
+    expect((await projectsWithKey(ownerKey)).status).toBe(200);
+    expect((await projectsWithKey(adminKey)).status).toBe(200);
+  });
+
+  it("each non-admin role is still refused the admin-only scopes", async () => {
+    for (const key of ["bmember", "bviewer", "billing"] as const) {
+      const { res, json } = await mintAs(people[key], { scopes: ["read", "webhooks:manage", "audit:read", "rules:run"] });
+      expect(res.status, key).toBe(400);
+      for (const scope of ["webhooks:manage", "audit:read", "rules:run"]) expect(errorText(json), `${key} ${scope}`).toContain(scope);
+    }
   });
 });
 

@@ -17,6 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LoadError } from "@/components/ui/load-error";
 import { ToggleSwitch as Toggle } from "@/components/ui/toggle-switch";
 import { SectionCard } from "@/components/ui/section-card";
+import { ApiKeyPolicyCard } from "@/components/settings/api-key-policy-card";
+import Link from "next/link";
 import {
   ActionRestrictionsEditor,
   emptyRestriction,
@@ -63,6 +65,8 @@ interface OrgSecuritySettings {
   actionRestrictions: unknown;
   /** "Members can create their own API keys". Off: only admins' keys work. */
   memberApiKeysEnabled: boolean;
+  /** The roles the org stops from holding API keys. */
+  apiKeyBlockedRoles?: string[];
   createdAt: string;
   updatedAt: string;
   /** The address the IP allowlist judges this person by; null when Cosmos can't read it. */
@@ -157,7 +161,6 @@ export function SecuritySettingsPanel({
     idleTimeoutMins: 0,
     maxConcurrentSessions: 0,
     actionRestrictions: [] as Restriction[],
-    memberApiKeysEnabled: true,
   });
 
   const settingsKey = useOrgQueryKey("security-settings");
@@ -236,8 +239,6 @@ export function SecuritySettingsPanel({
         idleTimeoutMins: settings.idleTimeoutMins ?? 0,
         maxConcurrentSessions: settings.maxConcurrentSessions ?? 0,
         actionRestrictions: toRestrictions(settings.actionRestrictions),
-        // A row written before this setting existed reads as the default, on.
-        memberApiKeysEnabled: settings.memberApiKeysEnabled ?? true,
       });
     }
   }, [settings]);
@@ -266,7 +267,7 @@ export function SecuritySettingsPanel({
           idleTimeoutMins: form.idleTimeoutMins,
           maxConcurrentSessions: form.maxConcurrentSessions,
           actionRestrictions: form.actionRestrictions,
-          memberApiKeysEnabled: form.memberApiKeysEnabled,
+          // Not the API key policy: ApiKeyPolicyCard saves that through its own route.
         }),
       }),
     invalidate: [["security-settings"]],
@@ -942,28 +943,32 @@ export function SecuritySettingsPanel({
         />
       </SectionCard>
 
-      <SectionCard
-        icon={Key}
-        title="API keys"
-        description="Who can use the Cosmos API with their own key"
-      >
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium">Members can create their own API keys</p>
-            <p className="text-xs text-muted-foreground">
-              Each key acts as the person who made it. Turn this off and only admins can create keys.
-              Keys that other members already made stop working until you turn it back on. When your
-              organization requires single sign-on, a member&apos;s key works only if they made it while
-              signed in through it; admins&apos; keys keep working.
-            </p>
-          </div>
-          <Toggle
-            aria-label="Members can create their own API keys"
-            checked={form.memberApiKeysEnabled}
-            onCheckedChange={(v) => setForm((p) => ({ ...p, memberApiKeysEnabled: v }))}
+      {/* Saved on its own, through PUT /api-keys/policy (not "Save Settings"
+          below), as on the API keys page: neither page can overwrite the
+          other's change. Here too because a security admin may hold no key
+          bits and so can't open the API keys page. */}
+      {settings && (
+        <div className="flex flex-col gap-2">
+          <ApiKeyPolicyCard
+            orgId={orgId}
+            initial={{
+              // A row written before these settings existed reads as the default.
+              memberApiKeysEnabled: settings.memberApiKeysEnabled ?? true,
+              blockedRoles: settings.apiKeyBlockedRoles ?? [],
+            }}
+            canEdit
           />
+          {orgSlug && (
+            <p className="text-xs text-muted-foreground">
+              You can also change this on the{" "}
+              <Link href={`/${orgSlug}/settings/api-keys`} className="underline underline-offset-2">
+                API keys page
+              </Link>
+              .
+            </p>
+          )}
         </div>
-      </SectionCard>
+      )}
 
       <SectionCard
         icon={RefreshCw}
