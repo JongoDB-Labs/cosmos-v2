@@ -24,12 +24,12 @@ const orgIds: string[] = [];
 const ALL_TOOLS = new Set(["get_board", "get_work_item", "list_org_members", "describe_cql"]);
 
 let orgId = "", otherOrg = "";
-let adm = "", mem = "", outsider = "", loner = "";
+let adm = "", mem = "", outsider = "", loner = "", itemDenied = "";
 let P = "", Q = "", H = "";
 let kanban = "", table = "", teamBoard = "", qBoard = "", otherOrgBoard = "";
 let item = "", itemTicket = 0, hItem = "", otherOrgItem = "";
 let typeId = "", otherOrgType = "", labelP = "", labelQOnly = "", otherOrgLabel = "", markedLabel = "";
-let admAuth: AuthContext, memAuth: AuthContext;
+let admAuth: AuthContext, memAuth: AuthContext, itemDeniedAuth: AuthContext;
 
 async function user(name: string) {
   const u = await prisma.user.create({ data: { email: `pc-${name}-${stamp}@example.com`, displayName: `${name} Person` } });
@@ -58,6 +58,8 @@ beforeAll(async () => {
   await prisma.orgMember.create({ data: { orgId: otherOrg, userId: outsider, role: "ADMIN" } });
   // In the org, but in no project: outside any project-scoped key's roster.
   await prisma.orgMember.create({ data: { orgId, userId: loner, role: "MEMBER" } });
+  itemDenied = await user("itemdenied");
+  await prisma.orgMember.create({ data: { orgId, userId: itemDenied, role: "MEMBER" } });
 
   P = (await prisma.project.create({ data: { orgId, name: "Open project", key: `PP${k}` } })).id;
   Q = (await prisma.project.create({ data: { orgId, name: "Other project", key: `PQ${k}` } })).id;
@@ -101,8 +103,16 @@ beforeAll(async () => {
   await prisma.workItemLabel.create({ data: { orgId, workItemId: item, labelId: markedLabel } });
   await prisma.workItemLabel.create({ data: { orgId, workItemId: qItem, labelId: labelQOnly } });
 
+  // A stored rule that denies ITEM_READ on project P and nothing else: the
+  // member may still open P's boards (BOARD_READ) but not read its items.
+  await prisma.orgMember.update({
+    where: { orgId_userId: { orgId, userId: itemDenied } },
+    data: { abacRules: [{ effect: "deny", actions: ["ITEM_READ"], conditions: [{ attr: "projectId", op: "eq", value: P }] }] },
+  });
+
   admAuth = (await memberToolCtx(orgId, adm)).auth!;
   memAuth = (await memberToolCtx(orgId, mem)).auth!;
+  itemDeniedAuth = (await memberToolCtx(orgId, itemDenied)).auth!;
 });
 
 afterAll(async () => {
@@ -145,7 +155,8 @@ describe("page context: ids (e2e DB)", () => {
     expect(r.text).toContain("Earlier messages may have been sent from other pages");
     // No names and no free-text status key.
     expect(r.text).not.toContain("Open project");
-    expect(r.text).not.toContain("Kanban\n");
+    // The board's name ("Kanban"); its type prints as the enum KANBAN.
+    expect(r.text).not.toContain("Kanban");
     expect(r.text).not.toContain(MARKER);
   });
 
@@ -288,6 +299,50 @@ describe("page context: board filters (e2e DB)", () => {
     const key: AuthContext = { ...admAuth, isApiKey: true, projectScope: [P], ownerPermissions: 0n };
     const r = await run({ boardId: kanban, filters: { labelIds: [labelP] } }, { auth: key });
     expect(r.text).not.toContain("security-");
+    // Control: the same key, whose owner can read the catalogue, names it.
+    const ok = await run({ boardId: kanban, filters: { labelIds: [labelP] } }, { auth: { ...key, ownerPermissions: admAuth.permissions } });
+    expect(ok.text).toContain(`label "security-${k}"`);
+  });
+
+  it("a project status is not named when a rule denies ITEM_READ on the board's project (as describe_cql scopes it)", async () => {
+    const r = await run({ boardId: table, filters: { statusKeys: ["qa"] } }, { auth: itemDeniedAuth });
+    // The board itself is still readable (BOARD_READ is not denied).
+    expect(r.accepted.boardId).toBe(table);
+    expect(r.text).not.toContain("QA Check");
+    expect(r.accepted.filters).toBe("none");
+    // Control: the same member without the rule gets the name.
+    const control = await run({ boardId: table, filters: { statusKeys: ["qa"] } }, { auth: { ...itemDeniedAuth, abacRules: [] } });
+    expect(control.text).toContain(`status "QA Check"`);
+  });
+
+  it("filters were sent but none can be named: still says filters are on and asks to confirm", async () => {
+    // Commercial: every sent part is dropped (another project's status, a label used only elsewhere).
+    const dropped = await run({ boardId: kanban, filters: { statusKeys: ["q-only"], labelIds: [labelQOnly] } });
+    // Gov: status and label names exist but are withheld.
+    const withheld = await run({ boardId: kanban, filters: { statusKeys: ["review"], labelIds: [labelP] } }, { tenant: "gov" });
+    for (const r of [dropped, withheld]) {
+      expect(r.accepted.filters).toBe("none");
+      expect(r.text).toContain("- They have board filters on that are not listed here.");
+      expect(r.text).toContain("matching their filters");
+      expect(r.text).toContain("Before changing several items, list them and confirm with the user.");
+      expect(r.text).not.toContain("Board filters they have on (");
+    }
+    expect(withheld.text).not.toContain("In Review");
+  });
+
+  it("only the others flag: says filters are on and asks to confirm", async () => {
+    const r = await run({ boardId: kanban, filters: { others: true } });
+    expect(r.accepted.filters).toBe("all");
+    expect(r.text).toContain("- They have board filters on that are not listed here.");
+    expect(r.text).toContain("Before changing several items, list them and confirm with the user.");
+    // Without a kept board the flag means nothing.
+    const noBoard = await run({ boardId: teamBoard, filters: { others: true } }, { auth: memAuth });
+    expect(noBoard.block).toBeNull();
+    expect(noBoard.accepted.filters).toBe(false);
+    // No filters at all: no filter lines.
+    const none = await run({ boardId: kanban });
+    expect(none.text).not.toContain("filters on");
+    expect(none.text).not.toContain("list them and confirm");
   });
 
   it("GATE: on a gov tenant no name is printed; only the assignee and type ids survive", async () => {

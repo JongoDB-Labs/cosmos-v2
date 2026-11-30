@@ -23,8 +23,9 @@ describe("parsePageContext", () => {
     expect(parsePageContext([P])).toBeUndefined();
     expect(parsePageContext({})).toBeUndefined();
   });
-  it("others rides only with real filter values", () => {
-    expect(parsePageContext({ filters: { others: true } })).toBeUndefined();
+  it("others is kept, alone or with filter values; false alone is nothing", () => {
+    expect(parsePageContext({ filters: { others: true } })).toEqual({ filters: { others: true } });
+    expect(parsePageContext({ filters: { others: false } })).toBeUndefined();
     expect(parsePageContext({ filters: { assigneeIds: [P], others: true } })).toEqual({ filters: { assigneeIds: [P], others: true } });
   });
 });

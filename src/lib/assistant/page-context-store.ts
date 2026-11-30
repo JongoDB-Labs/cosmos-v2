@@ -114,7 +114,12 @@ export function filterSignature(ids: FilterIds): string {
 
 /** The value of a slot that a mute is compared against. */
 function identity(state: Values, key: Key): string | undefined {
-  if (key === "filters") return state.filters ? filterSignature(state.filters.ids) : undefined;
+  // Filters: the set, the `others` flag and the page they are on, so a × on one
+  // board's filters (or on "Other filters") does not hide another board's.
+  if (key === "filters") {
+    const f = state.filters;
+    return f ? `${f.pathname}#${filterSignature(f.ids)}|o:${f.ids.others ? 1 : 0}` : undefined;
+  }
   return state[key]?.id;
 }
 
@@ -158,7 +163,7 @@ export function currentParts(s: Values, pathname: string): Values {
   if (s.board) out.board = s.board;
   if (s.workItem && s.workItem.pathname === pathname) out.workItem = s.workItem;
   // Filters describe a board: without one they mean nothing here.
-  if (s.board && s.filters && s.filters.pathname === pathname && s.filters.count > 0) out.filters = s.filters;
+  if (s.board && s.filters && s.filters.pathname === pathname && (s.filters.count > 0 || s.filters.ids.others)) out.filters = s.filters;
   return out;
 }
 

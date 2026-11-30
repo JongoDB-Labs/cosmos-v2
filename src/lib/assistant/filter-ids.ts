@@ -37,10 +37,10 @@ function finish(ids: FilterIds, others: boolean): FilterIds | null {
     // Over the cap the server drops the whole kind; leave it out here instead.
     if (xs.length > 0 && xs.length <= MAX_FILTER_VALUES) out[k] = xs;
   }
-  if (Object.keys(out).length === 0) return null;
   const dropped = (["assigneeIds", "statusKeys", "typeIds", "labelIds"] as const).some((k) => (ids[k]?.length ?? 0) > 0 && !out[k]);
+  // `others` alone is still sent: Cosmo is told the board is filtered.
   if (others || dropped) out.others = true;
-  return out;
+  return Object.keys(out).length === 0 ? null : out;
 }
 
 /** The classic filter bar's state (`BoardFilters`); only the four kinds are read as values. */

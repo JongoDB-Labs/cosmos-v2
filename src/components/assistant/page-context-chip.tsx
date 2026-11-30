@@ -7,9 +7,15 @@
  *
  * It shows exactly what the next send carries (`contextForSend`), so a part
  * that would not be sent (filters on a page with no board) is not shown. A part
- * the server could not use last time is struck through, with one tooltip for
- * "doesn't exist" and "not allowed" alike.
+ * the server could not use last time is struck through, with one hint for
+ * "doesn't exist" and "not allowed" alike: read by screen readers, and shown
+ * on hover or while the part's × has keyboard focus.
+ *
+ * Focus is kept: after a × the × now in that place (or the last one) takes it;
+ * the off and on buttons hand it to each other; if the chip is gone,
+ * `focusFallback`.
  */
+import { useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -41,21 +47,41 @@ function struck(
   return !!s.filters && filterSignature(s.filters) === current && (a.filters === "none" || a.filters === "some" || a.filters === false);
 }
 
-export function PageContextChip() {
+export function PageContextChip({ focusFallback }: { focusFallback?: () => void } = {}) {
   // The product's own name for its agent; same words for "missing" and "not allowed".
   const { agentName } = useBrand();
   const CANT_USE = `${agentName} can't use this here`;
+  const hintId = useId();
   const pathname = usePathname() ?? "";
   const state = usePageContextStore();
   const { off, setOff, mute, last } = state;
+
+  // Where focus goes after the button that had it is removed: a part's × index,
+  // or the on/off switch. Applied after the next render.
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<{ kind: "toggle" } | { kind: "part"; index: number } | null>(null);
+  useEffect(() => {
+    const want = pendingFocus.current;
+    if (!want) return;
+    pendingFocus.current = null;
+    const xs = groupRef.current?.querySelectorAll<HTMLButtonElement>("button[data-mute]");
+    const target = want.kind === "part" ? (xs?.[Math.min(want.index, xs.length - 1)] ?? toggleRef.current) : toggleRef.current;
+    if (target) target.focus();
+    else focusFallback?.();
+  });
 
   if (off) {
     return (
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="page-context-chip">
         <span>Page context off</span>
         <button
+          ref={toggleRef}
           type="button"
-          onClick={() => setOff(false)}
+          onClick={() => {
+            pendingFocus.current = { kind: "toggle" };
+            setOff(false);
+          }}
           className="rounded px-1 underline-offset-2 hover:underline"
           aria-label="Turn page context on"
         >
@@ -74,33 +100,45 @@ export function PageContextChip() {
     shown.push({ key: "workItem", text: `${parts.workItem.label} (last opened)`, id: parts.workItem.id });
   if (body?.filters && parts.filters) {
     const n = parts.filters.count;
-    shown.push({ key: "filters", text: `${n} filter${n === 1 ? "" : "s"}`, id: filterSignature(body.filters) });
+    // Only filters that are not sent as values (search text, ...): Cosmo is told they exist.
+    const text = n === 0 ? "Other filters" : `${n} filter${n === 1 ? "" : "s"}`;
+    shown.push({ key: "filters", text, id: filterSignature(body.filters) });
   }
   if (shown.length === 0) return null;
 
   return (
     <div
+      ref={groupRef}
+      role="group"
       className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
       data-testid="page-context-chip"
       aria-label={`Page context ${agentName} will use`}
     >
       <span>Using:</span>
-      {shown.map((p) => {
+      {shown.map((p, index) => {
         const dropped = struck(p.key, p.id, last);
         return (
           <span
             key={p.key}
             data-part={p.key}
-            title={dropped ? CANT_USE : undefined}
-            className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-1.5 py-0.5"
+            className="group/part inline-flex items-center gap-1 rounded-md border bg-muted/50 px-1.5 py-0.5"
           >
             <span className={cn("max-w-40 truncate", dropped && "line-through")}>{p.text}</span>
-            {dropped && <span className="sr-only">({CANT_USE})</span>}
+            {dropped && (
+              <span id={`${hintId}-${p.key}`} className="sr-only group-hover/part:not-sr-only group-focus-within/part:not-sr-only">
+                ({CANT_USE})
+              </span>
+            )}
             <button
               type="button"
-              onClick={() => mute(p.key)}
+              data-mute
+              onClick={() => {
+                pendingFocus.current = { kind: "part", index };
+                mute(p.key);
+              }}
               className="rounded p-0.5 hover:bg-muted-foreground/20"
               aria-label={`Don't use ${p.text}`}
+              aria-describedby={dropped ? `${hintId}-${p.key}` : undefined}
             >
               <X className="size-3" />
             </button>
@@ -108,8 +146,12 @@ export function PageContextChip() {
         );
       })}
       <button
+        ref={toggleRef}
         type="button"
-        onClick={() => setOff(true)}
+        onClick={() => {
+          pendingFocus.current = { kind: "toggle" };
+          setOff(true);
+        }}
         className="rounded px-1 underline-offset-2 hover:underline"
         aria-label="Turn page context off"
       >

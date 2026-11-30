@@ -60,7 +60,7 @@ export function useFiltersPageContext(ids: FilterIds | null) {
       (parsed.statusKeys?.length ?? 0) +
       (parsed.typeIds?.length ?? 0) +
       (parsed.labelIds?.length ?? 0);
-    if (count === 0) return;
+    if (count === 0 && !parsed.others) return;
     const { set, clear } = usePageContextStore.getState();
     const token = set("filters", { ids: parsed, count, pathname });
     return () => clear("filters", token);

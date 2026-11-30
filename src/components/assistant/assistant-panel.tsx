@@ -1260,7 +1260,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
 
         <div className="border-t bg-background px-4 py-3">
           <div className="flex flex-col gap-2 max-w-3xl mx-auto">
-            <PageContextChip />
+            <PageContextChip focusFallback={() => textareaRef.current?.focus()} />
             {(attachments.length > 0 || attachmentError) && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {attachments.map((a, idx) => (

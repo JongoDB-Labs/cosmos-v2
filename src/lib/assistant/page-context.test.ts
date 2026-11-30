@@ -56,8 +56,10 @@ describe("filterIdsFromClassic", () => {
       others: true,
     });
   });
-  it("nothing sendable → null", () => {
-    expect(filterIdsFromClassic({ ...classic, priorities: ["HIGH"] }, types, [])).toBeNull();
+  it("only filters that are not sent as values → the others flag alone; no filter → null", () => {
+    expect(filterIdsFromClassic({ ...classic, priorities: ["HIGH"] }, types, [])).toEqual({ others: true });
+    expect(filterIdsFromClassic({ ...classic, search: "secret" }, types, [])).toEqual({ others: true });
+    expect(filterIdsFromClassic(classic, types, [])).toBeNull();
   });
 });
 
@@ -110,8 +112,13 @@ describe("filterIdsFromCql (the resolved query)", () => {
     ] });
     expect(filterIdsFromCql(twice)).toEqual({ typeIds: [T1], others: true });
   });
-  it("an OR at the top sends nothing", () => {
-    expect(filterIdsFromCql(q({ op: "or", args: [{ op: "cmp", field: sys("assignee"), cmp: "eq", value: ref("user", U1) }] }))).toBeNull();
+  it("an OR at the top sends no values, only the others flag; no query → null", () => {
+    expect(filterIdsFromCql(q({ op: "or", args: [{ op: "cmp", field: sys("assignee"), cmp: "eq", value: ref("user", U1) }] }))).toEqual({ others: true });
+    expect(filterIdsFromCql(null)).toBeNull();
+  });
+  it("every kind over the cap → the others flag alone", () => {
+    const many = Array.from({ length: 21 }, (_, i) => ref("status", `s${i}`));
+    expect(filterIdsFromCql(q({ op: "in", field: sys("status"), values: many }))).toEqual({ others: true });
   });
 });
 
@@ -146,6 +153,22 @@ describe("page context store", () => {
     expect(contextForSend(S.getState(), "/a/w")?.filters).toBeUndefined();
     S.getState().set("board", { id: U2, label: "Kanban" });
     expect(contextForSend(S.getState(), "/a/w")?.filters).toEqual({ statusKeys: ["done"] });
+  });
+
+  it("sends the others flag alone with a board (filters not sent as values)", () => {
+    S.getState().set("board", { id: U2, label: "Kanban" });
+    S.getState().set("filters", { ids: { others: true }, count: 0, pathname: "/a/w" });
+    expect(contextForSend(S.getState(), "/a/w")?.filters).toEqual({ others: true });
+  });
+
+  it("a × on one board's filters does not hide another board's", () => {
+    S.getState().set("board", { id: U2, label: "A" });
+    S.getState().set("filters", { ids: { others: true }, count: 0, pathname: "/a/boards/a" });
+    S.getState().mute("filters");
+    expect(contextForSend(S.getState(), "/a/boards/a")?.filters).toBeUndefined();
+    S.getState().set("board", { id: U1, label: "B" });
+    S.getState().set("filters", { ids: { others: true }, count: 0, pathname: "/a/boards/b" });
+    expect(contextForSend(S.getState(), "/a/boards/b")?.filters).toEqual({ others: true });
   });
 
   it("off and mutes live in the store (survive a panel remount); a mute is for that value only", () => {
