@@ -130,8 +130,10 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
   }, [restore, isDesktop, tool]);
 
   /**
-   * Escape minimizes (never closes, so a stray key can't throw away a draft),
-   * and only for keys pressed inside the drawer: this is the aside's own
+   * Escape minimizes instead of closing. Only the assistant stays mounted while
+   * minimized, so only its draft and conversation survive a stray Escape; the
+   * other panels unmount and lose local state, as they would on close. It acts
+   * only on keys pressed inside the drawer: this is the aside's own
    * handler, not a window listener. Keys another control already handled — a
    * menu, an @-mention list, IME composition — are left alone, and every Escape
    * from inside the drawer stops here, so a page's own window-level Escape

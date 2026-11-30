@@ -870,6 +870,16 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
     if (minimized && dictation.listening) dictation.stop();
   }, [minimized, dictation]);
 
+  // Minimizing also closes an open @-list. The list listens for keys on the
+  // window, so a hidden one would otherwise keep taking Enter and the arrows
+  // (Enter would insert a mention into the hidden draft). Cleared during
+  // render, on the change itself, rather than in an effect.
+  const [wasMinimized, setWasMinimized] = useState(minimized);
+  if (minimized !== wasMinimized) {
+    setWasMinimized(minimized);
+    if (minimized) setMentionState(null);
+  }
+
   // Restored: `display:none` dropped the message list's scroll position, so
   // pin it to the end again if the user was following the conversation.
   useEffect(() => {

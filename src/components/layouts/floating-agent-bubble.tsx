@@ -84,7 +84,7 @@ export function FloatingAgentBubble({ orgId }: { orgId: string | undefined }) {
         aria-label={`Minimize ${brand.agentName} to the side`}
         title={`Minimize ${brand.agentName} to the side`}
         // 24x24 (WCAG 2.5.8 minimum target), centred on the button's left edge.
-        className="absolute -left-3 top-3 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] shadow-sm hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+        className="absolute -left-3 top-3 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] shadow-sm hover:text-[var(--text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
       >
         <ChevronRight className="h-3.5 w-3.5" />
       </button>

@@ -55,7 +55,7 @@ export function DrawerTab({
         aria-controls={controls}
         title={`Restore ${label}`}
         className={cn(
-          "flex flex-col items-center gap-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]",
+          "flex flex-col items-center gap-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]",
           isDesktop
             ? "w-8 rounded-md py-3 text-[var(--text-muted)] hover:bg-[var(--primary-tint)] hover:text-[var(--text)]"
             : "h-24 w-10 justify-center rounded-l-lg bg-[var(--primary)] text-[var(--primary-foreground)] shadow-lg",

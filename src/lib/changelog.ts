@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "fix",
-        text: "Full-screen timelines and presentations no longer hide the assistant, and toasts and the Preferences save bar no longer slide underneath an open side panel.",
+        text: "Full-screen timelines and presentations no longer hide the assistant, and on desktop, toasts and the Preferences save bar no longer slide underneath an open side panel.",
       },
       {
         kind: "fix",
@@ -63,7 +63,7 @@ const RELEASES: Release[] = [
       },
       {
         kind: "feature",
-        text: "Minimize the assistant (or any side panel) to a slim tab on the right edge to get the corner of the screen back. The assistant keeps your conversation and anything you were typing, and the tab is remembered after a reload. Escape now minimizes instead of closing.",
+        text: "Minimize the assistant (or any side panel) to a slim tab on the right edge to get the corner of the screen back. While minimized, the assistant keeps your conversation and anything you were typing (opening another panel replaces it, as before), and the tab is remembered after a reload. Escape now minimizes instead of closing.",
       },
     ],
   },
