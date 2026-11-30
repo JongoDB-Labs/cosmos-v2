@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.568.0",
+    date: "2026-11-30",
+    title: "Choose which roles can create API keys",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Settings, API keys now has a \"Who can create API keys\" card: turn API keys on or off for billing admins, members, viewers and guests one role at a time. Owners and admins always can. A turned-off role's existing keys stop working until you turn it back on; they are not deleted.",
+      },
+      {
+        kind: "improvement",
+        text: "\"Members can create their own API keys\" moved into that card. It shows on the Security page too, and saves on its own, so the two pages can't undo each other's changes.",
+      },
+    ],
+  },
+  {
     version: "2.566.0",
     date: "2026-11-30",
     title: "The assistant stays on top, stays put, and can be minimized",
