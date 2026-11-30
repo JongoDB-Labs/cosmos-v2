@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.566.0",
+    date: "2026-11-30",
+    title: "The assistant knows what you have open",
+    highlights: [
+      {
+        kind: "feature",
+        text: "The assistant now knows which project, board and work item you have open, and the board's filters (assignee, status, type and label), so \"move this to Done\" or \"what's blocking these?\" just work. A row above the message box shows what it will use: remove any part with its ×, or turn it off. It only ever uses what you and its own tools can already see, and your search text is never sent.",
+      },
+    ],
+  },
+  {
     version: "2.565.1",
     date: "2026-11-24",
     title: "Boards load faster and stay on screen when a refresh fails",
