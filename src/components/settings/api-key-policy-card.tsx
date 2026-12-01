@@ -48,8 +48,9 @@ function normalise(v: ApiKeyPolicyValue): { memberApiKeysEnabled: boolean; block
 /**
  * "Who can create API keys": the org's switch and the roles allowed to hold
  * keys. Shown on the API keys page and on the Security page; both save
- * through PUT /api-keys/policy, which only SECURITY_MANAGE may call, so
- * neither page's form can overwrite the other's change.
+ * through PUT /api-keys/policy, which only SECURITY_MANAGE may call. The
+ * Security page's own Save never sends these fields, and the card re-syncs
+ * when its parent loads a newer policy.
  *
  * `canEdit` is SECURITY_MANAGE. Without it (a key admin who isn't a security
  * admin) the card is read-only.
@@ -70,6 +71,16 @@ export function ApiKeyPolicyCard({
   // What the server holds, as of the last load or save.
   const [saved, setSaved] = useState(() => normalise(initial));
   const [draft, setDraft] = useState(() => normalise(initial));
+  // A newer policy from the parent (the other page saved, then this page's data
+  // reloaded) replaces both, unsaved edits included: saving a form built on the
+  // old policy would quietly undo the other page's change.
+  const initialKey = JSON.stringify(normalise(initial));
+  const [seenInitial, setSeenInitial] = useState(initialKey);
+  if (initialKey !== seenInitial) {
+    setSeenInitial(initialKey);
+    setSaved(normalise(initial));
+    setDraft(normalise(initial));
+  }
   const dirty =
     draft.memberApiKeysEnabled !== saved.memberApiKeysEnabled
     || draft.blockedRoles.join() !== saved.blockedRoles.join();

@@ -92,3 +92,45 @@ describe("ApiKeyPolicyCard, read-only for a key admin without SECURITY_MANAGE", 
     expect(screen.getByText("Ask a security admin to change this.")).toBeInTheDocument();
   });
 });
+
+describe("ApiKeyPolicyCard, when the parent loads a newer policy", () => {
+  // The Security page keeps the card mounted while its settings reload after the
+  // API keys page saved. A card stuck on the old values would PUT them back and
+  // re-allow the role that was just blocked.
+  const qcWrap = (qc: QueryClient, ui: ReactNode) => <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
+
+  it("shows the newer policy, and Save sends it rather than the old one", async () => {
+    const fetchMock = mockFetch();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      qcWrap(qc, <ApiKeyPolicyCard orgId={ORG_ID} initial={{ memberApiKeysEnabled: true, blockedRoles: [] }} canEdit />),
+    );
+    rerender(
+      qcWrap(qc, <ApiKeyPolicyCard orgId={ORG_ID} initial={{ memberApiKeysEnabled: true, blockedRoles: ["MEMBER"] }} canEdit />),
+    );
+    expect(screen.getByRole("switch", { name: roleToggleLabel("MEMBER") })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: "Save API key policy" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("switch", { name: roleToggleLabel("GUEST") }));
+    fireEvent.click(screen.getByRole("button", { name: "Save API key policy" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      memberApiKeysEnabled: true,
+      blockedRoles: ["MEMBER", "GUEST"],
+    });
+  });
+
+  it("drops unsaved edits made on top of the old policy", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      qcWrap(qc, <ApiKeyPolicyCard orgId={ORG_ID} initial={{ memberApiKeysEnabled: true, blockedRoles: [] }} canEdit />),
+    );
+    fireEvent.click(screen.getByRole("switch", { name: roleToggleLabel("VIEWER") }));
+    rerender(
+      qcWrap(qc, <ApiKeyPolicyCard orgId={ORG_ID} initial={{ memberApiKeysEnabled: true, blockedRoles: ["MEMBER"] }} canEdit />),
+    );
+    expect(screen.getByRole("switch", { name: roleToggleLabel("VIEWER") })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("switch", { name: roleToggleLabel("MEMBER") })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: "Save API key policy" })).toBeDisabled();
+  });
+});
