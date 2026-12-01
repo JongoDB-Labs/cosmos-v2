@@ -162,12 +162,19 @@ export async function updateOwnRoutine(ctx: AuthContext, routine: CosmoRoutine, 
       actorCap: maskToDb(ctx.permissions),
     },
     select: ROUTINE_SELECT,
-  }).catch((e: unknown) => {
+  }).catch(async (e: unknown) => {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2025" && (resuming || pausing)) {
+      // A bare pause of a routine an admin or the system paused just now: it
+      // is already paused, as the owner asked. Done, and their label stays.
+      if (pausing && Object.keys(patch).length === 1) {
+        const current = await prisma.cosmoRoutine.findUnique({ where: { id: routine.id }, select: ROUTINE_SELECT });
+        if (current?.pausedAt) return { current };
+      }
       throw new ProblemError(409, "conflict", "This routine was paused or resumed by someone else just now. Reload and try again.");
     }
     throw e;
   });
+  if ("current" in row) return row.current;
   const action = pausing ? "cosmo_routine.paused" : resuming ? "cosmo_routine.resumed" : "cosmo_routine.updated";
   await logAudit({
     orgId: ctx.orgId, userId: ctx.userId, action, entity: "cosmo_routine", entityId: routine.id,

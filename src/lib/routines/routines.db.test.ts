@@ -28,7 +28,7 @@ import { ROUTINE_LIMITS, readFindings, type RoutineInput } from "./types";
  * a created-date window moves a fake clock (`Date.now`, which the run's budget
  * reads) on by `ms`. `candidatesMs` does the same for the comparison's query.
  */
-const slow = vi.hoisted(() => ({ ms: 0, candidatesMs: 0, calls: 0, skew: 0 }));
+const slow = vi.hoisted(() => ({ ms: 0, candidatesMs: 0, calls: 0, candidateCalls: 0, skew: 0 }));
 vi.mock("@/lib/query/execute.server", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/query/execute.server")>();
   return {
@@ -38,7 +38,10 @@ vi.mock("@/lib/query/execute.server", async (importOriginal) => {
       if (/created >= \d{4}-/.test(cql)) {
         slow.calls++;
         slow.skew += slow.ms;
-      } else if (/created >= -365d/.test(cql)) slow.skew += slow.candidatesMs;
+      } else if (/created >= -365d/.test(cql)) {
+        slow.candidateCalls++;
+        slow.skew += slow.candidatesMs;
+      }
       return real.matchingItemIds(...args);
     },
   };
@@ -309,10 +312,10 @@ describe("the duplicate check", () => {
     const realNow = Date.now.bind(Date);
     afterEach(() => {
       vi.restoreAllMocks();
-      Object.assign(slow, { ms: 0, candidatesMs: 0, calls: 0, skew: 0 });
+      Object.assign(slow, { ms: 0, candidatesMs: 0, calls: 0, candidateCalls: 0, skew: 0 });
     });
     const slowClock = () => {
-      Object.assign(slow, { calls: 0, skew: 0 });
+      Object.assign(slow, { calls: 0, candidateCalls: 0, skew: 0 });
       vi.spyOn(Date, "now").mockImplementation(() => realNow() + slow.skew);
     };
     const NO_CURSOR_ID = null;
@@ -367,6 +370,33 @@ describe("the duplicate check", () => {
       slow.candidatesMs = 0;
       await runScheduled(r.id, new Date(Date.now() + 1_000));
       expect((await routineRow(r.id)).dupCursorId).toBe(rows[ROUTINE_LIMITS.newItems - 1].id);
+    }, 60_000);
+
+    it("reading stops early enough to leave time to compare", async () => {
+      const { r } = await farBulk();
+      slow.ms = 4_000;
+      slowClock();
+      expect((await runScheduled(r.id)).status).toBe("NO_FINDINGS");
+      // The reserve stops reading about 15 s in: 4 queries, not the 7 or 8 that fit before the deadline.
+      expect(slow.calls).toBeLessThanOrEqual(4);
+    }, 60_000);
+
+    it("a few new items it never gets to compare: the next run fails, it doesn't repeat as clean", async () => {
+      const PA = await mkProject(orgId, "SG");
+      const PB = await mkProject(orgId, "SH");
+      await mkItem(PA, "zq stall alpha one");
+      await mkItem(PB, "zq stall beta two");
+      const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [PA, PB] }));
+      await prisma.cosmoRoutine.updateMany({ where: { orgId: { in: orgIds }, id: { not: r.id } }, data: { nextRunAt: new Date(Date.now() + 30 * DAY) } });
+      slow.candidatesMs = 30_000;
+      slowClock();
+      // Out of time after the first project's candidates: the second isn't loaded, nothing is compared.
+      expect((await runScheduled(r.id)).status).not.toBe("FAILED");
+      expect(slow.candidateCalls).toBe(1);
+      // The cursor already sits just before the first new item, so it can't move again.
+      const run2 = await runScheduled(r.id, new Date(Date.now() + 1_000));
+      expect(run2.status).toBe("FAILED");
+      expect(run2.error).toMatch(/ran out of time/);
     }, 60_000);
 
     it("so slow that it can't move at all: the run fails, it doesn't pass as clean", async () => {
@@ -537,9 +567,22 @@ describe("what is saved with a routine", () => {
     expect((await routineRow(r.id)).pausedAt).not.toBeNull();
   });
 
+  it("an owner's pause racing an admin's pause: done, and the admin's pause stays", async () => {
+    const ownerCtx = await ctxOf(owner.id);
+    const r = await createRoutine(ownerCtx, base());
+    // The owner's request loaded the routine while it was running...
+    const stale = await routineRow(r.id);
+    // ...then an admin paused it, before the owner's write.
+    await adminSetPaused(await ctxOf(admin.id), await routineRow(r.id), true);
+    await expect(updateOwnRoutine(ownerCtx, stale, { paused: true })).resolves.toMatchObject({ pausedBy: "ADMIN" });
+    expect(await routineRow(r.id)).toMatchObject({ pausedBy: "ADMIN" });
+    // Paused together with an edit: refused, so the edit isn't silently dropped.
+    await expect(updateOwnRoutine(ownerCtx, stale, { paused: true, name: "x" })).rejects.toThrow(/just now/);
+  });
+
   it("notification links carry the org's slug (a web push opens them as they are)", async () => {
     const u = await mkUser(orgId, "MEMBER", `link-${Math.random().toString(36).slice(2, 6)}`);
-    const P = await mkProject(orgId, "RV");
+    const P = await mkProject(orgId, "RY");
     await mkItem(P, "link stale", { columnEnteredAt: new Date(Date.now() - 30 * DAY) });
     const r = await createRoutine(await ctxOf(u.id), base({ check: "STALE", params: { days: 14 }, projectIds: [P] }));
     await runScheduled(r.id);
@@ -803,7 +846,7 @@ describe("Run now", () => {
 describe("findings as the owner sees them", () => {
   it("open pairs stay listed after a run that finds nothing new; only new pairs notify", async () => {
     const u = await mkUser(orgId, "MEMBER", `keep-${Math.random().toString(36).slice(2, 6)}`);
-    const P = await mkProject(orgId, "RU");
+    const P = await mkProject(orgId, "RX");
     const a = await mkItem(P, `Invoice totals round the wrong way ${stamp}`);
     const b = await mkItem(P, `Invoice totals round the wrong way ${stamp}`);
     const c = await mkItem(P, `Search ignores accented letters ${stamp}`);

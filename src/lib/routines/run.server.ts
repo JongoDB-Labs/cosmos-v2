@@ -313,15 +313,24 @@ async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date,
   let candidatesCapped = false;
   if (batch.length > 0) {
     const candidates: DupItem[] = [];
+    // Comparing against only some projects' candidates would miss pairs: out of
+    // time before all are loaded, nothing is compared (checked stays 0).
+    let loaded = true;
     for (const projectId of [...new Set(batch.map((b) => b.projectId))]) {
+      if (Date.now() > deadline) {
+        loaded = false;
+        break;
+      }
       const ids = await matchingItemIds(ctx, { cql: CANDIDATES_CQL }, { projectIds: [projectId], limit: IDS_ONLY_MAX, timeoutMs: QUERY_TIMEOUT_MS, now });
       if (ids.length >= IDS_ONLY_MAX) candidatesCapped = true;
       candidates.push(...(await loadDupItems(ids)));
     }
-    const r = findDuplicatePairs(batch, candidates, { dismissed, deadline, maxPairs: ROUTINE_LIMITS.pairs });
-    found = r.pairs.map((p) => ({ kind: "duplicate" as const, a: p.a, b: p.b, score: p.score }));
-    checked = r.checked;
-    cut = r.truncated;
+    if (loaded) {
+      const r = findDuplicatePairs(batch, candidates, { dismissed, deadline, maxPairs: ROUTINE_LIMITS.pairs });
+      found = r.pairs.map((p) => ({ kind: "duplicate" as const, a: p.a, b: p.b, score: p.score }));
+      checked = r.checked;
+      cut = r.truncated;
+    }
   }
 
   // New pairs are all kept (the scoring stops before the cap, see `checked`);
@@ -332,7 +341,9 @@ async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date,
   const findings = [...found, ...carried.slice(0, room)].sort(byScore);
 
   const cursorTo = nextCursor(cursor, batch, checked, fresh.seenBefore);
-  if (fresh.more && !cursorTo) throw new RoutineStalled();
+  // Work left (unread, or read but not compared) and a cursor that can't move:
+  // the run would repeat forever looking clean. Fail it instead.
+  if ((fresh.more || checked < batch.length) && !cursorTo) throw new RoutineStalled();
   return {
     findings,
     totalCount: findings.length,
