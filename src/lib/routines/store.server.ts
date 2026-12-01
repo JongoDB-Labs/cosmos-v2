@@ -139,8 +139,16 @@ export async function updateOwnRoutine(ctx: AuthContext, routine: CosmoRoutine, 
   }
   const resuming = patch.paused === false && !!routine.pausedAt;
   const pausing = patch.paused === true && !routine.pausedAt;
+  // `routine` was read before this write: an admin may have paused it since.
+  // The write is guarded so a resume never lifts an admin's pause, and a pause
+  // never relabels one (no row matches: refused, as above).
+  const guard: Prisma.CosmoRoutineWhereInput = resuming
+    ? { OR: [{ pausedBy: null }, { pausedBy: { not: CosmoRoutinePausedBy.ADMIN } }] }
+    : pausing
+      ? { pausedAt: null }
+      : {};
   const row = await prisma.cosmoRoutine.update({
-    where: { id: routine.id },
+    where: { id: routine.id, AND: [guard] },
     data: {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(params !== undefined ? { params: params as Prisma.InputJsonValue } : {}),
@@ -154,6 +162,11 @@ export async function updateOwnRoutine(ctx: AuthContext, routine: CosmoRoutine, 
       actorCap: maskToDb(ctx.permissions),
     },
     select: ROUTINE_SELECT,
+  }).catch((e: unknown) => {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2025" && (resuming || pausing)) {
+      throw new ProblemError(409, "conflict", "This routine was paused or resumed by someone else just now. Reload and try again.");
+    }
+    throw e;
   });
   const action = pausing ? "cosmo_routine.paused" : resuming ? "cosmo_routine.resumed" : "cosmo_routine.updated";
   await logAudit({
