@@ -27,6 +27,11 @@ const ROOT = "src/components";
  */
 const NOT_A_WORK_ITEM_STATE = new Map<string, string>([
   [
+    "assistant/page-context-chip.tsx",
+    "Strikes a part of the assistant's page-context chip that the server could not use. " +
+      "Not an item's state.",
+  ],
+  [
     "notes/editor/theme.ts",
     "A Lexical editor theme token: the strikethrough the AUTHOR applied to their own " +
       "text with the toolbar. Nothing to do with item state.",

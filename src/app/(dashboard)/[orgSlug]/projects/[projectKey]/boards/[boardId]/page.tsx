@@ -4,6 +4,7 @@ import { canReadProject } from "@/lib/rbac/project-access";
 import { redirect, notFound } from "next/navigation";
 import { isBoardVisible } from "@/lib/rbac/board-access";
 import { BoardRenderer } from "./board-renderer";
+import { BoardPageContext } from "@/components/assistant/page-context-registrars";
 import { escapeLike } from "@/lib/query/like";
 
 type PageParams = {
@@ -73,15 +74,19 @@ export default async function BoardPage({ params }: PageParams) {
       : null);
 
   return (
-    <BoardRenderer
-      orgId={ctx.orgId}
-      projectId={project.id}
-      projectKey={project.key}
-      boardId={board.id}
-      boardType={board.type}
-      viewMode={viewMode}
-      boardTeamId={board.teamId}
-      viewerUserId={ctx.userId}
-    />
+    <>
+      {/* Tells the assistant which board is open: the resolved row id, not the slug. */}
+      <BoardPageContext id={board.id} name={board.name} />
+      <BoardRenderer
+        orgId={ctx.orgId}
+        projectId={project.id}
+        projectKey={project.key}
+        boardId={board.id}
+        boardType={board.type}
+        viewMode={viewMode}
+        boardTeamId={board.teamId}
+        viewerUserId={ctx.userId}
+      />
+    </>
   );
 }

@@ -133,3 +133,62 @@ describe("assistant messages — the agent runs with the caller's AuthContext", 
     expect(runAgentLoop.mock.calls[0][0].auth).toBe(keyCtx);
   });
 });
+
+// What the user has open rides on every message. It is parsed apart from the
+// message and leniently: a bad part is dropped, never a 400 for the message.
+describe("assistant messages — page context", () => {
+  const P = "11111111-1111-4111-8111-111111111111";
+  const B = "22222222-2222-4222-8222-222222222222";
+  const reply = { text: "ok", transcript: "ok", toolCalls: [] };
+  const send = (context: unknown, accept = "text/event-stream") =>
+    POST(
+      new NextRequest("http://localhost/api/v1/orgs/o1/assistant/conversations/c1/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", accept },
+        body: JSON.stringify({ content: "move this", context }),
+      }),
+      { params },
+    );
+  const passed = () => (runAgentLoop.mock.calls.at(-1)?.[0] as { pageContext?: unknown }).pageContext;
+
+  it("passes a valid context to the loop and streams what was kept, before the text", async () => {
+    runAgentLoop.mockImplementation(async ({ onPageContext, onDelta }: { onPageContext?: (a: unknown) => void; onDelta: (t: string) => void }) => {
+      onPageContext?.({ projectId: P, boardId: false, workItemId: false, filters: false });
+      onDelta("ok");
+      return reply;
+    });
+    const res = await send({ projectId: P, boardId: B, page: "board", filters: { statusKeys: ["done"], others: true } });
+    expect(res.status).toBe(200);
+    expect(passed()).toEqual({ projectId: P, boardId: B, page: "board", filters: { statusKeys: ["done"], others: true } });
+    const events = await readEvents(res);
+    const ctx = events.findIndex((e) => e.type === "context");
+    expect(events[ctx]).toEqual({ type: "context", accepted: { projectId: P, boardId: false, workItemId: false, filters: false } });
+    expect(ctx).toBeLessThan(events.findIndex((e) => e.type === "text"));
+  });
+
+  it("drops only the bad parts: a bad uuid, an unknown page, an unknown key", async () => {
+    runAgentLoop.mockResolvedValue(reply);
+    const res = await send({ projectId: "not-a-uuid", boardId: B, page: "secret-page", extra: "x" });
+    expect(res.status).toBe(200);
+    expect(passed()).toEqual({ boardId: B });
+  });
+
+  it("a context that is not an object is ignored, and the message is still answered", async () => {
+    runAgentLoop.mockResolvedValue(reply);
+    const res = await send("project FAL please");
+    expect(res.status).toBe(200);
+    expect(passed()).toBeUndefined();
+    expect((runAgentLoop.mock.calls.at(-1)?.[0] as { onPageContext?: unknown }).onPageContext).toBeUndefined();
+  });
+
+  it("blocking: returns contextAccepted on the message", async () => {
+    runAgentLoop.mockImplementation(async ({ onPageContext }: { onPageContext?: (a: unknown) => void }) => {
+      onPageContext?.({ projectId: false, boardId: B, workItemId: false, filters: false });
+      return reply;
+    });
+    const res = await send({ boardId: B }, "application/json");
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect((body.data ?? body).contextAccepted).toEqual({ projectId: false, boardId: B, workItemId: false, filters: false });
+  });
+});

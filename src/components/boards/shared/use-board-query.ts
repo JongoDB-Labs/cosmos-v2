@@ -32,6 +32,8 @@ import type { CqlDiagnostic } from "@/lib/query/errors";
 import type { WorkItemFilter } from "@/lib/work-items/query/filter";
 import { useCqlSchema, useCqlUrlState, useCqlValidate, viewerTimeZone, type CqlClientSchema, type QueryMode } from "@/components/work-items/cql/use-cql";
 import { IDS_ONLY_MAX, amongLimitMessage } from "@/lib/query/ids-limit";
+import { filterIdsFromCql } from "@/lib/assistant/filter-ids";
+import { useFiltersPageContext } from "@/components/assistant/page-context-registrars";
 
 const ref = (field: "project" | "sprint" | "pi", entity: "project" | "interval", id: string, label?: string): CqlNode => ({
   op: "cmp",
@@ -133,6 +135,11 @@ export function useBoardQuery(opts: {
   const enabled = cqlSchema.enabled;
   const url = useCqlUrlState();
   const validation = useCqlValidate(orgId, url.cql, enabled);
+  // The assistant gets the user's query as ids only: read from the RESOLVED
+  // query the server just returned (refs carry ids), never the text.
+  const resolvedQuery = enabled && validation.data?.valid ? validation.data.query : null;
+  const assistantFilters = useMemo(() => filterIdsFromCql(resolvedQuery), [resolvedQuery]);
+  useFiltersPageContext(assistantFilters);
 
   const sprintId = sprint?.id ?? null;
   const sprintName = sprint?.name;

@@ -714,6 +714,34 @@ export async function deleteWorkItem(
 const getWorkItemSchema = z.object({ itemId: z.string().uuid() });
 
 /**
+ * May this caller read this work item, as `get_work_item` decides it: ITEM_READ,
+ * the row in this org, then its project's read gate. Returns the row with the
+ * caller's `select`, or the refusal `get_work_item` answers with ("not found"
+ * for missing and hidden alike). Shared with the assistant's page context
+ * (`lib/ai/page-context.ts`), so the two can never disagree.
+ */
+export async function readableWorkItem<S extends Prisma.WorkItemSelect & { projectId: true }>(
+  ctx: ToolContext,
+  itemId: string,
+  select: S,
+): Promise<{ error: string } | { item: Prisma.WorkItemGetPayload<{ select: S }> }> {
+  const denied = await assertPermission(ctx, Permission.ITEM_READ);
+  if (denied) return denied;
+  const item = (await prisma.workItem.findFirst({
+    where: { id: itemId, orgId: ctx.orgId },
+    select,
+  })) as Prisma.WorkItemGetPayload<{ select: S }> | null;
+  if (!item) return { error: "Work item not found" };
+
+  // Existing in the org is NOT access: the project may be team-scoped and
+  // closed to this actor. Same message either way, so a refusal never confirms
+  // the row is real — `deleteWorkItem` above takes the same care.
+  const outOfScope = await assertProjectRead(ctx, (item as { projectId: string }).projectId, "ITEM_READ");
+  if (outOfScope) return { error: "Work item not found" };
+  return { item };
+}
+
+/**
  * ONE work item, in full — the read the agent did not have.
  *
  * Every existing read projection omits `description`: `listWorkItems` selects
@@ -743,24 +771,16 @@ export async function getWorkItem(
     return { error: `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ")}` };
   }
 
-  const item = await prisma.workItem.findFirst({
-    where: { id: parsed.data.itemId, orgId: ctx.orgId },
-    select: {
-      id: true, ticketNumber: true, title: true, description: true,
-      columnKey: true, priority: true, assigneeId: true, createdById: true,
-      intervalId: true, parentId: true, teamId: true, storyPoints: true,
-      startDate: true, dueDate: true, completedAt: true, workItemTypeId: true,
-      tags: true, archivedAt: true, projectId: true,
-      createdAt: true, updatedAt: true,
-    },
+  const found = await readableWorkItem(ctx, parsed.data.itemId, {
+    id: true, ticketNumber: true, title: true, description: true,
+    columnKey: true, priority: true, assigneeId: true, createdById: true,
+    intervalId: true, parentId: true, teamId: true, storyPoints: true,
+    startDate: true, dueDate: true, completedAt: true, workItemTypeId: true,
+    tags: true, archivedAt: true, projectId: true,
+    createdAt: true, updatedAt: true,
   });
-  if (!item) return { error: "Work item not found" };
-
-  // Existing in the org is NOT access: the project may be team-scoped and
-  // closed to this actor. Same message either way, so a refusal never confirms
-  // the row is real — `deleteWorkItem` above takes the same care.
-  const outOfScope = await assertProjectRead(ctx, item.projectId, "ITEM_READ");
-  if (outOfScope) return { error: "Work item not found" };
+  if ("error" in found) return found;
+  const item = found.item;
 
   const names = await assigneeNames(
     ctx.orgId,

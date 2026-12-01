@@ -18,6 +18,11 @@ import { checkRateLimit } from "@/lib/rate-limit/guard";
 import { runAgentLoop, type AgentToolCall } from "@/lib/ai/agent-loop";
 import { buildAssistantSystemPrompt } from "@/lib/ai/assistant-prompt";
 import {
+  parsePageContext,
+  type PageContextAccepted,
+  type PageContextInput,
+} from "@/lib/ai/page-context";
+import {
   generateConversationTitle,
   DEFAULT_CONVERSATION_TITLE,
 } from "@/lib/ai/conversation-title";
@@ -119,6 +124,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     const body = await readJsonBody(request);
     const data = sendMessageSchema.parse(body);
+    // What the user has open, parsed on its own and leniently: it rides on
+    // every message, so a bad part is dropped rather than failing the send.
+    // Untrusted — the agent loop checks every id before using it.
+    const pageContext = parsePageContext(
+      body && typeof body === "object" ? (body as { context?: unknown }).context : undefined,
+    );
 
     // Resolve the model: honor the per-request value when it's in our
     // allowlist, otherwise fall back to the env-configured default.
@@ -185,6 +196,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       // ⇒ never titled) and THIS turn's user message (the first, when default).
       priorTitle: conversation.title,
       userContent: data.content,
+      pageContext,
     };
 
     if (wantsStream) {
@@ -215,6 +227,8 @@ interface IterationCtx {
   priorTitle: string;
   /** This turn's raw user message — the first exchange's user side when titling. */
   userContent: string;
+  /** What the client says the user has open. Unchecked here; see page-context.ts. */
+  pageContext: PageContextInput | undefined;
 }
 
 /**
@@ -247,6 +261,7 @@ async function maybeGenerateTitle(
 }
 
 async function runBlocking(ctx: IterationCtx): Promise<Response> {
+  let contextAccepted: PageContextAccepted | undefined;
   const result = await runAgentLoop({
     orgId: ctx.orgId,
     userId: ctx.userId,
@@ -256,6 +271,8 @@ async function runBlocking(ctx: IterationCtx): Promise<Response> {
     systemPrompt: ctx.systemPrompt,
     initialPrompt: ctx.initialPrompt,
     model: ctx.model,
+    pageContext: ctx.pageContext,
+    ...(ctx.pageContext && { onPageContext: (a: PageContextAccepted) => { contextAccepted = a; } }),
   });
 
   // The transcript, not the final turn alone, so a blocking client stores the
@@ -268,7 +285,8 @@ async function runBlocking(ctx: IterationCtx): Promise<Response> {
   // Auto-title after the first exchange (persists on the conversation). Non-
   // streaming clients pick the new title up on their next conversation-list fetch.
   await maybeGenerateTitle(ctx, result.text);
-  return created(assistantMsg);
+  // What of the page context was used, for clients that show it. Old clients ignore it.
+  return created(contextAccepted ? { ...assistantMsg, contextAccepted } : assistantMsg);
 }
 
 function runStreaming(ctx: IterationCtx): Response {
@@ -300,6 +318,10 @@ function runStreaming(ctx: IterationCtx): Response {
           systemPrompt: ctx.systemPrompt,
           initialPrompt: ctx.initialPrompt,
           model: ctx.model,
+          pageContext: ctx.pageContext,
+          // What of the page context was kept, before any text: the panel marks the
+          // parts it could not use. Same event for missing and not-allowed.
+          ...(ctx.pageContext && { onPageContext: (accepted: PageContextAccepted) => send({ type: "context", accepted }) }),
           onDelta: (textSoFar) => {
             // onDelta carries the cumulative text of the whole run. Emit only
             // the newly-appended slice so the client appends, not re-renders,

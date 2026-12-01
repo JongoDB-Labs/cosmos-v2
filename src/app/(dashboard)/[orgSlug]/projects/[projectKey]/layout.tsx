@@ -15,6 +15,7 @@ import { ProjectBoardTabs } from "./board-tabs";
 import { cqlEnabled } from "@/lib/query/flag";
 import { ClassificationBanner } from "@/components/security/classification-banner";
 import { escapeLike } from "@/lib/query/like";
+import { ProjectPageContext } from "@/components/assistant/page-context-registrars";
 
 type LayoutParams = {
   params: Promise<{ orgSlug: string; projectKey: string }>;
@@ -167,6 +168,8 @@ export default async function ProjectLayout({
     <div className="flex flex-col h-full">
       {/* Data-classification marking strip (FOUO+); renders nothing otherwise. */}
       <ClassificationBanner orgId={ctx.orgId} projectId={project.id} />
+      {/* Tells the assistant which project is open (id checked server-side). */}
+      <ProjectPageContext id={project.id} name={project.name} />
 
       {/* Project header AND the board tabs: one band.
           These were two stacked bands -- `px-4 py-3 border-b` here and the
