@@ -10,8 +10,9 @@ import { prisma } from "@/lib/db/client";
 import { createTestSession } from "@/lib/testing/sessions";
 import { mintApiKey } from "@/lib/auth/api-key";
 import { createFixtureWorkItem, ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
+import { scopeMask } from "@/lib/auth/api-key-scopes";
 
-const h = vi.hoisted(() => ({ headers: new Headers() }));
+const h = vi.hoisted(() => ({ headers: new Headers(), allBits: false }));
 vi.mock("next/headers", () => ({
   headers: async () => h.headers,
   cookies: async () => ({
@@ -23,6 +24,13 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("react", async (orig) => ({ ...(await orig<typeof import("react")>()), cache: <T,>(fn: T) => fn }));
 vi.mock("next/cache", async (orig) => ({ ...(await orig<typeof import("next/cache")>()), revalidateTag: () => undefined }));
+// A key whose scopes grant every permission bit, so the only thing left to
+// refuse it is the contract's empty `scopes` (no later bit check can hide a
+// contract that started admitting keys).
+vi.mock("@/lib/auth/api-key-scopes", async (orig) => {
+  const real = await orig<typeof import("@/lib/auth/api-key-scopes")>();
+  return { ...real, scopeMask: (scopes: string[]) => (h.allBits ? (1n << 256n) - 1n : real.scopeMask(scopes)) };
+});
 
 import { GET as list, POST as create } from "./route";
 import { PATCH as patch, DELETE as remove } from "./[routineId]/route";
@@ -94,13 +102,41 @@ describe("Cosmo routine routes", () => {
     for (const c of contracts) expect((c as { scopes: string[] }).scopes).toEqual([]);
   });
 
-  it("refuse every API key, even one with every scope", async () => {
-    const { token } = await mintApiKey({ orgId, name: "all", scopes: ["read", "items:write", "admin"], createdById: owner.id });
-    asKey(token);
-    expect((await list(req("GET"), p())).status).toBe(403);
-    expect((await create(req("POST", body), p())).status).toBe(403);
-    expect((await orgList(req("GET"), p())).status).toBe(403);
-    expect(await prisma.cosmoRoutine.count({ where: { orgId } })).toBe(0);
+  describe("refuse every API key, even one holding every permission bit", () => {
+    let token: string;
+    let id: { routineId: string };
+    const ids = { a: "00000000-0000-4000-8000-000000000001", b: "00000000-0000-4000-8000-000000000002" };
+    beforeAll(async () => {
+      token = (await mintApiKey({ orgId, name: "all", scopes: ["read", "items:write"], createdById: admin.id })).token;
+      as(owner);
+      id = { routineId: (await (await create(req("POST", body), p())).json()).routine.id };
+      h.allBits = true;
+    });
+    afterAll(async () => {
+      h.allBits = false;
+      await prisma.cosmoRoutine.deleteMany({ where: { orgId } });
+    });
+
+    it("the mock really grants every bit", () => expect(scopeMask(["read"])).toBe((1n << 256n) - 1n));
+
+    it.each([
+      ["list", () => list(req("GET"), p())],
+      ["create", () => create(req("POST", body), p())],
+      ["edit", () => patch(req("PATCH", { name: "by a key" }), pr(id))],
+      ["delete", () => remove(req("DELETE"), pr(id))],
+      ["run now", () => run(req("POST"), pr(id))],
+      ["findings", () => findings(req("GET"), pr(id))],
+      ["dismiss", () => dismiss(req("POST", ids), pr(id))],
+      ["admin list", () => orgList(req("GET"), p())],
+      ["org switch", () => orgPatch(req("PATCH", { enabled: false }), p())],
+    ] as const)("%s: 403, nothing changed", async (_label, call) => {
+      asKey(token);
+      expect((await call()).status).toBe(403);
+      expect(await prisma.cosmoRoutine.findUniqueOrThrow({ where: { id: id.routineId } })).toMatchObject({ name: body.name });
+      expect(await prisma.cosmoRoutine.count({ where: { orgId } })).toBe(1);
+      expect(await prisma.cosmoRoutineRun.count({ where: { routineId: id.routineId } })).toBe(0);
+      expect((await prisma.organization.findUniqueOrThrow({ where: { id: orgId } })).settings).not.toMatchObject({ routines: { enabled: false } });
+    });
   });
 
   it("need Cosmo (CHAT_USE): a viewer can't create one", async () => {
