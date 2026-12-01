@@ -5,9 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { jsonFetch, fetchErrorOf } from "@/lib/query/json-fetcher";
 import { useOrgQueryKey } from "@/lib/query/keys";
 import { LoadError } from "@/components/ui/load-error";
-import { loadErrorMessage } from "@/components/boards/shared/board-load-state";
-import { useBoardLoadState } from "@/components/boards/shared/use-board-load-state";
-import { useRefreshFailedNotice } from "@/components/boards/shared/use-refresh-failed-notice";
+import { loadErrorMessage } from "@/lib/query/load-state";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -109,8 +109,8 @@ export function OkrBoard({ orgId, projectId }: OkrBoardProps) {
   const objectives = objectivesQ.data ?? [];
   const loading = objectivesQ.isLoading;
   // Fatal vs stale: a failed background refresh keeps the loaded objectives
-  // (boards/shared/board-load-state.ts). Intervals stay non-critical.
-  const load = useBoardLoadState([{ queryKey: objectivesKey, query: objectivesQ }]);
+  // (lib/query/load-state.ts). Intervals stay non-critical.
+  const load = useLoadState([{ queryKey: objectivesKey, query: objectivesQ }]);
   useRefreshFailedNotice(load.refreshFailed, load.noticeKey);
 
   // Intervals for the timebox picker, on the key the panel already reads.

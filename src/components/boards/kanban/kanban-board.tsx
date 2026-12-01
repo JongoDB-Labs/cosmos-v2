@@ -82,12 +82,12 @@ import { toast } from "sonner";
 import { LoadError } from "@/components/ui/load-error";
 import {
   FRESH_READ,
-  classifyBoardLoad,
+  classifyLoad,
   loadErrorMessage,
   recordFetch,
   type ReadMemory,
-} from "@/components/boards/shared/board-load-state";
-import { useRefreshFailedNotice } from "@/components/boards/shared/use-refresh-failed-notice";
+} from "@/lib/query/load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import {
   MoveDatesDialog,
   type MoveDatesPrompt,
@@ -194,7 +194,7 @@ function KanbanBoardInner({
   const [error, setError] = useState<unknown>(null);
   // A background refresh failed while this board was loaded: keep showing it,
   // with a notice. Tagged with the board it belongs to, so a board switch
-  // never inherits it (boards/shared/board-load-state.ts).
+  // never inherits it (lib/query/load-state.ts).
   const [refreshFailedFor, setRefreshFailedFor] = useState<string | null>(null);
   // Initialize filter state FROM the URL so a shared/reloaded link restores the
   // filtered + swim-laned view. Computed once on mount (searchParams is stable
@@ -508,7 +508,7 @@ function KanbanBoardInner({
         );
         if (boardRes.status === "rejected" || itemsRes.status === "rejected") {
           const hasData = loadedForRef.current === forIdentity;
-          const verdict = classifyBoardLoad([
+          const verdict = classifyLoad([
             {
               error: boardRes.status === "rejected" ? boardRes.reason : null,
               hasData,

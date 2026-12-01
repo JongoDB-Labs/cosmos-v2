@@ -4,6 +4,9 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import { useOrgQueryKey } from "@/lib/query/keys";
+import { loadErrorMessage } from "@/lib/query/load-state";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import { useOrgMutation } from "@/lib/query/use-org-mutation";
 import { notifyError } from "@/lib/errors/notify";
 import { Button } from "@/components/ui/button";
@@ -195,15 +198,15 @@ export function GoalsBoard({ orgId, projectId }: GoalsBoardProps) {
   const goalsApi = `${apiBase}/goals`;
 
   const goalsKey = useOrgQueryKey("goals", projectId);
-  const {
-    data: goals = [],
-    isLoading,
-    isError,
-    refetch,
-  } = useQuery({
+  const goalsQ = useQuery({
     queryKey: goalsKey,
     queryFn: () => jsonFetch<Goal[]>(goalsApi),
   });
+  const { data: goals = [], isLoading } = goalsQ;
+  // Fatal vs stale (lib/query/load-state.ts): a failed background refresh keeps
+  // the loaded goals and shows a toast. A 404 means the project is gone.
+  const load = useLoadState([{ queryKey: goalsKey, query: goalsQ, notFoundIsAccess: true }]);
+  useRefreshFailedNotice(load.refreshFailed, load.noticeKey);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
@@ -271,15 +274,16 @@ export function GoalsBoard({ orgId, projectId }: GoalsBoardProps) {
     [linkingGoal, goals],
   );
 
-  if (isLoading) return <GoalsBoardSkeleton />;
+  // "Try again" in flight shows the skeleton, so it can't be clicked twice.
+  if (isLoading || (load.fatal && load.fetching)) return <GoalsBoardSkeleton />;
 
-  if (isError) {
+  if (load.fatal) {
     return (
       <div className="mx-auto max-w-3xl p-4">
         <LoadError
-          onRetry={() => {
-            void refetch();
-          }}
+          title="Couldn't load goals"
+          description={loadErrorMessage(load.fatalError)}
+          onRetry={load.retry}
         />
       </div>
     );

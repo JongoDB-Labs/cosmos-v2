@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from "vitest";
 import { renderHook, act, waitFor, cleanup } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { FetchError } from "@/lib/query/json-fetcher";
-import { useBoardLoadState } from "./use-board-load-state";
+import { useLoadState } from "@/hooks/use-load-state";
 
 afterEach(cleanup);
 
@@ -25,7 +25,7 @@ function setup(initial?: (qc: QueryClient) => void) {
           return [`item of ${id}`];
         },
       });
-      return useBoardLoadState([{ queryKey: key, query: q, notFoundIsAccess: true }]);
+      return useLoadState([{ queryKey: key, query: q, notFoundIsAccess: true }]);
     },
     { wrapper, initialProps: { id: "a" } },
   );
@@ -34,7 +34,7 @@ function setup(initial?: (qc: QueryClient) => void) {
 
 const http = (status: number) => new FetchError(status, null, `HTTP ${status}`);
 
-describe("useBoardLoadState", () => {
+describe("useLoadState", () => {
   it("a failed fetch sets refreshFailed; setQueryData does not clear it; a successful fetch does", async () => {
     const { qc, server, hook } = setup();
     await waitFor(() => expect(hook.result.current.fatal).toBe(false));
@@ -97,7 +97,7 @@ describe("useBoardLoadState", () => {
             return ["fresh"];
           },
         });
-        return useBoardLoadState([{ queryKey: key, query: q, notFoundIsAccess: true }]);
+        return useLoadState([{ queryKey: key, query: q, notFoundIsAccess: true }]);
       },
       { wrapper },
     );
@@ -135,7 +135,7 @@ describe("useBoardLoadState", () => {
       () => {
         const key = ["items", "a"];
         const q = useQuery({ queryKey: key, queryFn: async () => ["fresh"], enabled: false });
-        return useBoardLoadState([{ queryKey: key, query: q }]);
+        return useLoadState([{ queryKey: key, query: q }]);
       },
       { wrapper },
     );
@@ -158,7 +158,7 @@ describe("useBoardLoadState", () => {
             return ["ok"];
           },
         });
-        return useBoardLoadState([{ queryKey: key, query: q }]);
+        return useLoadState([{ queryKey: key, query: q }]);
       },
       { wrapper },
     );
@@ -167,5 +167,36 @@ describe("useBoardLoadState", () => {
     act(() => result.current.retry());
     await waitFor(() => expect(result.current.fatal).toBe(false));
     expect(result.current.refreshFailed).toBe(false);
+  });
+
+  it("with keepPreviousData, a NEW key whose first fetch fails is fatal, not the old key's rows", async () => {
+    // The Issues list keeps the previous search on screen while a new one loads.
+    // If the new search fails, its "data" must not be the old search's rows.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const server = { fail: null as null | FetchError };
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const hook = renderHook(
+      ({ id }: { id: string }) => {
+        const key = ["search", id];
+        const q = useQuery({
+          queryKey: key,
+          queryFn: async () => {
+            if (server.fail) throw server.fail;
+            return [`row of ${id}`];
+          },
+          placeholderData: keepPreviousData,
+        });
+        return useLoadState([{ queryKey: key, query: q }]);
+      },
+      { wrapper, initialProps: { id: "a" } },
+    );
+    await waitFor(() => expect(qc.getQueryData(["search", "a"])).toBeTruthy());
+
+    server.fail = http(500);
+    hook.rerender({ id: "b" });
+    await waitFor(() => expect(hook.result.current.fatal).toBe(true));
+    expect(hook.result.current.refreshFailed).toBe(false);
   });
 });

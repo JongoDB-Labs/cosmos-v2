@@ -19,8 +19,8 @@ import {
   defaultCeremonyInterval,
 } from "@/lib/intervals/ceremony-intervals";
 import { ceremonyKeyParts, useCeremony } from "./use-ceremony";
-import { useBoardLoadState } from "@/components/boards/shared/use-board-load-state";
-import { useRefreshFailedNotice } from "@/components/boards/shared/use-refresh-failed-notice";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import { CeremonySummary } from "./ceremony-summary";
 import { ShippedList, CarriedList } from "./item-lists";
 import { RetroColumns } from "./retro-columns";
@@ -175,10 +175,10 @@ export function CeremonyBoard({
     teamId,
   });
   // Fatal vs stale: a failed background refresh keeps the loaded ceremony
-  // (boards/shared/board-load-state.ts). The key follows the sprint and team
+  // (lib/query/load-state.ts). The key follows the sprint and team
   // pickers, so one sprint's failure never carries over to another.
   const ceremonyKey = useOrgQueryKey(...ceremonyKeyParts(boardId, selectedId, teamId));
-  const load = useBoardLoadState([
+  const load = useLoadState([
     { queryKey: intervalsKey, query: intervalsQ },
     { queryKey: ceremonyKey, query: ceremonyQ, notFoundIsAccess: true },
   ]);
