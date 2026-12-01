@@ -163,9 +163,13 @@ export async function updateOwnRoutine(ctx: AuthContext, routine: CosmoRoutine, 
   return row;
 }
 
-/** An admin's pause or resume. An admin resumes only what an admin paused. */
+/**
+ * An admin's pause or resume. An admin resumes only what an admin paused. An
+ * admin's pause of a routine the owner or the system already paused still
+ * takes over, so the owner can't lift it by resuming.
+ */
 export async function adminSetPaused(ctx: AuthContext, routine: CosmoRoutine, paused: boolean, now = new Date()) {
-  if (paused && routine.pausedAt) return routine;
+  if (paused && routine.pausedAt && routine.pausedBy === CosmoRoutinePausedBy.ADMIN) return routine;
   if (!paused) {
     if (!routine.pausedAt) return routine;
     if (routine.pausedBy !== CosmoRoutinePausedBy.ADMIN) throw new ProblemError(409, "conflict", "Only routines an admin paused can be resumed by an admin.");

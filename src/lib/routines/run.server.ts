@@ -11,7 +11,8 @@
  *     again; after that it is SKIPPED ("interrupted"). Interrupted runs are the
  *     platform's fault, so they never count towards the failure pause.
  *  3. Run, as the owner (context.server.ts), with a 30 s budget. Findings are
- *     stored as ids and scores only.
+ *     stored as ids and scores only. A duplicates run carries the last good
+ *     run's pairs that still stand, so the page keeps showing open pairs.
  *  4. Tell the owner (bell, counts only) when a scheduled run found something
  *     not in the last good run, or always if they asked. Run now never
  *     notifies: the person is looking at the page.
@@ -32,7 +33,7 @@ import { logAudit } from "@/lib/audit";
 import { getBrand } from "@/lib/brand";
 import { routineContext } from "./context.server";
 import { byCreated, findDuplicatePairs, type DupItem } from "./duplicates";
-import { CANDIDATES_CQL, newItemsCql, staleCql } from "./queries";
+import { CANDIDATES_CQL, OPEN_CQL, newItemsCql, staleCql } from "./queries";
 import { ROUTINE_LIMITS, countNew, notificationText, pairKey, readFindings, staleParams, type Finding } from "./types";
 
 /** Routines claimed per batch: 5 x 30 s fits the job's 4-minute budget. */
@@ -45,7 +46,14 @@ const FIRST_LOOKBACK_MS = 7 * 86_400_000;
 /** Advisory-lock namespace for routines (automation is 20205, dependencies 20210). */
 export const ROUTINES_LOCK_NAMESPACE = 20211;
 
-export const routinesPageUrl = (routineId: string) => `/assistant/routines?routine=${routineId}`;
+/**
+ * The Routines page, with the org's slug: a web-push click opens this path as
+ * is, while the bell and inbox add the slug only when it is missing (href.ts).
+ */
+async function routinesPageUrl(orgId: string, routineId: string): Promise<string> {
+  const org = await prisma.organization.findUnique({ where: { id: orgId }, select: { slug: true } });
+  return `${org ? `/${org.slug}` : ""}/assistant/routines?routine=${routineId}`;
+}
 
 export interface RunSummary {
   claimed: number;
@@ -58,7 +66,7 @@ export interface RunSummary {
 type ClaimedRow = { id: string; cron: string; timezone: string; next_run_at: Date; org_id: string };
 
 /** Claim due routines and queue one run each, atomically. Returns the run ids to execute. */
-async function claim(now: Date): Promise<{ runIds: string[]; claimed: number; missed: number }> {
+async function claim(now: Date): Promise<{ runIds: string[]; claimed: number; missed: string[] }> {
   return prisma.$transaction(async (tx) => {
     const due = await tx.$queryRaw<ClaimedRow[]>(Prisma.sql`
       SELECT id, cron, timezone, next_run_at, org_id FROM cosmo_routines
@@ -67,7 +75,7 @@ async function claim(now: Date): Promise<{ runIds: string[]; claimed: number; mi
       LIMIT ${BATCH}
       FOR UPDATE SKIP LOCKED`);
     const runIds: string[] = [];
-    let missed = 0;
+    const missed: string[] = [];
     for (const d of due) {
       const sched = parseSchedule(d.cron);
       const next = "error" in sched ? null : nextRun(sched, d.timezone, now);
@@ -85,7 +93,7 @@ async function claim(now: Date): Promise<{ runIds: string[]; claimed: number; mi
                 ${late ? "missed: the scheduled time passed while background jobs were down" : null}, ${now})
         ON CONFLICT DO NOTHING
         RETURNING id`);
-      if (late) missed++;
+      if (late) missed.push(d.id);
       else if (inserted[0]) runIds.push(inserted[0].id);
     }
     return { runIds, claimed: due.length, missed };
@@ -125,7 +133,9 @@ export async function runDueRoutines(opts: { now?: Date; signal?: AbortSignal } 
     if (opts.signal?.aborted) break;
     const c = await claim(now);
     summary.claimed += c.claimed;
-    summary.missed += c.missed;
+    summary.missed += c.missed.length;
+    // A MISSED row is a run like any other: the routine still keeps only its last runs.
+    for (const id of c.missed) await prune(id);
     if (c.claimed === 0) break;
     for (const id of c.runIds) {
       if (opts.signal?.aborted) break;
@@ -167,35 +177,125 @@ async function loadDupItems(ids: readonly string[]): Promise<DupItem[]> {
   return out;
 }
 
-async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date, deadline: number): Promise<CheckResult> {
-  const cursorAt = routine.dupCursorAt ?? new Date(now.getTime() - FIRST_LOOKBACK_MS);
-  const cursorId = routine.dupCursorId ?? "";
-  const newIds = await matchingItemIds(ctx, { cql: newItemsCql(cursorAt, now) }, { limit: IDS_ONLY_MAX, timeoutMs: QUERY_TIMEOUT_MS, now });
-  // The ids come sorted by id, so a cap would cut an arbitrary slice: say so,
-  // and don't move the cursor past items that were never returned.
-  const newCapped = newIds.length >= IDS_ONLY_MAX;
-  const after = (it: DupItem) => byCreated(it, { id: cursorId, createdAt: cursorAt }) > 0;
-  const fresh = (await loadDupItems(newIds)).filter(after).sort(byCreated);
-  const batch = fresh.slice(0, ROUTINE_LIMITS.newItems);
-  if (batch.length === 0) return { findings: [], totalCount: 0, truncated: newCapped };
+type DupFinding = Extract<Finding, { kind: "duplicate" }>;
 
-  const candidates: DupItem[] = [];
-  let candidatesCapped = false;
-  for (const projectId of [...new Set(batch.map((b) => b.projectId))]) {
-    const ids = await matchingItemIds(ctx, { cql: CANDIDATES_CQL }, { projectIds: [projectId], limit: IDS_ONLY_MAX, timeoutMs: QUERY_TIMEOUT_MS, now });
-    if (ids.length >= IDS_ONLY_MAX) candidatesCapped = true;
-    candidates.push(...(await loadDupItems(ids)));
+/** The largest uuid: a cursor at (t, MAX_ID) means "everything created at or before t was seen". */
+const MAX_ID = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+
+interface NewItems {
+  /** Items after the cursor, oldest first. */
+  items: DupItem[];
+  /** Not everything after the cursor was looked at (a batch filled up, or time ran out). */
+  more: boolean;
+  /** Every item created before this instant was looked at (null: none yet). */
+  seenBefore: number | null;
+}
+
+/**
+ * Open items after the cursor, oldest first, at least a batch of them when
+ * there are that many. `matchingItemIds` returns ids sorted by id, so a capped
+ * answer would be an arbitrary slice. Each query asks for a created-date window
+ * instead, halved until it is under the cap: then the window was returned
+ * whole and the cursor can move past it. Thousands of items stamped in the
+ * same millisecond (a bulk import) are paged by id within that instant. Either
+ * way the next run starts where this one stopped, so it never re-reads the
+ * same slice.
+ */
+async function newItemsAfter(ctx: AuthContext, cursor: { at: Date; id: string }, now: Date, deadline: number): Promise<NewItems> {
+  const query = (lo: number, hi: number | null, idAfter?: string) =>
+    matchingItemIds(ctx, { cql: newItemsCql(new Date(lo), hi === null ? null : new Date(hi)) }, { limit: IDS_ONLY_MAX, timeoutMs: QUERY_TIMEOUT_MS, now, idAfter });
+  const after = (it: DupItem) => byCreated(it, { id: cursor.id, createdAt: cursor.at }) > 0;
+  const items: DupItem[] = [];
+  let seenBefore: number | null = null;
+  let from = cursor.at.getTime();
+  for (;;) {
+    if (Date.now() > deadline) return { items: items.sort(byCreated), more: true, seenBefore };
+    let to: number | null = null;
+    let ids = await query(from, to);
+    while (ids.length >= IDS_ONLY_MAX && (to === null || to - from > 1)) {
+      const end: number = to ?? Math.max(now.getTime() + 1, from + 2);
+      to = from + Math.floor((end - from) / 2);
+      ids = await query(from, to);
+    }
+    if (ids.length >= IDS_ONLY_MAX) {
+      // One millisecond, still over the cap: page it by id, after the cursor's id when it is the cursor's instant.
+      ids = await query(from, from + 1, from === cursor.at.getTime() && cursor.id ? cursor.id : undefined);
+      items.push(...(await loadDupItems(ids)).filter(after));
+      // A full page is more than a batch: the rest of this instant waits for the next run.
+      if (ids.length >= IDS_ONLY_MAX) return { items: items.sort(byCreated), more: true, seenBefore };
+      to = from + 1;
+    } else {
+      items.push(...(await loadDupItems(ids)).filter(after));
+    }
+    if (to === null) return { items: items.sort(byCreated), more: false, seenBefore };
+    seenBefore = to;
+    if (items.length >= ROUTINE_LIMITS.newItems) return { items: items.sort(byCreated), more: true, seenBefore };
+    from = to;
   }
+}
+
+/**
+ * The last good run's pairs that still stand: not dismissed, and both items
+ * still open and readable to the owner. They are carried into this run so the
+ * page keeps showing them; a run that finds nothing new doesn't wipe them.
+ */
+async function standingPairs(ctx: AuthContext, routineId: string, dismissed: ReadonlySet<string>, now: Date): Promise<DupFinding[]> {
+  const previous = await prisma.cosmoRoutineRun.findFirst({
+    where: { routineId, status: { in: ["SUCCESS", "NO_FINDINGS"] } },
+    orderBy: { createdAt: "desc" },
+    select: { findings: true },
+  });
+  const pairs = readFindings(previous?.findings).filter((f): f is DupFinding => f.kind === "duplicate" && !dismissed.has(pairKey(f.a, f.b)));
+  if (pairs.length === 0) return [];
+  const ids = [...new Set(pairs.flatMap((p) => [p.a, p.b]))];
+  const open = new Set(await matchingItemIds(ctx, { cql: OPEN_CQL }, { within: ids, timeoutMs: QUERY_TIMEOUT_MS, now }));
+  return pairs.filter((p) => open.has(p.a) && open.has(p.b));
+}
+
+async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date, deadline: number): Promise<CheckResult> {
+  const cursor = { at: routine.dupCursorAt ?? new Date(now.getTime() - FIRST_LOOKBACK_MS), id: routine.dupCursorId ?? "" };
   const dismissed = new Set(
     (await prisma.cosmoRoutineDismissal.findMany({ where: { routineId: routine.id }, select: { itemAId: true, itemBId: true } })).map((d) => pairKey(d.itemAId, d.itemBId)),
   );
-  const r = findDuplicatePairs(batch, candidates, { dismissed, deadline, maxPairs: ROUTINE_LIMITS.pairs });
-  const last = r.checked > 0 ? batch[r.checked - 1] : null;
+  const standing = await standingPairs(ctx, routine.id, dismissed, now);
+  const fresh = await newItemsAfter(ctx, cursor, now, deadline);
+  const batch = fresh.items.slice(0, ROUTINE_LIMITS.newItems);
+
+  let found: DupFinding[] = [];
+  let checked = 0;
+  let cut = false;
+  let candidatesCapped = false;
+  if (batch.length > 0) {
+    const candidates: DupItem[] = [];
+    for (const projectId of [...new Set(batch.map((b) => b.projectId))]) {
+      const ids = await matchingItemIds(ctx, { cql: CANDIDATES_CQL }, { projectIds: [projectId], limit: IDS_ONLY_MAX, timeoutMs: QUERY_TIMEOUT_MS, now });
+      if (ids.length >= IDS_ONLY_MAX) candidatesCapped = true;
+      candidates.push(...(await loadDupItems(ids)));
+    }
+    const r = findDuplicatePairs(batch, candidates, { dismissed, deadline, maxPairs: ROUTINE_LIMITS.pairs });
+    found = r.pairs.map((p) => ({ kind: "duplicate" as const, a: p.a, b: p.b, score: p.score }));
+    checked = r.checked;
+    cut = r.truncated;
+  }
+
+  // New pairs and standing ones, once each, the highest scores kept.
+  const merged = new Map<string, DupFinding>();
+  for (const p of [...standing, ...found]) {
+    const k = pairKey(p.a, p.b);
+    const had = merged.get(k);
+    if (!had || p.score > had.score) merged.set(k, p);
+  }
+  const all = [...merged.values()].sort((x, y) => y.score - x.score || (pairKey(x.a, x.b) < pairKey(y.a, y.b) ? -1 : 1));
+  const findings = all.slice(0, ROUTINE_LIMITS.pairs);
+
+  // The cursor moves past what was compared; with nothing to compare, past the windows seen empty.
+  const last = checked > 0 ? batch[checked - 1] : null;
+  const cursorTo = last ? { at: last.createdAt, id: last.id } : batch.length === 0 && fresh.seenBefore !== null ? { at: new Date(fresh.seenBefore - 1), id: MAX_ID } : undefined;
   return {
-    findings: r.pairs.map((p) => ({ kind: "duplicate" as const, a: p.a, b: p.b, score: p.score })),
-    totalCount: r.pairs.length,
-    truncated: r.truncated || newCapped || candidatesCapped || fresh.length > batch.length,
-    cursor: last && !newCapped ? { at: last.createdAt, id: last.id } : undefined,
+    findings,
+    totalCount: findings.length,
+    truncated: cut || candidatesCapped || fresh.more || fresh.items.length > batch.length || all.length > findings.length,
+    cursor: cursorTo,
   };
 }
 
@@ -226,7 +326,7 @@ async function pause(routine: Pick<CosmoRoutine, "id" | "orgId" | "ownerId">, re
       message: `Reason: ${reason}.`,
       relatedType: "cosmo_routine",
       relatedId: routine.id,
-      url: routinesPageUrl(routine.id),
+      url: await routinesPageUrl(routine.orgId, routine.id),
     }).catch(() => null);
   }
 }
@@ -245,11 +345,15 @@ async function finish(runId: string, status: CosmoRoutineRunStatus, data: { erro
   });
 }
 
-/** Keep the last runs only; PENDING rows are never pruned. */
+/**
+ * Keep the last runs only, whatever their status. PENDING rows are never
+ * pruned, nor the latest good run: its findings are what the page shows.
+ */
 async function prune(routineId: string) {
   await prisma.$executeRaw(Prisma.sql`
-    DELETE FROM cosmo_routine_runs WHERE routine_id = ${routineId}::uuid AND status <> 'PENDING' AND id NOT IN (
-      SELECT id FROM cosmo_routine_runs WHERE routine_id = ${routineId}::uuid ORDER BY created_at DESC LIMIT ${ROUTINE_LIMITS.runsKept})`);
+    DELETE FROM cosmo_routine_runs WHERE routine_id = ${routineId}::uuid AND status <> 'PENDING'
+      AND id NOT IN (SELECT id FROM cosmo_routine_runs WHERE routine_id = ${routineId}::uuid ORDER BY created_at DESC LIMIT ${ROUTINE_LIMITS.runsKept})
+      AND id NOT IN (SELECT id FROM cosmo_routine_runs WHERE routine_id = ${routineId}::uuid AND status IN ('SUCCESS', 'NO_FINDINGS') ORDER BY created_at DESC LIMIT 1)`);
 }
 
 /**
@@ -264,6 +368,7 @@ export async function executeRun(runId: string, opts: { now?: Date } = {}): Prom
   const started = Date.now();
   if (routine.pausedAt) {
     await finish(run.id, "SKIPPED", { error: `paused: ${routine.pausedReason ?? "paused"}` });
+    await prune(routine.id);
     return "SKIPPED";
   }
 
@@ -271,6 +376,7 @@ export async function executeRun(runId: string, opts: { now?: Date } = {}): Prom
   if (!access.ok) {
     if (access.action === "pause") await pause(routine, access.reason, now, access.tellOwner);
     await finish(run.id, "SKIPPED", { error: access.reason, durationMs: Date.now() - started });
+    await prune(routine.id);
     return "SKIPPED";
   }
 
@@ -317,7 +423,7 @@ export async function executeRun(runId: string, opts: { now?: Date } = {}): Prom
         message: text.message,
         relatedType: "cosmo_routine",
         relatedId: routine.id,
-        url: routinesPageUrl(routine.id),
+        url: await routinesPageUrl(routine.orgId, routine.id),
       }).catch(() => null);
     }
   }

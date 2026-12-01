@@ -17,9 +17,10 @@ import type { AuthContext } from "@/lib/rbac/check";
 import { createFixtureWorkItem, ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
 import { withCqlEnabled } from "@/lib/query/flag";
 import { getBrand } from "@/lib/brand";
+import { IDS_ONLY_MAX } from "@/lib/query/ids-limit";
 import { REASONS, routineContext } from "./context.server";
 import { runDueRoutines, runNow, RunNowRefused, STUCK_MS } from "./run.server";
-import { createRoutine, dismissPair, routineFindings, setOrgRoutinesEnabled } from "./store.server";
+import { adminSetPaused, createRoutine, dismissPair, routineFindings, setOrgRoutinesEnabled, updateOwnRoutine } from "./store.server";
 import { ROUTINE_LIMITS, readFindings, type RoutineInput } from "./types";
 
 const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -155,6 +156,43 @@ describe("the duplicate check", () => {
     expect((await routineRow(r.id)).nextRunAt.getTime()).toBeGreaterThan(now.getTime());
   });
 
+  // Each guard on its own; the test above passes with either one removed.
+  it("a routine another worker holds is skipped, not waited for (SKIP LOCKED)", async () => {
+    const r = await createRoutine(await ctxOf(owner.id), base());
+    const now = new Date();
+    await prisma.cosmoRoutine.update({ where: { id: r.id }, data: { nextRunAt: new Date(now.getTime() - 1_000) } });
+    let release!: () => void;
+    const held = new Promise<void>((res) => (release = res));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((res) => (locked = res));
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM cosmo_routines WHERE id = ${r.id}::uuid FOR UPDATE`;
+        locked();
+        await held;
+      },
+      { timeout: 20_000 },
+    );
+    await isLocked;
+    const job = runDueRoutines({ now });
+    const first = await Promise.race([job.then(() => "done"), new Promise((res) => setTimeout(() => res("waited"), 5_000))]);
+    release();
+    await holder;
+    await job;
+    expect(first).toBe("done");
+  });
+
+  it("a slot that already has its run row is not inserted twice, and the job doesn't fail (ON CONFLICT)", async () => {
+    const r = await createRoutine(await ctxOf(owner.id), base());
+    const now = new Date();
+    const slot = new Date(now.getTime() - 1_000);
+    await prisma.cosmoRoutine.update({ where: { id: r.id }, data: { nextRunAt: slot } });
+    await prisma.cosmoRoutineRun.create({ data: { orgId, routineId: r.id, trigger: "SCHEDULED", slotAt: slot, status: "NO_FINDINGS" } });
+    await runDueRoutines({ now });
+    expect(await prisma.cosmoRoutineRun.count({ where: { routineId: r.id } })).toBe(1);
+    expect((await routineRow(r.id)).nextRunAt.getTime()).toBeGreaterThan(now.getTime());
+  });
+
   it("moves its cursor only past items it checked: over the cap, the next run checks the rest", async () => {
     const P = await mkProject(orgId, "RD");
     const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [P] }));
@@ -189,6 +227,40 @@ describe("the duplicate check", () => {
     const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [P] }));
     expect((await runScheduled(r.id)).status).toBe("NO_FINDINGS");
   });
+
+  /** `n` open items in a new project, unique titles, created at `at(i)`. Returned oldest first, by (created, id). */
+  async function bulk(key: string, n: number, at: (i: number) => Date) {
+    const P = await mkProject(orgId, key);
+    await prisma.workItem.createMany({
+      data: Array.from({ length: n }, (_, i) => ({
+        orgId, projectId: P, workItemTypeId: typeId, createdById: owner.id, title: `bk${i}q solo${i}w`,
+        description: "", columnKey: "todo", ticketNumber: 10_000 + i, createdAt: at(i),
+      })),
+    });
+    const rows = await prisma.workItem.findMany({ where: { projectId: P }, select: { id: true, createdAt: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+    return { P, rows };
+  }
+
+  it("more new items than the ids cap: each run moves the cursor on by a batch, oldest first", async () => {
+    const t0 = Date.now() - 2 * DAY;
+    const { P, rows } = await bulk("RS", IDS_ONLY_MAX + 100, (i) => new Date(t0 + i * 10));
+    const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [P] }));
+    const run1 = await runScheduled(r.id);
+    expect(run1.truncated).toBe(true);
+    expect((await routineRow(r.id)).dupCursorId).toBe(rows[ROUTINE_LIMITS.newItems - 1].id);
+    await runScheduled(r.id, new Date(Date.now() + 1_000));
+    expect((await routineRow(r.id)).dupCursorId).toBe(rows[2 * ROUTINE_LIMITS.newItems - 1].id);
+  }, 60_000);
+
+  it("more new items than the ids cap in one millisecond (a bulk import): paged by id, never stuck", async () => {
+    const at = new Date(Date.now() - DAY);
+    const { P, rows } = await bulk("RT", IDS_ONLY_MAX + 100, () => at);
+    const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [P] }));
+    // As if earlier runs had already checked the first IDS_ONLY_MAX of them.
+    await prisma.cosmoRoutine.update({ where: { id: r.id }, data: { dupCursorAt: at, dupCursorId: rows[IDS_ONLY_MAX - 1].id } });
+    await runScheduled(r.id);
+    expect((await routineRow(r.id)).dupCursorId).toBe(rows[rows.length - 1].id);
+  }, 60_000);
 });
 
 describe("the stale check", () => {
@@ -314,6 +386,37 @@ describe("who a run acts as", () => {
   });
 });
 
+describe("what is saved with a routine", () => {
+  it("the permission cap is the saver's mask, at create and again at every edit", async () => {
+    const full = await ctxOf(owner.id);
+    const less = { ...full, permissions: full.permissions & ~Permission.ITEM_CREATE };
+    const r = await createRoutine(less, base());
+    expect((await routineRow(r.id)).actorCap).toBe(maskToDb(less.permissions));
+    await updateOwnRoutine(full, await routineRow(r.id), { name: "renamed" });
+    expect((await routineRow(r.id)).actorCap).toBe(maskToDb(full.permissions));
+  });
+
+  it("an admin's pause sticks even on a routine the owner had paused", async () => {
+    const ownerCtx = await ctxOf(owner.id);
+    const r = await createRoutine(ownerCtx, base());
+    await updateOwnRoutine(ownerCtx, await routineRow(r.id), { paused: true });
+    await adminSetPaused(await ctxOf(admin.id), await routineRow(r.id), true);
+    expect(await routineRow(r.id)).toMatchObject({ pausedBy: "ADMIN" });
+    await expect(updateOwnRoutine(ownerCtx, await routineRow(r.id), { paused: false })).rejects.toThrow(/admin paused/);
+    expect((await routineRow(r.id)).pausedAt).not.toBeNull();
+  });
+
+  it("notification links carry the org's slug (a web push opens them as they are)", async () => {
+    const u = await mkUser(orgId, "MEMBER", `link-${Math.random().toString(36).slice(2, 6)}`);
+    const P = await mkProject(orgId, "RV");
+    await mkItem(P, "link stale", { columnEnteredAt: new Date(Date.now() - 30 * DAY) });
+    const r = await createRoutine(await ctxOf(u.id), base({ check: "STALE", params: { days: 14 }, projectIds: [P] }));
+    await runScheduled(r.id);
+    const [note] = await notes(u.id);
+    expect(note.url).toBe(`/routines-${stamp}/assistant/routines?routine=${r.id}`);
+  });
+});
+
 describe("org rules", () => {
   async function withPolicy(data: Prisma.AgentPolicyUncheckedCreateInput, fn: () => Promise<void>) {
     await prisma.agentPolicy.create({ data });
@@ -420,6 +523,50 @@ describe("failures, missed and interrupted runs", () => {
   });
 });
 
+describe("run history", () => {
+  /** `n` finished runs, older than anything the job writes now. */
+  async function oldRuns(routineId: string, n: number) {
+    await prisma.cosmoRoutineRun.createMany({
+      data: Array.from({ length: n }, (_, i) => ({ orgId, routineId, trigger: "MANUAL" as const, slotAt: new Date(Date.now() - (n - i) * DAY), status: "FAILED" as const, createdAt: new Date(Date.now() - (n - i) * DAY) })),
+    });
+  }
+
+  it("keeps the last 30 runs after a SKIPPED run", async () => {
+    const r = await createRoutine(await ctxOf(owner.id), base());
+    await oldRuns(r.id, ROUTINE_LIMITS.runsKept + 5);
+    await setOrgRoutinesEnabled(await ctxOf(admin.id), false);
+    try {
+      expect((await runScheduled(r.id)).status).toBe("SKIPPED");
+    } finally {
+      await setOrgRoutinesEnabled(await ctxOf(admin.id), true);
+    }
+    expect(await prisma.cosmoRoutineRun.count({ where: { routineId: r.id } })).toBe(ROUTINE_LIMITS.runsKept);
+  });
+
+  it("keeps the last 30 runs after a MISSED run", async () => {
+    const r = await createRoutine(await ctxOf(owner.id), base());
+    await oldRuns(r.id, ROUTINE_LIMITS.runsKept + 5);
+    const now = new Date();
+    await prisma.cosmoRoutine.update({ where: { id: r.id }, data: { nextRunAt: new Date(now.getTime() - 2 * 3_600_000) } });
+    await runDueRoutines({ now });
+    expect(await prisma.cosmoRoutineRun.count({ where: { routineId: r.id, status: "MISSED" } })).toBe(1);
+    expect(await prisma.cosmoRoutineRun.count({ where: { routineId: r.id } })).toBe(ROUTINE_LIMITS.runsKept);
+  });
+
+  it("never prunes the latest good run, whose findings the page shows", async () => {
+    const r = await createRoutine(await ctxOf(owner.id), base());
+    const good = await prisma.cosmoRoutineRun.create({ data: { orgId, routineId: r.id, trigger: "MANUAL", slotAt: new Date(Date.now() - 400 * DAY), status: "SUCCESS", createdAt: new Date(Date.now() - 400 * DAY) } });
+    await oldRuns(r.id, ROUTINE_LIMITS.runsKept + 5);
+    await setOrgRoutinesEnabled(await ctxOf(admin.id), false);
+    try {
+      await runScheduled(r.id);
+    } finally {
+      await setOrgRoutinesEnabled(await ctxOf(admin.id), true);
+    }
+    expect(await prisma.cosmoRoutineRun.count({ where: { id: good.id } })).toBe(1);
+  });
+});
+
 describe("notifications", () => {
   it("counts only, only when something is new (against the last good run), and never for Run now", async () => {
     const u = await mkUser(orgId, "MEMBER", `note-${Math.random().toString(36).slice(2, 6)}`);
@@ -523,6 +670,44 @@ describe("Run now", () => {
 });
 
 describe("findings as the owner sees them", () => {
+  it("open pairs stay listed after a run that finds nothing new; only new pairs notify", async () => {
+    const u = await mkUser(orgId, "MEMBER", `keep-${Math.random().toString(36).slice(2, 6)}`);
+    const P = await mkProject(orgId, "RU");
+    const a = await mkItem(P, `Invoice totals round the wrong way ${stamp}`);
+    const b = await mkItem(P, `Invoice totals round the wrong way ${stamp}`);
+    const c = await mkItem(P, `Search ignores accented letters ${stamp}`);
+    const d = await mkItem(P, `Search ignores accented letters ${stamp}`);
+    const r = await createRoutine(await ctxOf(u.id), base({ projectIds: [P] }));
+    const ctx = await ctxOf(u.id);
+    let t = Date.now();
+    expect(new Set(dupIds(await runScheduled(r.id, new Date((t += 1_000)))))).toEqual(new Set([a, b, c, d]));
+    expect(await notes(u.id)).toHaveLength(1);
+
+    // Nothing new: the pairs are still there, and nobody is told again.
+    const run2 = await runScheduled(r.id, new Date((t += 1_000)));
+    expect(run2.status).toBe("SUCCESS");
+    expect(new Set(dupIds(run2))).toEqual(new Set([a, b, c, d]));
+    expect((await routineFindings(ctx, await routineRow(r.id))).duplicates).toHaveLength(2);
+    expect(await notes(u.id)).toHaveLength(1);
+
+    // Run now with nothing new keeps them too.
+    await runNow(await routineRow(r.id), new Date((t += 1_000)));
+    expect((await routineFindings(ctx, await routineRow(r.id))).duplicates).toHaveLength(2);
+
+    // A pair dismissed, or one whose item was closed, is not carried on.
+    await dismissPair(ctx, await routineRow(r.id), a, b);
+    await prisma.workItem.update({ where: { id: d }, data: { columnKey: "done" } });
+    const e = await mkItem(P, `Exports time out on large boards ${stamp}`);
+    const f = await mkItem(P, `Exports time out on large boards ${stamp}`);
+    const run4 = await runScheduled(r.id, new Date((t += 1_000)));
+    expect(new Set(dupIds(run4))).toEqual(new Set([e, f]));
+    // Told about the one new pair, not the old ones.
+    const got = await notes(u.id);
+    expect(got).toHaveLength(2);
+    expect(got[1].body).toMatch(/^1 new/);
+  });
+
+
   it("a dismissed pair disappears at once and is never flagged again", async () => {
     const P = await mkProject(orgId, "RQ");
     const a = await mkItem(P, `Calendar sync loses recurring events ${stamp}`);

@@ -24,11 +24,13 @@ describe("staleCql", () => {
 });
 
 describe("duplicate windows", () => {
-  it("new items: from the day before the cursor, at most a year", () => {
-    const now = new Date("2026-11-30T12:00:00Z");
-    expect(newItemsCql(new Date("2026-11-29T12:00:00Z"), now)).toBe("statusCategory IN (TODO, IN_PROGRESS) AND created >= -2d");
-    expect(newItemsCql(new Date("2020-01-01T00:00:00Z"), now)).toMatch(/-365d$/);
-    parses(newItemsCql(new Date("2026-11-23T12:00:00Z"), now));
+  it("new items: an exact window, to the millisecond, open-ended or bounded", () => {
+    const from = new Date("2026-11-29T12:00:00.123Z");
+    const to = new Date("2026-11-30T00:00:00.000Z");
+    expect(newItemsCql(from, null)).toBe("statusCategory IN (TODO, IN_PROGRESS) AND created >= 2026-11-29T12:00:00.123Z");
+    expect(newItemsCql(from, to)).toBe("statusCategory IN (TODO, IN_PROGRESS) AND created >= 2026-11-29T12:00:00.123Z AND created < 2026-11-30T00:00:00.000Z");
+    parses(newItemsCql(from, null));
+    parses(newItemsCql(from, to));
   });
   it("candidates parse", () => parses(CANDIDATES_CQL));
 });
