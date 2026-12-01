@@ -296,6 +296,8 @@ function Findings({ orgId, routine }: { orgId: string; routine: RoutineRow }) {
         </Button>
       )}
       <MergeWorkItemDialog
+        // A fresh dialog per pair: nothing chosen for one pair carries to the next.
+        key={merging ? `${merging.a.id}:${merging.b.id}` : "none"}
         open={!!merging}
         onClose={() => setMerging(null)}
         onConfirm={(intoId) => void merge(intoId)}

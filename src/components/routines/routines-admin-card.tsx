@@ -98,11 +98,16 @@ export function RoutinesAdminCard({ orgId }: { orgId: string }) {
                     </span>
                   </span>
                   <span className="flex gap-1">
-                    {(!r.pausedAt || r.pausedBy === "ADMIN") && (
-                      <Button size="sm" variant="ghost" onClick={() => pause.mutate({ id: r.id, paused: !r.pausedAt })} disabled={pause.isPending}>
-                        {r.pausedAt ? "Resume" : "Pause"}
-                      </Button>
-                    )}
+                    {/* Paused by its owner or by the system: an admin's Pause still
+                        takes over, so the owner can't lift it by resuming. */}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => pause.mutate({ id: r.id, paused: r.pausedBy !== "ADMIN" })}
+                      disabled={pause.isPending}
+                    >
+                      {r.pausedBy === "ADMIN" ? "Resume" : "Pause"}
+                    </Button>
                     <ConfirmButton size="sm" variant="ghost" confirmLabel="Delete routine" pending={remove.isPending} onConfirm={() => remove.mutate(r.id)}>
                       Delete
                     </ConfirmButton>

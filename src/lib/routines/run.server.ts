@@ -128,7 +128,7 @@ export async function runDueRoutines(opts: { now?: Date; signal?: AbortSignal } 
   for (const id of swept.retry) {
     if (opts.signal?.aborted) return summary;
     summary.retried++;
-    await executeRun(id, { now });
+    await executeRunSafely(id, now);
   }
   for (;;) {
     if (opts.signal?.aborted) break;
@@ -140,12 +140,27 @@ export async function runDueRoutines(opts: { now?: Date; signal?: AbortSignal } 
     if (c.claimed === 0) break;
     for (const id of c.runIds) {
       if (opts.signal?.aborted) break;
-      await executeRun(id, { now });
+      await executeRunSafely(id, now);
       summary.ran++;
     }
     if (c.claimed < BATCH) break;
   }
   return summary;
+}
+
+/**
+ * One run, never throwing: a run that fails outside its own handling (its
+ * routine deleted mid-run, a lost connection) must not stop the rest of the
+ * batch. Its row is left as it is; the interrupted-run sweep settles it.
+ */
+async function executeRunSafely(runId: string, now: Date) {
+  try {
+    await executeRun(runId, { now });
+  } catch (err) {
+    // Background job, no user to show it to: logged, and the sweep settles the row.
+    // eslint-disable-next-line no-restricted-syntax
+    console.error(`[routines] run ${runId} failed: ${redactMessage(err instanceof Error ? err.message : String(err))}`);
+  }
 }
 
 class RoutineTimeout extends Error {
@@ -387,7 +402,14 @@ async function runStale(ctx: AuthContext, routine: CosmoRoutine, now: Date): Pro
 }
 
 async function pause(routine: Pick<CosmoRoutine, "id" | "orgId" | "ownerId">, reason: string, now: Date, tellOwner: boolean) {
-  await prisma.cosmoRoutine.update({ where: { id: routine.id }, data: { pausedAt: now, pausedBy: "SYSTEM", pausedReason: reason } });
+  // Only a routine nobody paused during this run: an admin's (or the owner's)
+  // pause made meanwhile stands, and keeps its label, so an owner can't lift
+  // an admin's pause by resuming a row relabelled SYSTEM.
+  const { count } = await prisma.cosmoRoutine.updateMany({
+    where: { id: routine.id, pausedAt: null },
+    data: { pausedAt: now, pausedBy: "SYSTEM", pausedReason: reason },
+  });
+  if (count === 0) return;
   await logAudit({ orgId: routine.orgId, action: "cosmo_routine.paused", entity: "cosmo_routine", entityId: routine.id, metadata: { by: "SYSTEM", reason } });
   if (tellOwner) {
     await createNotification({

@@ -33,15 +33,20 @@ export function MergeWorkItemDialog({
   sourceLabel: string;
   candidates: { id: string; ticketNumber: number; title: string }[];
 }) {
-  const [intoId, setIntoId] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  // Only a pick among this opening's candidates counts. A caller that reuses
+  // one dialog for several items (a routine's duplicate pairs) would otherwise
+  // reopen it with the last item's target still chosen and Merge enabled.
+  const intoId = picked && candidates.some((c) => c.id === picked) ? picked : null;
+  const close = () => {
+    setPicked(null);
+    onClose();
+  };
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          setIntoId(null);
-          onClose();
-        }
+        if (!next) close();
       }}
     >
       <DialogContent onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -57,7 +62,7 @@ export function MergeWorkItemDialog({
           placeholder="Choose the item to keep…"
           searchPlaceholder="Search by number or title…"
           value={intoId}
-          onValueChange={setIntoId}
+          onValueChange={setPicked}
           options={candidates.map((c) => ({ value: c.id, label: `#${c.ticketNumber} ${c.title}` }))}
         />
         <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
@@ -69,7 +74,7 @@ export function MergeWorkItemDialog({
           </li>
         </ul>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={pending}>
+          <Button variant="outline" onClick={close} disabled={pending}>
             Keep both
           </Button>
           <Button onClick={() => intoId && onConfirm(intoId)} disabled={pending || !intoId}>

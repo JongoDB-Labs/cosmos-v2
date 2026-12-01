@@ -237,7 +237,12 @@ export async function listOrgRoutines(orgId: string) {
     },
     orderBy: { createdAt: "asc" },
   });
-  return rows.map(({ runs, ...r }) => ({ ...r, lastRun: runs[0] ?? null }));
+  // SUCCESS and NO_FINDINGS both read "ok": which one it was would tell an
+  // admin whether the owner has open findings.
+  return rows.map(({ runs, ...r }) => ({
+    ...r,
+    lastRun: runs[0] ? { ...runs[0], status: runs[0].status === "NO_FINDINGS" || runs[0].status === "SUCCESS" ? ("OK" as const) : runs[0].status } : null,
+  }));
 }
 
 /** Turn routines on or off for the org, merged into settings in one statement. */
