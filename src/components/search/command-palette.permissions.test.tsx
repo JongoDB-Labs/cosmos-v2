@@ -194,6 +194,48 @@ describe("CommandPalette reaches every page the person may open", () => {
     await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
     expect(nav.push).toHaveBeenCalledWith("/acme/projects/zqx");
   });
+
+  it("a failed search clears the older query's rows and says nothing was found", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const q = new URL(url, "http://x").searchParams.get("q");
+        if (q === "zqx") return { ok: false, status: 500, json: async () => ({}) };
+        return { ok: true, json: async () => [{ id: q, type: "project", name: `Hit for ${q}`, url: `/acme/projects/${q}` }] };
+      }),
+    );
+    await openPalette("OWNER");
+    type("zq");
+    await screen.findByText("Hit for zq");
+    type("zqx");
+    await screen.findByText("No results found.");
+    expect(screen.queryByText("Hit for zq")).toBeNull();
+  });
+
+  it("an older search that answers late never replaces the newer one", async () => {
+    let releaseOld: () => void = () => {};
+    const oldBody = new Promise<void>((r) => (releaseOld = r));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const q = new URL(url, "http://x").searchParams.get("q");
+        const rows = [{ id: q, type: "project", name: `Hit for ${q}`, url: `/acme/projects/${q}` }];
+        // The "zq" reply arrives at once but its body is slow.
+        if (q === "zq") return { ok: true, json: async () => (await oldBody, rows) };
+        return { ok: true, json: async () => rows };
+      }),
+    );
+    await openPalette("OWNER");
+    type("zq");
+    await new Promise((r) => setTimeout(r, 350));
+    type("zqx");
+    await screen.findByText("Hit for zqx");
+    releaseOld();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText("Hit for zq")).toBeNull();
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/acme/projects/zqx"));
+  });
 });
 
 describe("CommandPalette offers only the actions the person may use", () => {

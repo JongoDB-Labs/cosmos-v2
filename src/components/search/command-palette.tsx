@@ -231,13 +231,18 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
         const res = await fetch(
           `/api/v1/orgs/${currentOrg.id}/search?q=${encodeURIComponent(query)}`,
         );
-        if (!cancelled && res.ok) {
-          const data: SearchResult[] = await res.json();
-          setResults(data);
+        if (cancelled) return;
+        // A failed search shows "No results found." rather than leaving the
+        // older query's rows on screen, greyed out, until the next keystroke.
+        const data: SearchResult[] = res.ok ? await res.json() : [];
+        if (cancelled) return;
+        setResults(data);
+        setResultsFor(query);
+      } catch {
+        if (!cancelled) {
+          setResults([]);
           setResultsFor(query);
         }
-      } catch {
-        // Silently fail
       } finally {
         if (!cancelled) setLoading(false);
       }
