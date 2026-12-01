@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.566.1",
+    date: "2026-12-01",
+    title: "Security update for a build-time dependency",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Updated a dependency used by build and developer tools to a release that fixes a newly reported command-injection issue on Windows. No change to how the app works.",
+      },
+    ],
+  },
+  {
     version: "2.566.0",
     date: "2026-11-30",
     title: "The assistant stays on top, stays put, and can be minimized",
