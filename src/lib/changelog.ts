@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "feature",
-        text: "The assistant now knows which project, board and work item you have open, and the board's filters (assignee, status, type and label), so \"move this to Done\" or \"what's blocking these?\" just work. A row above the message box shows what it will use: remove any part with its ×, or turn it off. It only ever uses what you and its own tools can already see, and your search text is never sent.",
+        text: "The assistant now knows which project, board and work item you have open, and the board's filters, so \"move this to Done\" or \"what's blocking these?\" just work. It knows assignee and board-column filters by name; type, label and other status filters only when your organization has the query language on (otherwise it just knows the board is filtered). A row above the message box shows what it will use: remove any part with its ×, or turn it off. It only ever uses what you and its own tools can already see, and your search text is never sent.",
       },
     ],
   },

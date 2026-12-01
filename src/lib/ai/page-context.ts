@@ -157,7 +157,9 @@ function toolUsable(o: PageContextOptions, tool: string, args: Record<string, un
 /** A name as printed: JSON-quoted (no line breaks, no stray quotes) and cut. */
 export function quoteName(name: string): string {
   const s = name.length > MAX_NAME ? `${name.slice(0, MAX_NAME)}…` : name;
-  return JSON.stringify(s);
+  // JSON.stringify leaves U+2028 / U+2029 as they are, and some readers treat
+  // them as line breaks: escape them too, so a name stays on its own line.
+  return JSON.stringify(s).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -260,12 +262,17 @@ async function keepFilters(o: PageContextOptions, ctx: ToolContext, board: KeptB
       select: { id: true, name: true },
     });
   }
-  // Label names: the label catalogue route's own check (`api/v1/orgs/[orgId]/
-  // labels`: ORG_READ for a session; for a key, PROJECT_READ and its owner's
-  // ORG_READ), the list the classic filter bar reads them from; plus
-  // `get_work_item` offered and allowed. It is not `get_work_item`'s ITEM_READ
-  // check, so this is parity with the catalogue, not with that tool.
-  if (f.labelIds?.length && toolUsable(o, "get_work_item", {}) && keyMay(o.auth, "PROJECT_READ", "ORG_READ")) {
+  // Label names: what `describe_cql` lists for the `label` field, as for
+  // project statuses: only when the board's project is one it may list
+  // (`getReadableProjectIds`: per-project ITEM_READ, team scoping, deny rules).
+  // Also the label catalogue route's own check (`api/v1/orgs/[orgId]/labels`:
+  // ORG_READ for a session; for a key, PROJECT_READ and its owner's ORG_READ).
+  if (
+    f.labelIds?.length
+    && toolUsable(o, "get_work_item", {})
+    && keyMay(o.auth, "PROJECT_READ", "ORG_READ")
+    && (await describeCqlReadable("label"))?.includes(board.projectId)
+  ) {
     // Only a label used in this board's project: one seen only in projects this
     // run can't reach is not named.
     const rows = await prisma.label.findMany({

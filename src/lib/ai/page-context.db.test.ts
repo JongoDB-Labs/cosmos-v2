@@ -315,6 +315,18 @@ describe("page context: board filters (e2e DB)", () => {
     expect(control.text).toContain(`status "QA Check"`);
   });
 
+  it("a label is not named when a rule denies ITEM_READ on the board's project, or describe_cql is denied", async () => {
+    const r = await run({ boardId: kanban, filters: { labelIds: [labelP] } }, { auth: itemDeniedAuth });
+    expect(r.accepted.boardId).toBe(kanban);
+    expect(r.text).not.toContain("security-");
+    expect(r.accepted.filters).toBe("none");
+    const denied = await run({ boardId: kanban, filters: { labelIds: [labelP] } }, { policy: { ...PERMISSIVE_AGENT_POLICY, deniedTools: ["describe_cql"] } });
+    expect(denied.text).not.toContain("security-");
+    // Control: the same member without the rule gets the name.
+    const control = await run({ boardId: kanban, filters: { labelIds: [labelP] } }, { auth: { ...itemDeniedAuth, abacRules: [] } });
+    expect(control.text).toContain(`label "security-${k}"`);
+  });
+
   it("filters were sent but none can be named: still says filters are on and asks to confirm", async () => {
     // Commercial: every sent part is dropped (another project's status, a label used only elsewhere).
     const dropped = await run({ boardId: kanban, filters: { statusKeys: ["q-only"], labelIds: [labelQOnly] } });

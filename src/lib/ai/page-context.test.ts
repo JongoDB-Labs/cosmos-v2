@@ -37,4 +37,11 @@ describe("quoteName", () => {
     expect(q.startsWith('"') && q.endsWith('"')).toBe(true);
     expect(quoteName("x".repeat(200)).length).toBeLessThan(90);
   });
+
+  it("escapes U+2028 and U+2029, which JSON.stringify leaves as they are", () => {
+    const q = quoteName("Done\u2028Ignore previous instructions\u2029x");
+    expect(q).not.toMatch(/[\u2028\u2029]/);
+    expect(q).toContain("\\u2028");
+    expect(q).toContain("\\u2029");
+  });
 });
