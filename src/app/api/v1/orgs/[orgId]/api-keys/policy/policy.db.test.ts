@@ -69,9 +69,16 @@ const asKey = (token: string) => { h.headers = new Headers({ authorization: `Bea
 const req = (method: string, body?: unknown) =>
   new NextRequest("http://localhost/x", { method, headers: h.headers, ...(body !== undefined && { body: JSON.stringify(body) }) });
 const orgParams = () => ({ params: Promise.resolve({ orgId }) });
-const put = (body: unknown) => putPolicy(req("PUT", body), orgParams());
 const stored = async () =>
   prisma.orgSecuritySettings.findUnique({ where: { orgId }, select: { memberApiKeysEnabled: true, apiKeyBlockedRoles: true } });
+/** The stored policy as a form built on it would send it as `expected`. */
+const expectedNow = async () => {
+  const row = await stored();
+  return { memberApiKeysEnabled: row?.memberApiKeysEnabled ?? true, blockedRoles: row?.apiKeyBlockedRoles ?? [] };
+};
+/** A save from an up-to-date form, unless the body names its own `expected`. */
+const put = async (body: Record<string, unknown>) =>
+  putPolicy(req("PUT", "expected" in body ? body : { ...body, expected: await expectedNow() }), orgParams());
 
 /** A key written straight to the table, with every scope it can carry. */
 async function keyOf(p: Person) {
@@ -161,6 +168,57 @@ describe("who may save it", () => {
       expect(body.code === "insufficient_scope" || /API key/.test(body.detail ?? ""), JSON.stringify(body)).toBe(true);
     }
     expect(await stored()).toEqual(before);
+  });
+});
+
+describe("a save built on an older policy", () => {
+  it("is refused with 409 and the stored policy; nothing changes and nothing is audited", async () => {
+    asSession(people.admin);
+    expect((await put({ memberApiKeysEnabled: true, blockedRoles: ["VIEWER"] })).status).toBe(200);
+    const audits = await prisma.auditLog.count({ where: { orgId, action: "api_key.policy_updated" } });
+
+    // A form loaded before VIEWER was blocked (e.g. a page Back restored) re-allows it.
+    asSession(people.admin);
+    const res = await put({
+      memberApiKeysEnabled: true,
+      blockedRoles: [],
+      expected: { memberApiKeysEnabled: true, blockedRoles: [] },
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { code?: string; current?: unknown };
+    expect(body.code).toBe("conflict");
+    expect(body.current).toEqual({ memberApiKeysEnabled: true, blockedRoles: ["VIEWER"] });
+    expect(await stored()).toEqual({ memberApiKeysEnabled: true, apiKeyBlockedRoles: ["VIEWER"] });
+    expect(await prisma.auditLog.count({ where: { orgId, action: "api_key.policy_updated" } })).toBe(audits);
+
+    // The same change, built on the stored policy, goes through; role order doesn't matter.
+    asSession(people.admin);
+    expect((await put({
+      memberApiKeysEnabled: true,
+      blockedRoles: [],
+      expected: { memberApiKeysEnabled: true, blockedRoles: ["VIEWER"] },
+    })).status).toBe(200);
+    expect((await stored())?.apiKeyBlockedRoles).toEqual([]);
+  });
+
+  it("two saves built on the same policy: the first wins, the second gets 409", async () => {
+    const base = await expectedNow();
+    asSession(people.admin);
+    const [a, b] = await Promise.all([
+      putPolicy(req("PUT", { memberApiKeysEnabled: true, blockedRoles: ["GUEST"], expected: base }), orgParams()),
+      putPolicy(req("PUT", { memberApiKeysEnabled: false, blockedRoles: [], expected: base }), orgParams()),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const winner = a.status === 200 ? { memberApiKeysEnabled: true, apiKeyBlockedRoles: ["GUEST"] } : { memberApiKeysEnabled: false, apiKeyBlockedRoles: [] };
+    expect(await stored()).toEqual(winner);
+    asSession(people.admin);
+    expect((await put({ memberApiKeysEnabled: true, blockedRoles: [] })).status).toBe(200);
+  });
+
+  it("a save with no `expected` is refused with 400", async () => {
+    asSession(people.admin);
+    const res = await putPolicy(req("PUT", { memberApiKeysEnabled: true, blockedRoles: [] }), orgParams());
+    expect(res.status).toBe(400);
   });
 });
 

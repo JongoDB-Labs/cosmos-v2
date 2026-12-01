@@ -222,17 +222,21 @@ describe("the policy route's body", () => {
     expect([...BLOCKABLE_ROLES]).toEqual([...BLOCKABLE_KEY_ROLES]);
   });
 
+  const expected = { memberApiKeysEnabled: true, blockedRoles: [] };
+
   it("takes the switch and any set of the four blockable roles", () => {
-    expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles: [] }).success).toBe(true);
-    expect(body.safeParse({ memberApiKeysEnabled: false, blockedRoles: ["BILLING_ADMIN", "MEMBER", "VIEWER", "GUEST"] }).success).toBe(true);
+    expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles: [], expected }).success).toBe(true);
+    expect(body.safeParse({ memberApiKeysEnabled: false, blockedRoles: ["BILLING_ADMIN", "MEMBER", "VIEWER", "GUEST"], expected }).success).toBe(true);
   });
 
   it("refuses OWNER, ADMIN, unknown roles, duplicates, and a missing field", () => {
     for (const blockedRoles of [["OWNER"], ["ADMIN"], ["VIEWER", "ADMIN"], ["NOBODY"], ["viewer"], ["VIEWER", "VIEWER"]]) {
-      expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles }).success, blockedRoles.join()).toBe(false);
+      expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles, expected }).success, blockedRoles.join()).toBe(false);
     }
-    expect(body.safeParse({ memberApiKeysEnabled: true }).success).toBe(false);
-    expect(body.safeParse({ blockedRoles: [] }).success).toBe(false);
+    expect(body.safeParse({ memberApiKeysEnabled: true, expected }).success).toBe(false);
+    expect(body.safeParse({ blockedRoles: [], expected }).success).toBe(false);
+    // The policy the form was built on is required: without it a stale form could undo a newer save.
+    expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles: [] }).success).toBe(false);
   });
 });
 

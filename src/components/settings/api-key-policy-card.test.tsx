@@ -60,10 +60,38 @@ describe("ApiKeyPolicyCard, as a security admin", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe(`/api/v1/orgs/${ORG_ID}/api-keys/policy`);
     expect(init?.method).toBe("PUT");
-    expect(JSON.parse(String(init?.body))).toEqual({ memberApiKeysEnabled: true, blockedRoles: ["MEMBER", "GUEST"] });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      memberApiKeysEnabled: true,
+      blockedRoles: ["MEMBER", "GUEST"],
+      // The policy the card was built on: the route refuses the save if it moved on.
+      expected: { memberApiKeysEnabled: true, blockedRoles: ["GUEST"] },
+    });
     await waitFor(() => expect(refresh).toHaveBeenCalled());
     // Saved: nothing left to save.
     await waitFor(() => expect(screen.getByRole("button", { name: "Save API key policy" })).toBeDisabled());
+  });
+
+  it("a 409 (the policy changed since the card loaded) shows the stored policy and drops the edit", async () => {
+    const fetchMock = vi.fn(async () => {
+      const body = { status: 409, code: "conflict", detail: "Someone changed it", current: { memberApiKeysEnabled: true, blockedRoles: ["VIEWER"] } };
+      return {
+        ok: false,
+        status: 409,
+        statusText: "Conflict",
+        headers: new Headers({ "content-type": "application/problem+json" }),
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    wrap(<ApiKeyPolicyCard orgId={ORG_ID} initial={{ memberApiKeysEnabled: true, blockedRoles: [] }} canEdit />);
+
+    fireEvent.click(screen.getByRole("switch", { name: roleToggleLabel("MEMBER") }));
+    fireEvent.click(screen.getByRole("button", { name: "Save API key policy" }));
+    await waitFor(() => expect(screen.getByRole("switch", { name: roleToggleLabel("VIEWER") })).toHaveAttribute("aria-checked", "false"));
+    expect(screen.getByRole("switch", { name: roleToggleLabel("MEMBER") })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "Save API key policy" })).toBeDisabled();
+    expect(refresh).toHaveBeenCalled();
   });
 
   it("with the switch off, the role toggles can't be changed", () => {
@@ -117,6 +145,8 @@ describe("ApiKeyPolicyCard, when the parent loads a newer policy", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
       memberApiKeysEnabled: true,
       blockedRoles: ["MEMBER", "GUEST"],
+      // Judged against the newer policy, not the one the card first loaded.
+      expected: { memberApiKeysEnabled: true, blockedRoles: ["MEMBER"] },
     });
   });
 

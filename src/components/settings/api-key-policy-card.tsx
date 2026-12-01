@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Key } from "lucide-react";
-import { jsonFetch } from "@/lib/query/json-fetcher";
+import { FetchError, jsonFetch } from "@/lib/query/json-fetcher";
 import { orgQueryKey, useOrgSlug } from "@/lib/query/keys";
 import { useOrgMutation } from "@/lib/query/use-org-mutation";
 import { notifyError } from "@/lib/errors/notify";
@@ -45,12 +45,22 @@ function normalise(v: ApiKeyPolicyValue): { memberApiKeysEnabled: boolean; block
   };
 }
 
+/** The stored policy from a 409 "changed since this page loaded" refusal, else null. */
+function staleCurrent(err: unknown): ReturnType<typeof normalise> | null {
+  if (!(err instanceof FetchError) || err.status !== 409) return null;
+  const current = (err.body as { current?: unknown } | null)?.current as Partial<ApiKeyPolicyValue> | undefined;
+  if (!current || typeof current.memberApiKeysEnabled !== "boolean" || !Array.isArray(current.blockedRoles)) return null;
+  return normalise({ memberApiKeysEnabled: current.memberApiKeysEnabled, blockedRoles: current.blockedRoles });
+}
+
 /**
  * "Who can create API keys": the org's switch and the roles allowed to hold
  * keys. Shown on the API keys page and on the Security page; both save
  * through PUT /api-keys/policy, which only SECURITY_MANAGE may call. The
  * Security page's own Save never sends these fields, and the card re-syncs
- * when its parent loads a newer policy.
+ * when its parent loads a newer policy. Each save also sends the policy the
+ * card last saw (`expected`): if the stored one has moved on, the route
+ * writes nothing and answers 409 with it, and the card shows it instead.
  *
  * `canEdit` is SECURITY_MANAGE. Without it (a key admin who isn't a security
  * admin) the card is read-only.
@@ -92,7 +102,10 @@ export function ApiKeyPolicyCard({
 
   const save = useOrgMutation<ApiKeyPolicyValue, Error, void>({
     mutationFn: () =>
-      jsonFetch(`/api/v1/orgs/${orgId}/api-keys/policy`, { method: "PUT", body: JSON.stringify(draft) }),
+      jsonFetch(`/api/v1/orgs/${orgId}/api-keys/policy`, {
+        method: "PUT",
+        body: JSON.stringify({ ...draft, expected: saved }),
+      }),
     // The key list's "Not active" labels follow the policy.
     invalidate: [["api-keys"]],
     onSuccess: (data) => {
@@ -106,7 +119,19 @@ export function ApiKeyPolicyCard({
       if (refreshPageOnSave) router.refresh();
       toast.success("API key policy saved");
     },
-    onError: (err) => notifyError(err, "Couldn't save who can create API keys."),
+    onError: (err) => {
+      const current = staleCurrent(err);
+      if (current) {
+        // Someone saved since this card loaded (or the browser restored an old
+        // copy of the page): show what is stored now, unsaved edits dropped, so
+        // the next save is judged against it.
+        setSaved(current);
+        setDraft(current);
+        void qc.invalidateQueries({ queryKey: orgQueryKey(orgSlug, "security-settings"), refetchType: "none" });
+        if (refreshPageOnSave) router.refresh();
+      }
+      notifyError(err, "Couldn't save who can create API keys.");
+    },
   });
 
   const setRoleAllowed = (role: BlockableKeyRole, allowed: boolean) =>

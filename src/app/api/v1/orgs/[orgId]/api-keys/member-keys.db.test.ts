@@ -184,8 +184,11 @@ const fixtureKey = async (p: Person, scopes: string[], opts?: Parameters<typeof 
 const keyExists = async (id: string) => !!(await prisma.apiKey.findUnique({ where: { id } }));
 /** Save the org's key policy through its route, as `p` (a security admin). */
 async function setPolicy(p: Person, body: { memberApiKeysEnabled: boolean; blockedRoles: string[] }) {
+  // Built on the stored policy, as a freshly loaded form is.
+  const row = await prisma.orgSecuritySettings.findUnique({ where: { orgId }, select: { memberApiKeysEnabled: true, apiKeyBlockedRoles: true } });
+  const expected = { memberApiKeysEnabled: row?.memberApiKeysEnabled ?? true, blockedRoles: row?.apiKeyBlockedRoles ?? [] };
   asSession(p);
-  return putPolicy(req("PUT", body), orgParams());
+  return putPolicy(req("PUT", { ...body, expected }), orgParams());
 }
 /** Give `p` a work role granting `grants`, as an admin would on Settings, Roles. */
 async function grantWorkRole(p: Person, grants: bigint) {

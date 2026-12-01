@@ -61,6 +61,10 @@ const RELEASES: Release[] = [
         kind: "improvement",
         text: "\"Members can create their own API keys\" moved into that card. It shows on the Security page too and saves on its own, so the Security page's Save button no longer changes it.",
       },
+      {
+        kind: "fix",
+        text: "If someone else changed who can create API keys after you opened the card (or your browser showed an old copy of the page), saving no longer undoes their change. The card shows the current settings instead, so you can check them and save again.",
+      },
     ],
   },
   {

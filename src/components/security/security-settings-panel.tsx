@@ -944,9 +944,10 @@ export function SecuritySettingsPanel({
       </SectionCard>
 
       {/* Saved on its own, through PUT /api-keys/policy (not "Save Settings"
-          below), as on the API keys page: neither page can overwrite the
-          other's change. Here too because a security admin may hold no key
-          bits and so can't open the API keys page. */}
+          below), as on the API keys page. That route refuses a save built on
+          an older policy (409), so neither page can undo the other's change.
+          Here too because a security admin may hold no key bits and so can't
+          open the API keys page. */}
       {settings && (
         <div className="flex flex-col gap-2">
           <ApiKeyPolicyCard
