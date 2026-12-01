@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures/auth";
+import { resetQueryLanguage, setQueryLanguage } from "./fixtures/work-items-query";
 
 /**
  * Assistant routines: create a "Possible duplicates" routine for one project,
@@ -9,12 +10,20 @@ import { test, expect } from "./fixtures/auth";
  * same run. The bell notification, the stale check, the schedule, and who a
  * run acts as are covered against a real database in
  * src/lib/routines/routines.db.test.ts.
+ *
+ * Routines run on the query language, and the query-language specs leave it
+ * off for test-org when they finish, so this spec turns it on and back off.
  */
 test.describe("Assistant routines", () => {
+  test.afterAll(async ({ browser }) => {
+    await resetQueryLanguage(browser);
+  });
+
   test("create a duplicates routine, run it, see the pair, dismiss it", async ({ page, signInAs, baseURL }) => {
     test.setTimeout(120_000);
     const base = baseURL ?? "http://localhost:3000";
     await signInAs("alice@test.local");
+    await setQueryLanguage(page.request, true);
 
     const orgs = await (await page.request.get("/api/v1/orgs")).json();
     const org = ((orgs.data ?? orgs) as { id: string; slug: string }[]).find((o) => o.slug === "test-org")!;
