@@ -391,12 +391,36 @@ describe("the duplicate check", () => {
       slow.candidatesMs = 30_000;
       slowClock();
       // Out of time after the first project's candidates: the second isn't loaded, nothing is compared.
-      expect((await runScheduled(r.id)).status).not.toBe("FAILED");
+      const run1 = await runScheduled(r.id);
+      expect(run1.status).not.toBe("FAILED");
+      expect(run1.truncated).toBe(true);
       expect(slow.candidateCalls).toBe(1);
       // The cursor already sits just before the first new item, so it can't move again.
       const run2 = await runScheduled(r.id, new Date(Date.now() + 1_000));
       expect(run2.status).toBe("FAILED");
       expect(run2.error).toMatch(/ran out of time/);
+    }, 60_000);
+
+    it("out of time partway through loading candidates: the items whose projects loaded are still compared", async () => {
+      const PA = await mkProject(orgId, "SI");
+      const PB = await mkProject(orgId, "SJ");
+      const PC = await mkProject(orgId, "SK");
+      await mkItem(PA, "zq part alpha one");
+      const b = await mkItem(PB, "zq part beta two");
+      const c = await mkItem(PC, "zq part gamma three");
+      const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [PA, PB, PC] }));
+      await prisma.cosmoRoutine.updateMany({ where: { orgId: { in: orgIds }, id: { not: r.id } }, data: { nextRunAt: new Date(Date.now() + 30 * DAY) } });
+      // Two projects load (13 s each), the third would pass the deadline.
+      slow.candidatesMs = 13_000;
+      slowClock();
+      const run1 = await runScheduled(r.id);
+      expect(run1.status).not.toBe("FAILED");
+      expect(run1.truncated).toBe(true);
+      expect(slow.candidateCalls).toBe(2);
+      expect((await routineRow(r.id)).dupCursorId).toBe(b);
+      slow.candidatesMs = 0;
+      await runScheduled(r.id, new Date(Date.now() + 1_000));
+      expect((await routineRow(r.id)).dupCursorId).toBe(c);
     }, 60_000);
 
     it("so slow that it can't move at all: the run fails, it doesn't pass as clean", async () => {

@@ -154,7 +154,7 @@ class RoutineTimeout extends Error {
   }
 }
 
-/** More new items wait, and this run could not move past any of them: a failure, so repeats pause the routine. */
+/** New items wait (unread, or read but not compared), and this run could not move past any of them: a failure, so repeats pause the routine. */
 class RoutineStalled extends Error {
   constructor() {
     super("the duplicate check ran out of time before it could move past any new item");
@@ -203,7 +203,8 @@ interface NewItems {
  * Time kept back from reading new items for comparing them: the slowest query
  * that may still be running when reading stops, and a few seconds to compare.
  */
-const COMPARE_RESERVE_MS = QUERY_TIMEOUT_MS + 3_000;
+const COMPARE_MS = 3_000;
+const COMPARE_RESERVE_MS = QUERY_TIMEOUT_MS + COMPARE_MS;
 
 /**
  * Open items after the cursor, oldest first, at least a batch of them when
@@ -313,20 +314,22 @@ async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date,
   let candidatesCapped = false;
   if (batch.length > 0) {
     const candidates: DupItem[] = [];
-    // Comparing against only some projects' candidates would miss pairs: out of
-    // time before all are loaded, nothing is compared (checked stays 0).
-    let loaded = true;
+    // Pairs are only within a project. Out of time before every project's
+    // candidates are loaded, only the items before the first unloaded
+    // project's first item are compared (the batch is oldest first, so the
+    // cursor stays contiguous); comparing the rest would miss pairs.
+    let ready = batch.length;
     for (const projectId of [...new Set(batch.map((b) => b.projectId))]) {
-      if (Date.now() > deadline) {
-        loaded = false;
+      if (Date.now() > deadline - COMPARE_MS) {
+        ready = batch.findIndex((b) => b.projectId === projectId);
         break;
       }
       const ids = await matchingItemIds(ctx, { cql: CANDIDATES_CQL }, { projectIds: [projectId], limit: IDS_ONLY_MAX, timeoutMs: QUERY_TIMEOUT_MS, now });
       if (ids.length >= IDS_ONLY_MAX) candidatesCapped = true;
       candidates.push(...(await loadDupItems(ids)));
     }
-    if (loaded) {
-      const r = findDuplicatePairs(batch, candidates, { dismissed, deadline, maxPairs: ROUTINE_LIMITS.pairs });
+    if (ready > 0) {
+      const r = findDuplicatePairs(batch.slice(0, ready), candidates, { dismissed, deadline, maxPairs: ROUTINE_LIMITS.pairs });
       found = r.pairs.map((p) => ({ kind: "duplicate" as const, a: p.a, b: p.b, score: p.score }));
       checked = r.checked;
       cut = r.truncated;
@@ -347,7 +350,7 @@ async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date,
   return {
     findings,
     totalCount: findings.length,
-    truncated: cut || candidatesCapped || fresh.more || fresh.items.length > batch.length || carried.length > room,
+    truncated: cut || candidatesCapped || checked < batch.length || fresh.more || fresh.items.length > batch.length || carried.length > room,
     cursor: cursorTo,
   };
 }
