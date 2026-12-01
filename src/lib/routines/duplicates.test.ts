@@ -95,9 +95,28 @@ describe("findDuplicatePairs", () => {
     const cands = Array.from({ length: 5_000 }, (_, i) => item(`${pick(i, 1)} ${pick(i, 2)} ${pick(i, 3)} issue ${i}`));
     const news = Array.from({ length: 500 }, (_, i) => item(`${pick(i, 1)} ${pick(i, 2)} ${pick(i, 3)} issue new${i}`));
     const start = Date.now();
-    const r = findDuplicatePairs(news, cands, { deadline: start + 28_000 });
+    // No pair cap here: every item is scored, which is the slow case.
+    const r = findDuplicatePairs(news, cands, { deadline: start + 28_000, maxPairs: Number.MAX_SAFE_INTEGER });
     expect(Date.now() - start).toBeLessThan(28_000);
     expect(r.checked).toBe(500);
-    expect(r.pairs.length).toBeLessThanOrEqual(50);
+  });
+
+  it("at the pair cap, stops before an item whose pairs won't fit: no checked item loses a pair", () => {
+    const c1 = item("north gate sensor offline");
+    const c2 = item("south pump pressure alarm");
+    const c3a = item("west tank level drifting");
+    const c3b = item("west tank level drifting");
+    const n1 = item("north gate sensor offline");
+    const n2 = item("south pump pressure alarm");
+    const n3 = item("west tank level drifting"); // two pairs: one more place than is left
+    const n4 = item("east valve torque fault");
+    const r = findDuplicatePairs([n1, n2, n3, n4], [c1, c2, c3a, c3b], { maxPairs: 3 });
+    expect(r.checked).toBe(2);
+    expect(r.truncated).toBe(true);
+    expect(new Set(r.pairs.map((p) => pairKey(p.a, p.b)))).toEqual(new Set([pairKey(n1.id, c1.id), pairKey(n2.id, c2.id)]));
+    // The next run starts at n3 and finds both its pairs.
+    const next = findDuplicatePairs([n3, n4], [c1, c2, c3a, c3b], { maxPairs: 3 });
+    expect(next).toMatchObject({ checked: 2, truncated: false });
+    expect(next.pairs).toHaveLength(2);
   });
 });

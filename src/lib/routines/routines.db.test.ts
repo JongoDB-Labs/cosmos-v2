@@ -8,7 +8,7 @@
 //
 // Own org, users and projects: the seeded test users are shared by every DB
 // spec running in parallel. No other spec touches the routine tables.
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import { loadMemberAuthContext } from "@/lib/rbac/effective-permissions";
@@ -22,6 +22,27 @@ import { REASONS, routineContext } from "./context.server";
 import { runDueRoutines, runNow, RunNowRefused, STUCK_MS } from "./run.server";
 import { adminSetPaused, createRoutine, dismissPair, routineFindings, setOrgRoutinesEnabled, updateOwnRoutine } from "./store.server";
 import { ROUTINE_LIMITS, readFindings, type RoutineInput } from "./types";
+
+/**
+ * Slow new-item queries without waiting: each one the duplicate check asks for
+ * a created-date window moves a fake clock (`Date.now`, which the run's budget
+ * reads) on by `ms`. `candidatesMs` does the same for the comparison's query.
+ */
+const slow = vi.hoisted(() => ({ ms: 0, candidatesMs: 0, calls: 0, skew: 0 }));
+vi.mock("@/lib/query/execute.server", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/query/execute.server")>();
+  return {
+    ...real,
+    matchingItemIds: (...args: Parameters<typeof real.matchingItemIds>) => {
+      const cql = "cql" in args[1] ? String(args[1].cql) : "";
+      if (/created >= \d{4}-/.test(cql)) {
+        slow.calls++;
+        slow.skew += slow.ms;
+      } else if (/created >= -365d/.test(cql)) slow.skew += slow.candidatesMs;
+      return real.matchingItemIds(...args);
+    },
+  };
+});
 
 const stamp = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const DAY = 86_400_000;
@@ -241,6 +262,18 @@ describe("the duplicate check", () => {
     return { P, rows };
   }
 
+  /**
+   * One bulk import, a day ago, all in one millisecond, shared by the tests
+   * that need one (each with its own routine): every 5,000-item project makes
+   * deleting the test org slower.
+   */
+  let importShared: Promise<{ P: string; rows: { id: string; createdAt: Date }[]; at: Date }> | null = null;
+  function bulkImport() {
+    const at = new Date(Date.now() - DAY);
+    importShared ??= bulk("RT", IDS_ONLY_MAX + 100, () => at).then((b) => ({ ...b, at }));
+    return importShared;
+  }
+
   it("more new items than the ids cap: each run moves the cursor on by a batch, oldest first", async () => {
     const t0 = Date.now() - 2 * DAY;
     const { P, rows } = await bulk("RS", IDS_ONLY_MAX + 100, (i) => new Date(t0 + i * 10));
@@ -253,14 +286,99 @@ describe("the duplicate check", () => {
   }, 60_000);
 
   it("more new items than the ids cap in one millisecond (a bulk import): paged by id, never stuck", async () => {
-    const at = new Date(Date.now() - DAY);
-    const { P, rows } = await bulk("RT", IDS_ONLY_MAX + 100, () => at);
+    const { P, rows, at } = await bulkImport();
     const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [P] }));
     // As if earlier runs had already checked the first IDS_ONLY_MAX of them.
     await prisma.cosmoRoutine.update({ where: { id: r.id }, data: { dupCursorAt: at, dupCursorId: rows[IDS_ONLY_MAX - 1].id } });
     await runScheduled(r.id);
     expect((await routineRow(r.id)).dupCursorId).toBe(rows[rows.length - 1].id);
   }, 60_000);
+
+  it("a bulk import it has fully checked: the cursor moves past it, though nothing is new", async () => {
+    const { P, rows, at } = await bulkImport();
+    const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [P] }));
+    await prisma.cosmoRoutine.update({ where: { id: r.id }, data: { dupCursorAt: at, dupCursorId: rows[rows.length - 1].id } });
+    expect((await runScheduled(r.id)).status).toBe("NO_FINDINGS");
+    const after = await routineRow(r.id);
+    // Past the instant: the next run doesn't page through it again.
+    expect(after.dupCursorId).toBe("ffffffff-ffff-ffff-ffff-ffffffffffff");
+    expect(after.dupCursorAt!.getTime()).toBeGreaterThan(at.getTime());
+  }, 60_000);
+
+  describe("with slow queries", () => {
+    const realNow = Date.now.bind(Date);
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Object.assign(slow, { ms: 0, candidatesMs: 0, calls: 0, skew: 0 });
+    });
+    const slowClock = () => {
+      Object.assign(slow, { calls: 0, skew: 0 });
+      vi.spyOn(Date, "now").mockImplementation(() => realNow() + slow.skew);
+    };
+    const NO_CURSOR_ID = null;
+
+    /** A bulk import a day ago, and a cursor two days before it: not on the instant. */
+    async function farBulk() {
+      const { P, rows, at } = await bulkImport();
+      const r = await createRoutine(await ctxOf(owner.id), base({ projectIds: [P] }));
+      await prisma.cosmoRoutine.update({ where: { id: r.id }, data: { dupCursorAt: new Date(at.getTime() - 2 * DAY), dupCursorId: NO_CURSOR_ID } });
+      // Only this routine runs, so the query count is its own.
+      await prisma.cosmoRoutine.updateMany({ where: { orgId: { in: orgIds }, id: { not: r.id } }, data: { nextRunAt: new Date(Date.now() + 30 * DAY) } });
+      return { at, rows, r };
+    }
+
+    it("finds the bulk in a few dozen queries and checks a batch in the first run", async () => {
+      const { rows, r } = await farBulk();
+      slow.ms = 300;
+      slowClock();
+      const run = await runScheduled(r.id);
+      expect(run.status).toBe("NO_FINDINGS");
+      expect((await routineRow(r.id)).dupCursorId).toBe(rows[ROUTINE_LIMITS.newItems - 1].id);
+      expect(slow.calls).toBeLessThanOrEqual(45);
+    }, 60_000);
+
+    it("much slower: every run still moves the cursor forward, and soon checks a batch", async () => {
+      const { at, rows, r } = await farBulk();
+      slow.ms = 1_500; // ten queries per run
+      slowClock();
+      let t = Date.now();
+      let prev = (await routineRow(r.id)).dupCursorAt!.getTime() - 1;
+      let runs = 0;
+      for (; runs < 8; runs++) {
+        expect((await runScheduled(r.id, new Date((t += 1_000)))).status).not.toBe("FAILED");
+        const row = await routineRow(r.id);
+        expect(row.dupCursorAt!.getTime()).toBeGreaterThan(prev);
+        prev = row.dupCursorAt!.getTime();
+        if (prev >= at.getTime()) break;
+      }
+      expect((await routineRow(r.id)).dupCursorId).toBe(rows[ROUTINE_LIMITS.newItems - 1].id);
+    }, 120_000);
+
+    it("no time left to compare: the cursor still moves up to the first new item", async () => {
+      const { at, rows, r } = await farBulk();
+      slow.ms = 100;
+      slow.candidatesMs = 30_000;
+      slowClock();
+      expect((await runScheduled(r.id)).status).toBe("NO_FINDINGS");
+      const row = await routineRow(r.id);
+      expect(row.dupCursorAt!.getTime()).toBe(at.getTime() - 1);
+      expect(row.dupCursorId).toBe("ffffffff-ffff-ffff-ffff-ffffffffffff");
+      // The next run starts there and checks a batch.
+      slow.candidatesMs = 0;
+      await runScheduled(r.id, new Date(Date.now() + 1_000));
+      expect((await routineRow(r.id)).dupCursorId).toBe(rows[ROUTINE_LIMITS.newItems - 1].id);
+    }, 60_000);
+
+    it("so slow that it can't move at all: the run fails, it doesn't pass as clean", async () => {
+      const { r } = await farBulk();
+      slow.ms = 20_000;
+      slowClock();
+      const run = await runScheduled(r.id);
+      expect(run.status).toBe("FAILED");
+      expect(run.error).toMatch(/ran out of time/);
+      expect((await routineRow(r.id)).consecutiveFailures).toBe(1);
+    }, 60_000);
+  });
 });
 
 describe("the stale check", () => {
@@ -403,6 +521,19 @@ describe("what is saved with a routine", () => {
     await adminSetPaused(await ctxOf(admin.id), await routineRow(r.id), true);
     expect(await routineRow(r.id)).toMatchObject({ pausedBy: "ADMIN" });
     await expect(updateOwnRoutine(ownerCtx, await routineRow(r.id), { paused: false })).rejects.toThrow(/admin paused/);
+    expect((await routineRow(r.id)).pausedAt).not.toBeNull();
+  });
+
+  it("an owner's resume racing an admin's pause never lifts it (the write re-checks)", async () => {
+    const ownerCtx = await ctxOf(owner.id);
+    const r = await createRoutine(ownerCtx, base());
+    await updateOwnRoutine(ownerCtx, await routineRow(r.id), { paused: true });
+    // The owner's request loaded the routine while it was still owner-paused...
+    const stale = await routineRow(r.id);
+    // ...then an admin paused it, before the owner's write.
+    await adminSetPaused(await ctxOf(admin.id), await routineRow(r.id), true);
+    await expect(updateOwnRoutine(ownerCtx, stale, { paused: false })).rejects.toThrow(/just now/);
+    expect(await routineRow(r.id)).toMatchObject({ pausedBy: "ADMIN" });
     expect((await routineRow(r.id)).pausedAt).not.toBeNull();
   });
 
@@ -707,6 +838,50 @@ describe("findings as the owner sees them", () => {
     expect(got[1].body).toMatch(/^1 new/);
   });
 
+
+  it("at the 50-pair cap, new pairs are never cut for standing ones, nor lost, and the bell counts them", async () => {
+    const u = await mkUser(orgId, "MEMBER", `cap-${Math.random().toString(36).slice(2, 6)}`);
+    const P = await mkProject(orgId, "SE");
+    const extra = 5;
+    const n = ROUTINE_LIMITS.pairs + extra;
+    const t0 = Date.now() - 2 * 3_600_000;
+    // n exact pairs (score 1), each pair's items one after the other.
+    await prisma.workItem.createMany({
+      data: Array.from({ length: 2 * n }, (_, i) => ({
+        orgId, projectId: P, workItemTypeId: typeId, createdById: u.id, title: `cp${i >> 1}k twin${i >> 1}z`,
+        description: "", columnKey: "todo", ticketNumber: 20_000 + i, createdAt: new Date(t0 + i * 1_000),
+      })),
+    });
+    const r = await createRoutine(await ctxOf(u.id), base({ projectIds: [P] }));
+    const pairsOf = (run: { findings: unknown }) => new Set(readFindings(run.findings).flatMap((f) => (f.kind === "duplicate" ? [[f.a, f.b].sort().join(":")] : [])));
+    let t = Date.now();
+
+    // More new pairs than the cap: 50 now, and the cursor stops before the rest.
+    const run1 = await runScheduled(r.id, new Date((t += 1_000)));
+    expect(pairsOf(run1).size).toBe(ROUTINE_LIMITS.pairs);
+    expect(run1.truncated).toBe(true);
+
+    // The next run finds the rest, keeps them all, and fills up with standing pairs.
+    const run2 = await runScheduled(r.id, new Date((t += 1_000)));
+    const new2 = [...pairsOf(run2)].filter((k) => !pairsOf(run1).has(k));
+    expect(new2).toHaveLength(extra);
+    expect(pairsOf(run2).size).toBe(ROUTINE_LIMITS.pairs);
+    expect((await notes(u.id)).at(-1)!.body).toMatch(new RegExp(`^${extra} new`));
+
+    // 50 standing pairs at score 1, then 3 new ones at 0.8: the new ones are kept.
+    const fresh: string[] = [];
+    for (let j = 0; j < 3; j++) {
+      fresh.push(await mkItem(P, `nw${j}a nw${j}b nw${j}c nw${j}d nw${j}e`), await mkItem(P, `nw${j}a nw${j}b nw${j}c nw${j}d nw${j}f`));
+    }
+    const run3 = await runScheduled(r.id, new Date((t += 1_000)));
+    const ids3 = new Set(dupIds(run3));
+    for (const id of fresh) expect(ids3.has(id)).toBe(true);
+    expect(pairsOf(run3).size).toBe(ROUTINE_LIMITS.pairs);
+    expect(run3.truncated).toBe(true);
+    const got = await notes(u.id);
+    expect(got).toHaveLength(3);
+    expect(got[2].body).toMatch(/^3 new/);
+  }, 60_000);
 
   it("a dismissed pair disappears at once and is never flagged again", async () => {
     const P = await mkProject(orgId, "RQ");

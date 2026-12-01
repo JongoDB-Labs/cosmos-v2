@@ -41,7 +41,11 @@ export interface DupOptions {
 
 export interface DupResult {
   pairs: DupPair[];
-  /** How many of `newItems`, in order, were fully compared. */
+  /**
+   * How many of `newItems`, in order, were fully compared. Every pair those
+   * items found is in `pairs` (bar one item that alone has more than
+   * `maxPairs`); the cap stops the work before an item whose pairs won't fit.
+   */
   checked: number;
   /** A cap or the deadline cut the work short. */
   truncated: boolean;
@@ -98,6 +102,7 @@ export function findDuplicatePairs(newItems: readonly DupItem[], candidates: rea
     }
     const mine = words.get(item.id)!;
     const byWord = index.get(item.projectId);
+    const own: DupPair[] = [];
     if (mine.size > 0 && byWord) {
       const shared = new Map<string, number>();
       for (const t of mine) for (const other of byWord.get(t) ?? []) if (other !== item.id) shared.set(other, (shared.get(other) ?? 0) + 1);
@@ -109,9 +114,18 @@ export function findDuplicatePairs(newItems: readonly DupItem[], candidates: rea
         if (sameFamily(item, other)) continue;
         const key = pairKey(item.id, otherId);
         if (opts.dismissed?.has(key) || found.has(key)) continue;
-        found.set(key, { a: item.id, b: otherId, score: Math.round(score * 100) / 100 });
+        own.push({ a: item.id, b: otherId, score: Math.round(score * 100) / 100 });
       }
     }
+    // Full: this item and the rest are not counted as checked, so the caller's
+    // cursor stops before them and the next run finds their pairs. Only an item
+    // that alone has more pairs than the cap is cut, keeping its best ones:
+    // waiting would not help, it would be cut again every run.
+    if (found.size > 0 && found.size + own.length > maxPairs) {
+      truncated = true;
+      break;
+    }
+    for (const p of own) found.set(pairKey(p.a, p.b), p);
     checked++;
   }
 

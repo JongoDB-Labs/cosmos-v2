@@ -12,7 +12,8 @@
  *     platform's fault, so they never count towards the failure pause.
  *  3. Run, as the owner (context.server.ts), with a 30 s budget. Findings are
  *     stored as ids and scores only. A duplicates run carries the last good
- *     run's pairs that still stand, so the page keeps showing open pairs.
+ *     run's pairs that still stand, after every new pair, so the page keeps
+ *     showing open pairs.
  *  4. Tell the owner (bell, counts only) when a scheduled run found something
  *     not in the last good run, or always if they asked. Run now never
  *     notifies: the person is looking at the page.
@@ -153,6 +154,13 @@ class RoutineTimeout extends Error {
   }
 }
 
+/** More new items wait, and this run could not move past any of them: a failure, so repeats pause the routine. */
+class RoutineStalled extends Error {
+  constructor() {
+    super("the duplicate check ran out of time before it could move past any new item");
+  }
+}
+
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let t: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([p, new Promise<never>((_, reject) => (t = setTimeout(() => reject(new RoutineTimeout()), ms)))]).finally(() => clearTimeout(t));
@@ -192,45 +200,83 @@ interface NewItems {
 }
 
 /**
+ * Time kept back from reading new items for comparing them: the slowest query
+ * that may still be running when reading stops, and a few seconds to compare.
+ */
+const COMPARE_RESERVE_MS = QUERY_TIMEOUT_MS + 3_000;
+
+/**
  * Open items after the cursor, oldest first, at least a batch of them when
  * there are that many. `matchingItemIds` returns ids sorted by id, so a capped
- * answer would be an arbitrary slice. Each query asks for a created-date window
- * instead, halved until it is under the cap: then the window was returned
- * whole and the cursor can move past it. Thousands of items stamped in the
- * same millisecond (a bulk import) are paged by id within that instant. Either
- * way the next run starts where this one stopped, so it never re-reads the
- * same slice.
+ * answer would be an arbitrary slice.
+ *
+ * One query asks for everything after the cursor. When that is over the cap,
+ * it walks forward in created-date windows, each returned whole (under the
+ * cap), so the cursor can move past it:
+ *   - a window over the cap becomes the new upper bound and is never asked for
+ *     again from the start: the next window is narrower, inside it;
+ *   - a window under the cap is taken, and the next one is wider (the geometric
+ *     mean of the last width and what is left before the bound), so a long
+ *     empty stretch is crossed in a few steps.
+ * The first window is one millisecond wide, so a run that reads anything moves
+ * on; repeated slow runs always make progress. Thousands of items stamped in
+ * the same millisecond (a bulk import) are paged by id within that instant.
+ * Reading stops at `stopAt`, leaving time to compare what was read.
  */
-async function newItemsAfter(ctx: AuthContext, cursor: { at: Date; id: string }, now: Date, deadline: number): Promise<NewItems> {
+async function newItemsAfter(ctx: AuthContext, cursor: { at: Date; id: string }, now: Date, stopAt: number): Promise<NewItems> {
   const query = (lo: number, hi: number | null, idAfter?: string) =>
     matchingItemIds(ctx, { cql: newItemsCql(new Date(lo), hi === null ? null : new Date(hi)) }, { limit: IDS_ONLY_MAX, timeoutMs: QUERY_TIMEOUT_MS, now, idAfter });
   const after = (it: DupItem) => byCreated(it, { id: cursor.id, createdAt: cursor.at }) > 0;
   const items: DupItem[] = [];
   let seenBefore: number | null = null;
+  const done = (more: boolean): NewItems => ({ items: items.sort(byCreated), more, seenBefore });
   let from = cursor.at.getTime();
+
+  const all = await query(from, null);
+  if (all.length < IDS_ONLY_MAX) {
+    items.push(...(await loadDupItems(all)).filter(after));
+    return done(false);
+  }
+  const last = now.getTime();
+  // [from, end) is known to be over the cap (null: not known; `now` bounds the search).
+  let end: number | null = null;
+  // The last window taken under the cap (0: none yet, so the first is 1 ms).
+  let width = 0;
   for (;;) {
-    if (Date.now() > deadline) return { items: items.sort(byCreated), more: true, seenBefore };
-    let to: number | null = null;
-    let ids = await query(from, to);
-    while (ids.length >= IDS_ONLY_MAX && (to === null || to - from > 1)) {
-      const end: number = to ?? Math.max(now.getTime() + 1, from + 2);
-      to = from + Math.floor((end - from) / 2);
-      ids = await query(from, to);
+    if (Date.now() > stopAt) return done(true);
+    // Thousands of items stamped after `now` wait until they are in the past.
+    if (from > last) return done(true);
+    const span = (end ?? last + 1) - from;
+    let w = Math.floor(Math.sqrt(Math.min(width, span) * span));
+    if (w >= span) w = Math.floor(span / 2);
+    const to = from + Math.max(1, w);
+    // A window reaching past `now` with no bound known: ask for everything left.
+    const rest = end === null && to > last;
+    let ids = await query(from, rest ? null : to);
+    if (rest && ids.length < IDS_ONLY_MAX) {
+      items.push(...(await loadDupItems(ids)).filter(after));
+      return done(false);
+    }
+    if (ids.length >= IDS_ONLY_MAX && (rest || to - from > 1)) {
+      end = to;
+      width = Math.min(width, Math.max(1, Math.floor((to - from) / 2)));
+      continue;
     }
     if (ids.length >= IDS_ONLY_MAX) {
       // One millisecond, still over the cap: page it by id, after the cursor's id when it is the cursor's instant.
-      ids = await query(from, from + 1, from === cursor.at.getTime() && cursor.id ? cursor.id : undefined);
+      if (from === cursor.at.getTime() && cursor.id) ids = await query(from, to, cursor.id);
       items.push(...(await loadDupItems(ids)).filter(after));
       // A full page is more than a batch: the rest of this instant waits for the next run.
-      if (ids.length >= IDS_ONLY_MAX) return { items: items.sort(byCreated), more: true, seenBefore };
-      to = from + 1;
+      if (ids.length >= IDS_ONLY_MAX) return done(true);
+      width = 1;
     } else {
       items.push(...(await loadDupItems(ids)).filter(after));
+      width = to - from;
     }
-    if (to === null) return { items: items.sort(byCreated), more: false, seenBefore };
-    seenBefore = to;
-    if (items.length >= ROUTINE_LIMITS.newItems) return { items: items.sort(byCreated), more: true, seenBefore };
     from = to;
+    seenBefore = to;
+    if (end !== null && from >= end) end = null;
+    if (items.length >= ROUTINE_LIMITS.newItems) return done(true);
   }
 }
 
@@ -258,7 +304,7 @@ async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date,
     (await prisma.cosmoRoutineDismissal.findMany({ where: { routineId: routine.id }, select: { itemAId: true, itemBId: true } })).map((d) => pairKey(d.itemAId, d.itemBId)),
   );
   const standing = await standingPairs(ctx, routine.id, dismissed, now);
-  const fresh = await newItemsAfter(ctx, cursor, now, deadline);
+  const fresh = await newItemsAfter(ctx, cursor, now, deadline - COMPARE_RESERVE_MS);
   const batch = fresh.items.slice(0, ROUTINE_LIMITS.newItems);
 
   let found: DupFinding[] = [];
@@ -278,25 +324,37 @@ async function runDuplicates(ctx: AuthContext, routine: CosmoRoutine, now: Date,
     cut = r.truncated;
   }
 
-  // New pairs and standing ones, once each, the highest scores kept.
-  const merged = new Map<string, DupFinding>();
-  for (const p of [...standing, ...found]) {
-    const k = pairKey(p.a, p.b);
-    const had = merged.get(k);
-    if (!had || p.score > had.score) merged.set(k, p);
-  }
-  const all = [...merged.values()].sort((x, y) => y.score - x.score || (pairKey(x.a, x.b) < pairKey(y.a, y.b) ? -1 : 1));
-  const findings = all.slice(0, ROUTINE_LIMITS.pairs);
+  // New pairs are all kept (the scoring stops before the cap, see `checked`);
+  // standing pairs, already shown and notified, fill the places left, best first.
+  const isNew = new Set(found.map((p) => pairKey(p.a, p.b)));
+  const carried = standing.filter((p) => !isNew.has(pairKey(p.a, p.b))).sort(byScore);
+  const room = Math.max(0, ROUTINE_LIMITS.pairs - found.length);
+  const findings = [...found, ...carried.slice(0, room)].sort(byScore);
 
-  // The cursor moves past what was compared; with nothing to compare, past the windows seen empty.
-  const last = checked > 0 ? batch[checked - 1] : null;
-  const cursorTo = last ? { at: last.createdAt, id: last.id } : batch.length === 0 && fresh.seenBefore !== null ? { at: new Date(fresh.seenBefore - 1), id: MAX_ID } : undefined;
+  const cursorTo = nextCursor(cursor, batch, checked, fresh.seenBefore);
+  if (fresh.more && !cursorTo) throw new RoutineStalled();
   return {
     findings,
     totalCount: findings.length,
-    truncated: cut || candidatesCapped || fresh.more || fresh.items.length > batch.length || all.length > findings.length,
+    truncated: cut || candidatesCapped || fresh.more || fresh.items.length > batch.length || carried.length > room,
     cursor: cursorTo,
   };
+}
+
+const byScore = (x: DupFinding, y: DupFinding) => y.score - x.score || (pairKey(x.a, x.b) < pairKey(y.a, y.b) ? -1 : 1);
+
+/**
+ * Where the cursor moves, or undefined when it can't move forward: past the
+ * last item compared; with nothing compared, past the windows seen to hold no
+ * new item (up to just before the first item read, or to where reading
+ * stopped). It never moves backwards.
+ */
+function nextCursor(cursor: { at: Date; id: string }, batch: readonly DupItem[], checked: number, seenBefore: number | null): { at: Date; id: string } | undefined {
+  if (checked > 0) return { at: batch[checked - 1].createdAt, id: batch[checked - 1].id };
+  const clear = batch.length > 0 ? batch[0].createdAt.getTime() : seenBefore;
+  if (clear === null) return undefined;
+  const to = { at: new Date(clear - 1), id: MAX_ID };
+  return byCreated({ id: to.id, createdAt: to.at }, { id: cursor.id, createdAt: cursor.at }) > 0 ? to : undefined;
 }
 
 async function runStale(ctx: AuthContext, routine: CosmoRoutine, now: Date): Promise<CheckResult> {
