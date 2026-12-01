@@ -61,6 +61,10 @@ const RELEASES: Release[] = [
         kind: "fix",
         text: "When Notes, the CRM pipeline or the Capacity tab can't load at all, the error now has a \"Try again\" button.",
       },
+      {
+        kind: "fix",
+        text: "The Link work items list on a milestone keeps its items when a refresh fails, and hides them if you no longer have access, until a refresh succeeds.",
+      },
     ],
   },
   {

@@ -97,4 +97,26 @@ describe("milestone link dialog — failed refresh", () => {
     await waitFor(() => expect(screen.getByText("Failed to load work items.")).toBeTruthy());
     expect(screen.queryByText("Pickable item")).toBeNull();
   });
+
+  it("stays hidden after lost access when the next refresh fails differently, until one succeeds", async () => {
+    const qc = await openPicker();
+    await refreshItemsWith(qc, 403);
+    await waitFor(() => expect(screen.getByText("Failed to load work items.")).toBeTruthy());
+    await refreshItemsWith(qc, 500);
+    // Let the 500 render (the cached list is still there).
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.getByText("Failed to load work items.")).toBeTruthy();
+    expect(screen.queryByText("Pickable item")).toBeNull();
+    await refreshItemsWith(qc, 200);
+    await screen.findByText("Pickable item");
+  });
+
+  it("a 404 on refresh hides the list too", async () => {
+    const qc = await openPicker();
+    await refreshItemsWith(qc, 404);
+    await waitFor(() => expect(screen.getByText("Failed to load work items.")).toBeTruthy());
+    expect(screen.queryByText("Pickable item")).toBeNull();
+  });
 });

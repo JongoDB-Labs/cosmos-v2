@@ -29,7 +29,7 @@ import {
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import { dueDateFollowsLinkedWork } from "@/lib/pm/milestone-date";
 import { useOrgQueryKey } from "@/lib/query/keys";
-import { isAccessError, loadErrorMessage } from "@/lib/query/load-state";
+import { loadErrorMessage } from "@/lib/query/load-state";
 import { useLoadState } from "@/hooks/use-load-state";
 import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import { LoadError } from "@/components/ui/load-error";
@@ -779,6 +779,9 @@ function LinkDialog({
     queryFn: () => jsonFetch<WorkItem[]>(`${basePath}/work-items`),
   });
   const items = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
+  // Same rule as the pages: a failed refresh keeps the list, but lost access
+  // (401/403/404) hides it and stays hidden until a fetch succeeds again.
+  const itemsLoad = useLoadState([{ queryKey: itemsKey, query: itemsQ, notFoundIsAccess: true }]);
 
   const linkMutation = useOrgMutation<MilestoneLink, Error, string>({
     mutationFn: (workItemId) =>
@@ -887,9 +890,7 @@ function LinkDialog({
                   <Skeleton key={i} className="h-6 w-full" />
                 ))}
               </div>
-            ) : itemsQ.error && (!itemsQ.data || isAccessError(itemsQ.error)) ? (
-              // A failed refresh keeps the list it already has, unless access
-              // was lost (401/403): then the cached list is no longer theirs.
+            ) : itemsLoad.fatal ? (
               <p className="p-3 text-sm text-[var(--status-critical-text)]">
                 Failed to load work items.
               </p>
