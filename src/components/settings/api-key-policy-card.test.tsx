@@ -134,3 +134,22 @@ describe("ApiKeyPolicyCard, when the parent loads a newer policy", () => {
     expect(screen.getByRole("button", { name: "Save API key policy" })).toBeDisabled();
   });
 });
+
+describe("ApiKeyPolicyCard on the Security page", () => {
+  it("saves without refreshing the page, so the Security form keeps its unsaved edits", async () => {
+    const fetchMock = mockFetch();
+    wrap(
+      <ApiKeyPolicyCard
+        orgId={ORG_ID}
+        initial={{ memberApiKeysEnabled: true, blockedRoles: [] }}
+        canEdit
+        refreshPageOnSave={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole("switch", { name: roleToggleLabel("MEMBER") }));
+    fireEvent.click(screen.getByRole("button", { name: "Save API key policy" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save API key policy" })).toBeDisabled());
+    expect(refresh).not.toHaveBeenCalled();
+  });
+});

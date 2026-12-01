@@ -59,10 +59,15 @@ export function ApiKeyPolicyCard({
   orgId,
   initial,
   canEdit,
+  refreshPageOnSave = true,
 }: {
   orgId: string;
   initial: ApiKeyPolicyValue;
   canEdit: boolean;
+  /** False on the Security page: refreshing it would reload its settings and
+   *  wipe that page's unsaved form. Its server render loads the saved policy on
+   *  the next visit, and the re-sync below picks it up. */
+  refreshPageOnSave?: boolean;
 }) {
   const router = useRouter();
   const orgSlug = useOrgSlug();
@@ -98,7 +103,7 @@ export function ApiKeyPolicyCard({
       // without refetching: a refetch now would reset that page's unsaved form.
       void qc.invalidateQueries({ queryKey: orgQueryKey(orgSlug, "security-settings"), refetchType: "none" });
       // The API keys page decides Create key and its notices on the server.
-      router.refresh();
+      if (refreshPageOnSave) router.refresh();
       toast.success("API key policy saved");
     },
     onError: (err) => notifyError(err, "Couldn't save who can create API keys."),

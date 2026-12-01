@@ -957,6 +957,7 @@ export function SecuritySettingsPanel({
               blockedRoles: settings.apiKeyBlockedRoles ?? [],
             }}
             canEdit
+            refreshPageOnSave={false}
           />
           {orgSlug && (
             <p className="text-xs text-muted-foreground">

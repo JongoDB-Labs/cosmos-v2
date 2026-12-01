@@ -59,7 +59,7 @@ const RELEASES: Release[] = [
       },
       {
         kind: "improvement",
-        text: "\"Members can create their own API keys\" moved into that card. It shows on the Security page too, and saves on its own, so the two pages can't undo each other's changes.",
+        text: "\"Members can create their own API keys\" moved into that card. It shows on the Security page too and saves on its own, so the Security page's Save button no longer changes it.",
       },
     ],
   },
