@@ -4,7 +4,12 @@
 // to either menu reaches the palette without anyone editing it.
 import { beforeAll, describe, expect, it } from "vitest";
 import { Blocks } from "lucide-react";
-import { paletteDestinations, matchesWords } from "./palette-destinations";
+import {
+  paletteDestinations,
+  matchesWords,
+  rankPageMatches,
+  type PaletteDestination,
+} from "./palette-destinations";
 import { SIDEBAR_NAV } from "@/components/layouts/nav-config";
 import { visibleTopbarNav } from "@/components/layouts/topbar-nav";
 import { SETTINGS_NAV_GROUPS, canViewSettings } from "@/lib/rbac/settings-access";
@@ -122,5 +127,75 @@ describe("matchesWords", () => {
     expect(matchesWords("Settings › API Keys", "api SETTINGS")).toBe(true);
     expect(matchesWords("Settings › API Keys", "api webhooks")).toBe(false);
     expect(matchesWords("Anything", "  ")).toBe(true);
+  });
+});
+
+// The plain-text Pages group: Enter opens its top row, so a short fragment from
+// the middle of a word must not put a page above the search results.
+describe("rankPageMatches", () => {
+  const owner = () => forRole("OWNER");
+  const ranked = (query: string, list: PaletteDestination[] = owner()) =>
+    rankPageMatches(list, query).map((d) => d.label);
+  const fixture = (...names: string[]): PaletteDestination[] =>
+    names.map((label) => ({ key: label, label, group: "goto", icon: Blocks, href: `/${label}` }));
+
+  it("matches nothing for a fragment from the middle of a word", () => {
+    // On the old substring match, "ed" hit Feedback and "art" hit CRM › Partners.
+    expect(ranked("ed")).toEqual([]);
+    expect(ranked("art")).toEqual([]);
+  });
+
+  it("matches a word start, not the same letters inside a word", () => {
+    expect(ranked("tim")).toEqual(["Time Tracking"]);
+  });
+
+  it("matches several words, each at a word start, in any order", () => {
+    expect(ranked("settings api")).toEqual(["Settings › API Keys"]);
+    expect(ranked("api keys")).toEqual(["Settings › API Keys"]);
+    expect(ranked("keys SETTINGS")).toEqual(["Settings › API Keys"]);
+    expect(ranked("ai model")).toEqual(["Settings › AI / Model"]);
+  });
+
+  it("splits on symbols as well as spaces, so a name's own punctuation can be typed", () => {
+    expect(ranked("ai/model")).toEqual(["Settings › AI / Model"]);
+    expect(ranked("roles&access")).toEqual(["Settings › Roles & Access"]);
+  });
+
+  it("matches nothing when a typed symbol is not in the name", () => {
+    // These split down to "c" and "me"; without the symbol check "c++" would put
+    // CRM › Contacts on top, and "@me" Meetings.
+    expect(ranked("c++")).toEqual([]);
+    expect(ranked("c#")).toEqual([]);
+    expect(ranked("@me")).toEqual([]);
+    expect(ranked("+++")).toEqual([]);
+    expect(ranked("c")).not.toEqual([]);
+  });
+
+  it("ranks an exact name first, then a name that starts with the text", () => {
+    expect(ranked("org").slice(0, 2)).toEqual(["Org", "Settings › Organization"]);
+    expect(ranked("security")).toEqual(["Settings › Security", "Settings › Account security"]);
+    expect(ranked("settings")[0]).toBe("Settings");
+  });
+
+  it("ranks by the page's own name inside a group", () => {
+    // The name after the last "›" counts as the page's name.
+    expect(ranked("webhooks", fixture("Webhooks Log", "Settings › Webhooks"))).toEqual([
+      "Settings › Webhooks",
+      "Webhooks Log",
+    ]);
+    expect(ranked("feed", fixture("Other › Big Feed", "Settings › Feedback Automation"))).toEqual([
+      "Settings › Feedback Automation",
+      "Other › Big Feed",
+    ]);
+  });
+
+  it("keeps the list's own order between equally good matches", () => {
+    expect(ranked("import")).toEqual(["Accounting › Import", "Settings › Import"]);
+    expect(ranked("bo", fixture("Boards", "Bob", "Books"))).toEqual(["Boards", "Bob", "Books"]);
+  });
+
+  it("ignores case and extra spaces, and matches nothing for an empty query", () => {
+    expect(ranked("  TIME   tracking ")).toEqual(["Time Tracking"]);
+    expect(ranked("   ")).toEqual([]);
   });
 });

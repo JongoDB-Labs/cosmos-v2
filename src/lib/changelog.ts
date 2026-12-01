@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.567.2",
+    date: "2026-11-30",
+    title: "Enter in the command palette opens your search result",
+    highlights: [
+      {
+        kind: "fix",
+        text: "In Ctrl+K (⌘K), typing a few letters without '>' no longer puts an unrelated page above your search results. Pages now match from the start of a word, with exact names first, so 'ed' or 'art' leaves Enter to the first search result, while 'api keys' or 'settings api' still find API Keys. The hint now says you can type a page name.",
+      },
+    ],
+  },
+  {
     version: "2.566.1",
     date: "2026-12-01",
     title: "Security update for a build-time dependency",
