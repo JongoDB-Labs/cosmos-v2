@@ -11,6 +11,7 @@
  * here restates a rule held elsewhere: the scope masks come from
  * `api-key-scopes.ts`, the bits from `permissions.ts`.
  */
+import type { OrgRole } from "@prisma/client";
 import { Permission, hasPermission } from "@/lib/rbac/permissions";
 import { API_KEY_SCOPES, scopeMask, type ApiKeyScope } from "./api-key-scopes";
 
@@ -23,10 +24,37 @@ export const API_KEY_LIMITS = {
   defaultDays: 90,
 } as const;
 
-/** The org's switch, as the rules read it. A missing settings row is the default: on. */
+/**
+ * The roles an org may stop from holding API keys. OWNER and ADMIN are not
+ * among them: they manage keys (API_KEY_MANAGE), and someone who manages keys
+ * is never held to the org's key policy. A string tuple rather than the
+ * prisma enum, so this file stays client-safe.
+ */
+export const BLOCKABLE_KEY_ROLES = ["BILLING_ADMIN", "MEMBER", "VIEWER", "GUEST"] as const satisfies readonly OrgRole[];
+export type BlockableKeyRole = (typeof BLOCKABLE_KEY_ROLES)[number];
+
+export function isBlockableKeyRole(role: string): role is BlockableKeyRole {
+  return (BLOCKABLE_KEY_ROLES as readonly string[]).includes(role);
+}
+
+/** The org's key policy, as the rules read it. A missing settings row is the default: on, no role blocked. */
 export interface KeyPolicy {
   /** OrgSecuritySettings.memberApiKeysEnabled — "Members can create their own API keys". */
   memberApiKeysEnabled: boolean;
+  /**
+   * OrgSecuritySettings.apiKeyBlockedRoles: the roles whose people may not
+   * hold keys here, even with API_KEY_CREATE from a work role. Empty: none.
+   */
+  blockedRoles: readonly OrgRole[];
+}
+
+/**
+ * Whether the org's policy stops `role` from holding keys. Only the four
+ * blockable roles can be: an OWNER or ADMIN written into the list some other
+ * way than the policy route (which refuses them) is ignored.
+ */
+export function roleBlockedFromKeys(role: OrgRole, policy: KeyPolicy): boolean {
+  return isBlockableKeyRole(role) && policy.blockedRoles.includes(role);
 }
 
 /**
@@ -46,35 +74,46 @@ export function mayManageOwnApiKeys(permissions: bigint): boolean {
   return managesAllApiKeys(permissions) || hasPermission(permissions, Permission.API_KEY_CREATE);
 }
 
+/** A key's creator as the rules judge them. */
+export interface KeyCreator {
+  /**
+   * Their own effective permissions AS A KEY SEES THEM
+   * (`loadEffectivePermissions(..., { forApiKey: true })`: no owner
+   * break-glass), never a key's masked ones: no scope carries an API_KEY_*
+   * bit, so a masked set would refuse every key.
+   */
+  permissions: bigint;
+  /** Their org role now: what the org's per-role block is checked against. */
+  role: OrgRole;
+}
+
 /**
- * Whether a person holding `permissions` may hold API keys at all: the part of
+ * Whether this person may hold API keys at all: the part of
  * `keyInactiveReason` that doesn't depend on a particular key. Because the
- * verifier asks it of the creator on every request, the org's switch, a
- * demotion to GUEST, and removing API_KEY_CREATE from a role take effect on
- * existing keys at once rather than only on new ones.
- *
- * `permissions` must be the person's own effective permissions, never a key's
- * masked ones: no scope carries an API_KEY_* bit, so a masked set would refuse
- * every key.
+ * verifier asks it of the creator on every request, the org's switch, its
+ * per-role block, a demotion to GUEST, and removing API_KEY_CREATE from a role
+ * take effect on existing keys at once rather than only on new ones.
  */
-export function mayHoldApiKeys(permissions: bigint, policy: KeyPolicy): boolean {
-  if (managesAllApiKeys(permissions)) return true;
-  return policy.memberApiKeysEnabled && hasPermission(permissions, Permission.API_KEY_CREATE);
+export function mayHoldApiKeys(creator: KeyCreator, policy: KeyPolicy): boolean {
+  if (managesAllApiKeys(creator.permissions)) return true;
+  return policy.memberApiKeysEnabled
+    && hasPermission(creator.permissions, Permission.API_KEY_CREATE)
+    && !roleBlockedFromKeys(creator.role, policy);
 }
 
 // ─── Whether a key works ─────────────────────────────────────────────────────
 
 /** Why a key authenticates nobody right now. */
-export type KeyInactiveReason = "creator_gone" | "expired" | "role" | "switch_off" | "lapsed" | "sso";
+export type KeyInactiveReason = "creator_gone" | "expired" | "role" | "switch_off" | "role_blocked" | "lapsed" | "sso";
 
 /** What a key's standing depends on besides the key itself. */
 export interface KeyStanding {
   /**
-   * The creator's own effective permissions AS A KEY SEES THEM
-   * (`loadEffectivePermissions(..., { forApiKey: true })`: no owner
-   * break-glass), or null when they are no longer a member of the org.
+   * The creator's permissions (as a key sees them) and role, or null when they
+   * are no longer a member of the org. One object, so no caller can pass the
+   * permissions and forget the role the per-role block is checked against.
    */
-  creatorPermissions: bigint | null;
+  creator: KeyCreator | null;
   policy: KeyPolicy;
   /**
    * The IdP connection the org requires sign-in through
@@ -93,7 +132,9 @@ export interface KeyStanding {
  *
  * Someone who manages keys (API_KEY_MANAGE, as a key sees it) keeps every key
  * they made until its own expiry. Anyone else's key also needs, right now:
- * API_KEY_CREATE, the org's switch on, to be within 366 days of being made,
+ * API_KEY_CREATE, the org's switch on, their role not blocked by the org
+ * (even when a work role grants them API_KEY_CREATE: a block beats a grant),
+ * to be within 366 days of being made,
  * and, where the org requires single sign-on, to have been made from a
  * session of that org's IdP. A key with no recorded IdP fails that last check:
  * there is no sign-in behind it to vouch for.
@@ -103,13 +144,15 @@ export function keyInactiveReason(
   key: { createdAt: Date; expiresAt?: Date | null; idpConnId?: string | null },
   now: Date,
 ): KeyInactiveReason | null {
-  const p = standing.creatorPermissions;
-  if (p === null) return "creator_gone";
+  const c = standing.creator;
+  if (c === null) return "creator_gone";
+  const p = c.permissions;
   // The same comparison the verifier's secret check makes (api-key.ts matchedKey).
   if (key.expiresAt && key.expiresAt.getTime() < now.getTime()) return "expired";
   if (managesAllApiKeys(p)) return null;
   if (!hasPermission(p, Permission.API_KEY_CREATE)) return "role";
   if (!standing.policy.memberApiKeysEnabled) return "switch_off";
+  if (roleBlockedFromKeys(c.role, standing.policy)) return "role_blocked";
   if (keyLapsedFor(p, key.createdAt, now)) return "lapsed";
   if (!madeThroughRequiredIdp(standing.requiredIdpConnId, key.idpConnId)) return "sso";
   return null;
@@ -134,6 +177,7 @@ export const KEY_INACTIVE_TEXT: Record<KeyInactiveReason, string> = {
   expired: "Not active: it has expired",
   role: "Not active: its creator's role can't use API keys",
   switch_off: "Not active: an admin has turned off API keys for members",
+  role_blocked: "Not active: this organization doesn't let its creator's role use API keys",
   lapsed: `Not active: it passed the ${API_KEY_LIMITS.maxDaysWithoutManage}-day limit`,
   sso: "Not active: it wasn't made through this organization's single sign-on",
 };
@@ -144,6 +188,7 @@ export const MINT_REFUSAL_TEXT: Record<KeyInactiveReason, string> = {
   expired: "Choose an expiry date in the future.",
   role: "Your role can't use API keys.",
   switch_off: "Your organization only lets admins create API keys.",
+  role_blocked: "Your organization doesn't let your role create API keys.",
   lapsed: `A key can last at most ${API_KEY_LIMITS.maxDaysWithoutManage} days.`,
   sso: "This organization requires single sign-on. Sign in through it to create an API key.",
 };

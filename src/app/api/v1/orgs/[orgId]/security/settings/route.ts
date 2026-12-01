@@ -43,9 +43,12 @@ const updateSettingsSchema = z.object({
   // Org-wide deny rules. Checked strictly below, not here, so a refusal can
   // name the rule it is about.
   actionRestrictions: z.unknown().optional(),
-  // "Members can create their own API keys". Off also stops the keys members
-  // already made from authenticating (src/lib/auth/api-key-policy.ts).
-  memberApiKeysEnabled: z.boolean().optional(),
+  // NOT "Members can create their own API keys" (memberApiKeysEnabled), nor
+  // the roles blocked from keys: both are saved only through
+  // PUT /api-keys/policy. This route's form sends every field on each save, so
+  // accepting them here would let a Security save silently undo a change made
+  // on the API keys page. z.object strips the key, so an old tab still
+  // sending it changes nothing.
 });
 
 /**
@@ -223,7 +226,6 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           ...(data.idleTimeoutMins !== undefined && { idleTimeoutMins: data.idleTimeoutMins }),
           ...(data.maxConcurrentSessions !== undefined && { maxConcurrentSessions: data.maxConcurrentSessions }),
           ...(actionRestrictions !== undefined && { actionRestrictions }),
-          ...(data.memberApiKeysEnabled !== undefined && { memberApiKeysEnabled: data.memberApiKeysEnabled }),
         },
       });
 
