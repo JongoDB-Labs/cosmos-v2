@@ -28,9 +28,8 @@ import { logAudit } from "@/lib/audit";
 import { executeCql } from "./execute.server";
 import { canSee, storedQuery, viewerScope, type ViewAccessRow, type ViewerScope } from "./saved-filters.server";
 import { cqlEmailTitles, cqlEnabled } from "./flag";
-import { checkSchedule, nextRun, parseSchedule } from "./schedule";
+import { checkSchedule, missedSlot, nextRun, parseSchedule } from "./schedule";
 import { CqlError } from "./errors";
-import { tooLateToSend } from "@/lib/jobs/side-effect-window";
 import { buildSubscriptionEmail, unsubscribeToken, type EmailRow } from "./subscription-email";
 
 /** Ids kept per recipient for "only new items". */
@@ -225,12 +224,9 @@ interface Claimed {
 
 interface ClaimedRun {
   id: string;
-  /** Its slot passed more than SIDE_EFFECT_WINDOW_MS ago, and the next one is within STAND_IN_MS. */
+  /** Its slot passed more than an hour ago, and the next one is within a day (schedule.ts missedSlot). */
   late: boolean;
 }
-
-/** A missed slot is skipped only if the next one is at most this far off. */
-const STAND_IN_MS = 24 * 3_600_000;
 
 /** Claim due subscriptions and move their next run on, atomically. */
 async function claim(now: Date): Promise<ClaimedRun[]> {
@@ -248,7 +244,7 @@ async function claim(now: Date): Promise<ClaimedRun[]> {
       // Late, and skipped, only when the next slot comes soon enough to stand
       // in for it: a weekly or monthly digest whose slot fell in an outage
       // still goes out late, rather than leave a week or a month without one.
-      const late = tooLateToSend(d.next_run_at, now) && next !== null && next.getTime() - now.getTime() <= STAND_IN_MS;
+      const late = missedSlot(d.next_run_at, next, now);
       claimed.push({ id: d.id, late });
       await tx.filterSubscription.update({
         where: { id: d.id },

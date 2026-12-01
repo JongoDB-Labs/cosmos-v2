@@ -203,6 +203,16 @@ const INLINE: Record<string, Record<string, string>> = {
     workItemTypeId: "the import engine resolves types among the org's own and the built-in ones",
   },
   [`${API}projects/route.ts`]: { templateId: "inline: a built-in template or one of this org's" },
+  [`${API}routines/[routineId]/dismissals/route.ts`]: {
+    a: "dismissPair (lib/routines/store.server.ts): both items must be among matchingItemIds as the caller, in this org, or it's a 404",
+    b: "dismissPair (lib/routines/store.server.ts): both items must be among matchingItemIds as the caller, in this org, or it's a 404",
+  },
+  [`${API}routines/[routineId]/route.ts`]: {
+    projectIds: "checkProjects (lib/routines/store.server.ts): each must be among getReadableProjectIds for the caller, or it's a 400",
+  },
+  [`${API}routines/route.ts`]: {
+    projectIds: "checkProjects (lib/routines/store.server.ts): each must be among getReadableProjectIds for the caller, or it's a 400",
+  },
   [`${API}security/sessions/route.ts`]: { sessionIds: "inline: only this org's active sessions with these ids are revoked" },
   [`${API}security/settings/route.ts`]: { ssoConnectionId: "the connection's id at the SSO provider, not a row" },
   [`${API}supervisor-requests/route.ts`]: {

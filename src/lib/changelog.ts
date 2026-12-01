@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.569.0",
+    date: "2026-11-30",
+    title: "Routines: scheduled checks for duplicates and stale items",
+    highlights: [
+      {
+        kind: "feature",
+        text: "New Routines page: have the assistant check your projects every day, on weekdays or once a week for possible duplicate items and for items whose status hasn't changed in a number of days you choose.",
+      },
+      {
+        kind: "feature",
+        text: "Each routine runs with your own current access, shows only you what it found, and tells you in the bell when something new turns up. Merge a duplicate, mark a pair as not a duplicate, or ask the assistant about the findings in one click.",
+      },
+      {
+        kind: "improvement",
+        text: "Admins can see every routine in the organization on the Agent policy page, pause or delete one, and turn routines off for everyone. Routines use no AI model and never change your items.",
+      },
+    ],
+  },
+  {
     version: "2.566.0",
     date: "2026-11-30",
     title: "The assistant stays on top, stays put, and can be minimized",

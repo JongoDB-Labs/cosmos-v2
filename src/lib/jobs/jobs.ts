@@ -8,6 +8,7 @@ import { sendDueDeliveries } from "@/lib/webhooks/deliver.server";
 import { sweepAllMarkedComments } from "@/lib/feedback/comments.server";
 import { runWorkflowMigrations } from "@/lib/workflow/migrate.server";
 import { runDueSubscriptions } from "@/lib/query/subscriptions.server";
+import { runDueRoutines } from "@/lib/routines/run.server";
 import { drainTeamsOutbox, queueChannelDigests, queueDueDigests } from "@/lib/integrations/microsoft/teams-app/notify.server";
 import { drainSlackOutbox } from "@/lib/integrations/slack/notify.server";
 
@@ -120,6 +121,21 @@ registerJob({
   run: async ({ signal }) => {
     const r = await runDueSubscriptions({ signal });
     return r.subscriptions ? { ...r } : undefined;
+  },
+});
+
+// Cosmo routines: personal duplicate and stale-item checks on their owners'
+// schedules. Claimed like subscriptions (SKIP LOCKED, next slot moved in the
+// same transaction, one run row per slot), five at a time with 30 s each, so
+// the 4-minute budget holds a full batch; interrupted runs are swept here too.
+registerJob({
+  name: "cosmo-routines",
+  everyMs: 60_000,
+  jitterMs: 5_000,
+  timeoutMs: 4 * 60_000,
+  run: async ({ signal }) => {
+    const r = await runDueRoutines({ signal });
+    return r.claimed || r.retried || r.interrupted ? { ...r } : undefined;
   },
 });
 

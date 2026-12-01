@@ -22,6 +22,7 @@ import {
   Upload,
   Inbox,
   Gauge,
+  CalendarClock,
 } from "lucide-react";
 import { Permission } from "@/lib/rbac/permissions";
 
@@ -124,6 +125,16 @@ export const SIDEBAR_NAV: NavEntry[] = [
     label: "Activity",
     href: "/activity",
     anyOf: [Permission.ITEM_READ],
+  },
+  {
+    // Cosmo's scheduled checks (duplicates, stale items). Needs Cosmo itself;
+    // the page and its API also require ITEM_READ.
+    type: "leaf",
+    id: "cosmo-routines",
+    icon: CalendarClock,
+    label: "Routines",
+    href: "/assistant/routines",
+    anyOf: [Permission.CHAT_USE],
   },
   {
     type: "leaf",
