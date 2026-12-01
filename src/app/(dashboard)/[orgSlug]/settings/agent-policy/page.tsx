@@ -4,6 +4,7 @@ import { getAuthContext } from "@/lib/auth/session";
 import { PageShell } from "@/components/ui/page-shell";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { AgentPolicyPanel } from "@/components/settings/agent-policy-panel";
+import { RoutinesAdminCard } from "@/components/routines/routines-admin-card";
 import { canViewSettings } from "@/lib/rbac/settings-access";
 import { NoAccess } from "@/components/settings/no-access";
 
@@ -46,7 +47,10 @@ async function Gate({ params }: PageParams) {
       title="Agent policy"
       description="The middle authorization gate for the AI agent — block tools or data domains, and bound result sizes and project scope per tool call. No policy means everything is allowed."
     >
-      <AgentPolicyPanel orgId={ctx.orgId} />
+      <div className="space-y-6">
+        <AgentPolicyPanel orgId={ctx.orgId} />
+        <RoutinesAdminCard orgId={ctx.orgId} />
+      </div>
     </PageShell>
   );
 }

@@ -226,23 +226,26 @@ export async function executeCql(ctx: AuthContext, input: CqlInput, opts: CqlRun
  * and resolver as `executeCql`, under the caller's ctx, so an automation's
  * condition sees no more than the owner it runs as. `projectIds` narrows the
  * envelope itself (a project rule), so `limit` counts only those projects.
+ * `idAfter` pages through a match larger than `limit`: only ids after it.
  */
 export async function matchingItemIds(
   ctx: AuthContext,
   input: CqlInput,
-  opts: Omit<CqlRunOptions, "page" | "pageSize" | "countTimeoutMs"> & { within?: readonly string[]; limit?: number; projectIds?: readonly string[] } = {},
+  opts: Omit<CqlRunOptions, "page" | "pageSize" | "countTimeoutMs"> & { within?: readonly string[]; limit?: number; projectIds?: readonly string[]; idAfter?: string } = {},
 ): Promise<string[]> {
   if (opts.within && opts.within.length === 0) return [];
   const prepared = await prepareCql(ctx, input, opts);
   const allowed = opts.projectIds ? prepared.readable.filter((p) => opts.projectIds!.includes(p)) : prepared.readable;
   if (allowed.length === 0) return [];
-  const where = buildScopedWhere({
+  const scoped = buildScopedWhere({
     orgId: prepared.orgId,
     allowedProjectIds: allowed,
     archived: prepared.compiled.archived,
     user: prepared.compiled.where,
     prefilterIds: opts.within ? [...opts.within] : null,
   });
+  // Only ever narrows: the envelope AND one more condition.
+  const where: Prisma.WorkItemWhereInput = opts.idAfter ? { AND: [scoped, { id: { gt: opts.idAfter } }] } : scoped;
   const rows = await withStatementTimeout(opts.timeoutMs ?? 5_000, (tx) =>
     tx.workItem.findMany({ where, select: { id: true }, orderBy: { id: "asc" }, take: opts.limit ?? opts.within?.length ?? 500 }),
   );

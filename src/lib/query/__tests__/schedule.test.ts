@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { checkSchedule, describeSchedule, nextRun, parseSchedule, presetCron, type Schedule } from "../schedule";
+import { atMostDaily, checkSchedule, describeSchedule, missedSlot, nextRun, parseSchedule, presetCron, type Schedule } from "../schedule";
 
 const s = (cron: string) => {
   const r = parseSchedule(cron);
@@ -89,5 +89,36 @@ describe("presetCron", () => {
     ["custom", "08:00", "0 6 * * 2"],
   ] as const)("%s at %s → %s", (preset, time, cron) => {
     expect(presetCron(preset, time, 3, 15, " 0 6 * * 2 ")).toBe(cron);
+  });
+});
+
+describe("missedSlot (shared by filter subscriptions and Cosmo routines)", () => {
+  const now = new Date("2026-11-30T12:00:00Z");
+  const at = (iso: string) => new Date(iso);
+  it("is late but not missed inside the hour", () => {
+    expect(missedSlot(at("2026-11-30T11:30:00Z"), at("2026-12-01T11:30:00Z"), now)).toBe(false);
+  });
+  it("is missed past the hour when the next slot is within a day", () => {
+    expect(missedSlot(at("2026-11-30T10:00:00Z"), at("2026-12-01T10:00:00Z"), now)).toBe(true);
+  });
+  it("still runs late when the next slot is more than a day away (weekly)", () => {
+    expect(missedSlot(at("2026-11-30T10:00:00Z"), at("2026-12-07T10:00:00Z"), now)).toBe(false);
+  });
+  it("still runs late when there is no next slot", () => {
+    expect(missedSlot(at("2026-11-30T10:00:00Z"), null, now)).toBe(false);
+  });
+});
+
+describe("atMostDaily", () => {
+  it.each([
+    ["0 8 * * *", true],
+    ["30 7 * * 1-5", true],
+    ["0 9 * * 5", true],
+    ["0 8,17 * * *", false],
+    ["0 */2 * * *", false],
+    ["0 * * * *", false],
+    ["not a cron", false],
+  ])("%s -> %s", (cron, ok) => {
+    expect(atMostDaily(cron)).toBe(ok);
   });
 });
