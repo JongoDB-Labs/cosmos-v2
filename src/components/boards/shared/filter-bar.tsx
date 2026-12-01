@@ -32,6 +32,11 @@ import {
 import { Search, X, UserCheck, ChevronDown } from "lucide-react";
 import { useCurrentUserId } from "@/lib/hooks/use-current-user";
 import { useWorkItemTypes } from "@/hooks/use-work-item-types";
+import { useQuery } from "@tanstack/react-query";
+import { jsonFetch } from "@/lib/query/json-fetcher";
+import { useOrgQueryKey } from "@/lib/query/keys";
+import { filterIdsFromClassic } from "@/lib/assistant/filter-ids";
+import { useFiltersPageContext } from "@/components/assistant/page-context-registrars";
 import type { OrgMember, Interval, CustomField } from "@/types/models";
 
 /**
@@ -534,7 +539,21 @@ export function FilterBar({
   // custom type like "Feature" appears as a filter chip too. `bareKeys` falls
   // back to the built-in five while the types load. Build a color map covering
   // every visible key so unknown/custom types get a neutral chip color.
-  const { bareKeys: typeOptions } = useWorkItemTypes(orgId);
+  const { bareKeys: typeOptions, types: typeRows } = useWorkItemTypes(orgId);
+  // The assistant gets these filters as ids (never the search text): label
+  // names map to ids through the org's catalogue, fetched only while a label
+  // filter is on (the same request and cache as the labels manager).
+  const labelCatalogue = useQuery({
+    queryKey: useOrgQueryKey("labels", "__all__"),
+    queryFn: () => jsonFetch<{ id: string; name: string }[]>(`/api/v1/orgs/${orgId}/labels`),
+    enabled: filters.labels.length > 0,
+    staleTime: 60_000,
+  });
+  const assistantFilters = useMemo(
+    () => filterIdsFromClassic(filters, typeRows ?? [], labelCatalogue.data ?? []),
+    [filters, typeRows, labelCatalogue.data],
+  );
+  useFiltersPageContext(assistantFilters);
   const typeColorMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const t of typeOptions) map[t] = colorFor(t);

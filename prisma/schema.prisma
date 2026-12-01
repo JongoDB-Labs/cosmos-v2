@@ -282,6 +282,8 @@ model Organization {
   meetingTypeOptions     MeetingTypeOption[]
   savedViews             SavedView[]
   filterSubscriptions    FilterSubscription[]
+  cosmoRoutines          CosmoRoutine[]
+  cosmoRoutineRuns       CosmoRoutineRun[]
   labels                 Label[]
 
   // ── Cascade back-relations (added so deleting an org actually deletes its rows) ──
@@ -470,6 +472,7 @@ model User {
   savedViewEdits              SavedViewEditor[]
   filterSubscriptionsCreated  FilterSubscription[] @relation("FilterSubscriptionCreator")
   filterSubscriptionsReceived FilterSubscription[] @relation("FilterSubscriptionRecipient")
+  cosmoRoutines               CosmoRoutine[]
   retroNotes                  RetroNote[]
   retroActionItems            RetroActionItem[]
   timeEntryPhasesSet          TimeEntryPhase[]
@@ -1537,6 +1540,9 @@ model WorkItem {
   objectiveLinks   ObjectiveLink[]
   retroActionItems RetroActionItem[]
 
+  cosmoRoutineDismissalsA CosmoRoutineDismissal[] @relation("CosmoRoutineDismissalA")
+  cosmoRoutineDismissalsB CosmoRoutineDismissal[] @relation("CosmoRoutineDismissalB")
+
   @@unique([orgId, projectId, ticketNumber])
   // Idempotent re-import key (prod-parity): one imported record per source per org.
   @@unique([orgId, externalSource, externalId])
@@ -1752,6 +1758,115 @@ model FilterSubscription {
   @@index([orgId])
   @@index([savedViewId])
   @@map("filter_subscriptions")
+}
+
+/// A personal, report-only Cosmo check run on a schedule (lib/routines). It
+/// runs as its owner, with their access re-loaded every run and capped at
+/// `actorCap`; it calls no model and writes nothing but its own rows.
+model CosmoRoutine {
+  id                  String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId               String                @map("org_id") @db.Uuid
+  ownerId             String                @map("owner_id") @db.Uuid
+  name                String
+  check               CosmoRoutineCheck
+  /// zod-validated per check (lib/routines/types.ts): { days, onlyMine }.
+  params              Json                  @default("{}")
+  /// Empty = every project the owner can read, resolved on each run.
+  projectIds          String[]              @default([]) @map("project_ids") @db.Uuid
+  /// Five-field cron (lib/query/schedule.ts), at most once a day.
+  cron                String
+  timezone            String                @default("UTC")
+  nextRunAt           DateTime              @map("next_run_at")
+  /// The owner's permission mask when they last saved it (decimal string, maskToDb).
+  actorCap            String                @map("actor_cap")
+  /// Notify even when nothing is new since the last good run.
+  notifyWhenUnchanged Boolean               @default(false) @map("notify_when_unchanged")
+  pausedAt            DateTime?             @map("paused_at")
+  pausedReason        String?               @map("paused_reason")
+  pausedBy            CosmoRoutinePausedBy? @map("paused_by")
+  consecutiveFailures Int                   @default(0) @map("consecutive_failures")
+  lastSuccessAt       DateTime?             @map("last_success_at")
+  /// The duplicate check's cursor: the last (created, id) it compared.
+  dupCursorAt         DateTime?             @map("dup_cursor_at")
+  dupCursorId         String?               @map("dup_cursor_id") @db.Uuid
+  createdAt           DateTime              @default(now()) @map("created_at")
+  updatedAt           DateTime              @updatedAt @map("updated_at")
+
+  org        Organization            @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  owner      User                    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  runs       CosmoRoutineRun[]
+  dismissals CosmoRoutineDismissal[]
+
+  @@index([orgId])
+  @@index([ownerId])
+  @@map("cosmo_routines")
+}
+
+enum CosmoRoutineCheck {
+  DUPLICATES
+  STALE
+}
+
+enum CosmoRoutinePausedBy {
+  OWNER
+  ADMIN
+  SYSTEM
+}
+
+enum CosmoRoutineTrigger {
+  SCHEDULED
+  MANUAL
+}
+
+enum CosmoRoutineRunStatus {
+  PENDING
+  SUCCESS
+  NO_FINDINGS
+  FAILED
+  MISSED
+  SKIPPED
+}
+
+/// One run of a routine. Findings are ids and scores only, never titles.
+model CosmoRoutineRun {
+  id         String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId      String                @map("org_id") @db.Uuid
+  routineId  String                @map("routine_id") @db.Uuid
+  trigger    CosmoRoutineTrigger
+  /// The schedule slot (SCHEDULED) or the moment Run now was pressed (MANUAL).
+  slotAt     DateTime              @map("slot_at")
+  status     CosmoRoutineRunStatus @default(PENDING)
+  truncated  Boolean               @default(false)
+  findings   Json                  @default("[]")
+  totalCount Int?                  @map("total_count")
+  /// SKIPPED / MISSED reason, or a redacted error (runner's redactMessage).
+  error      String?
+  durationMs Int?                  @map("duration_ms")
+  createdAt  DateTime              @default(now()) @map("created_at")
+
+  org     Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  routine CosmoRoutine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+
+  // Partial unique (routine_id, slot_at) WHERE trigger = 'SCHEDULED' lives in the migration.
+  @@index([routineId, createdAt])
+  @@index([status, createdAt])
+  @@map("cosmo_routine_runs")
+}
+
+/// "Not a duplicate": a pair the owner dismissed, smaller id first.
+model CosmoRoutineDismissal {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  routineId String   @map("routine_id") @db.Uuid
+  itemAId   String   @map("item_a_id") @db.Uuid
+  itemBId   String   @map("item_b_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  routine CosmoRoutine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  itemA   WorkItem     @relation("CosmoRoutineDismissalA", fields: [itemAId], references: [id], onDelete: Cascade)
+  itemB   WorkItem     @relation("CosmoRoutineDismissalB", fields: [itemBId], references: [id], onDelete: Cascade)
+
+  @@unique([routineId, itemAId, itemBId])
+  @@map("cosmo_routine_dismissals")
 }
 
 /// Who can see a saved filter besides its owner (and its editors).
@@ -3259,6 +3374,12 @@ model OrgSecuritySettings {
   /// API_KEY_MANAGE may mint, and keys made by anyone else stop authenticating
   /// (src/lib/auth/api-key-policy.ts `mayHoldApiKeys`), until it is on again.
   memberApiKeysEnabled Boolean @default(true) @map("member_api_keys_enabled")
+  /// The roles whose people may not hold API keys here, even with
+  /// API_KEY_CREATE from a work role; their existing keys stop authenticating
+  /// until the role is allowed again. Only BILLING_ADMIN, MEMBER, VIEWER and
+  /// GUEST may be listed (the policy route refuses OWNER and ADMIN). Empty,
+  /// the default: no role blocked. Holders of API_KEY_MANAGE are never blocked.
+  apiKeyBlockedRoles OrgRole[] @default([]) @map("api_key_blocked_roles")
 
   // ── Session policy (prod-parity; enforced server-side in the auth path) ──────
   // Absolute max age of a session regardless of activity (minutes). 0 disables

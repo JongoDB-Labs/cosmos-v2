@@ -64,6 +64,10 @@ interface ApiKeyRow {
 
 type MintedKey = ApiKeyRow & { token: string };
 
+/** What someone whose role the org has blocked from keys reads under "Your API keys". */
+export const ROLE_BLOCKED_NOTICE =
+  "Your organization doesn't let your role create API keys, so you can't create keys and your existing keys don't work.";
+
 const SCOPE_LABELS: Record<ApiKeyScope, string> = {
   read: "Read",
   "members:read": "Read members' email addresses",
@@ -88,6 +92,8 @@ interface ApiKeysManagerProps {
   mintsWithoutLimit: boolean;
   /** Why they can't create a key right now (switch, role, single sign-on), or null when they can. */
   createRefusal: string | null;
+  /** The rule behind `createRefusal` (keyInactiveReason), or null. */
+  createRefusalReason?: KeyInactiveReason | null;
   /** The org has turned off "Members can create their own API keys". */
   memberKeysOff: boolean;
   /** Every scope, with why this person can't use it (null when they can).
@@ -119,6 +125,7 @@ export function ApiKeysManager({
   managesAll,
   mintsWithoutLimit,
   createRefusal,
+  createRefusalReason = null,
   memberKeysOff,
   scopes,
 }: ApiKeysManagerProps) {
@@ -328,7 +335,9 @@ export function ApiKeysManager({
           <p className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm text-[var(--text)]">
             {memberKeysOff && !mintsWithoutLimit
               ? "An admin has turned off API keys for members, so you can't create keys and your existing keys don't work."
-              : createRefusal}
+              : createRefusalReason === "role_blocked"
+                ? ROLE_BLOCKED_NOTICE
+                : createRefusal}
           </p>
         )}
 
@@ -359,7 +368,7 @@ export function ApiKeysManager({
             </h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
               {memberKeysOff
-                ? "Only admins can create keys right now, and keys made by other members don't work. You can change this in Security settings."
+                ? "Only admins can create keys right now, and keys made by other members don't work. You can change this under Who can create API keys, above."
                 : "Everyone's keys, including yours. Revoke any key you don't trust."}
             </p>
           </div>

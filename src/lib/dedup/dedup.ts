@@ -18,14 +18,15 @@ export function normalizeTitle(t: string): string {
 
 const STOP = new Set(["the", "a", "an", "to", "of", "in", "on", "for", "and", "or", "is", "be", "cant", "cannot", "not"]);
 
-function tokens(t: string): Set<string> {
+/** The words a title is compared on: normalized, stop words dropped. */
+export function titleTokens(t: string): Set<string> {
   return new Set(normalizeTitle(t).split(" ").filter((w) => w && !STOP.has(w)));
 }
 
 /** Overlap ratio over the smaller token set (0..1). Symmetric-ish; robust to length. */
 export function tokenOverlap(a: string, b: string): number {
-  const sa = tokens(a);
-  const sb = tokens(b);
+  const sa = titleTokens(a);
+  const sb = titleTokens(b);
   if (!sa.size || !sb.size) return 0;
   let inter = 0;
   for (const t of sa) if (sb.has(t)) inter++;

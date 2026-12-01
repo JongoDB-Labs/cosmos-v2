@@ -49,6 +49,96 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.569.0",
+    date: "2026-11-30",
+    title: "Routines: scheduled checks for duplicates and stale items",
+    highlights: [
+      {
+        kind: "feature",
+        text: "New Routines page: have the assistant check your projects every day, on weekdays or once a week for possible duplicate items and for items whose status hasn't changed in a number of days you choose.",
+      },
+      {
+        kind: "feature",
+        text: "Each routine runs with your own current access, shows only you what it found, and tells you in the bell when something new turns up. Merge a duplicate, mark a pair as not a duplicate, or ask the assistant about the findings in one click.",
+      },
+      {
+        kind: "improvement",
+        text: "Admins can see every routine in the organization on the Agent policy page, pause or delete one, and turn routines off for everyone. Routines use no AI model and never change your items.",
+      },
+    ],
+  },
+  {
+    version: "2.568.0",
+    date: "2026-11-30",
+    title: "Choose which roles can create API keys",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Settings, API keys now has a \"Who can create API keys\" card: turn API keys on or off for billing admins, members, viewers and guests one role at a time. Owners and admins always can. A turned-off role's existing keys stop working until you turn it back on; they are not deleted.",
+      },
+      {
+        kind: "improvement",
+        text: "\"Members can create their own API keys\" moved into that card. It shows on the Security page too and saves on its own, so the Security page's Save button no longer changes it.",
+      },
+      {
+        kind: "fix",
+        text: "If someone else changed who can create API keys after you opened the card (or your browser showed an old copy of the page), saving no longer undoes their change. The card shows the current settings instead, so you can check them and save again.",
+      },
+    ],
+  },
+  {
+    version: "2.567.0",
+    date: "2026-11-30",
+    title: "The assistant knows what you have open",
+    highlights: [
+      {
+        kind: "feature",
+        text: "The assistant now knows which project, board and work item you have open, and the board's filters, so \"move this to Done\" or \"what's blocking these?\" just work. It knows assignee and board-column filters by name; type, label and other status filters only when your organization has the query language on (otherwise it just knows the board is filtered). A row above the message box shows what it will use: remove any part with its ×, or turn it off. It only ever uses what you and its own tools can already see, and your search text is never sent.",
+      },
+    ],
+  },
+  {
+    version: "2.567.3",
+    date: "2026-11-30",
+    title: "Lists stay on screen when a refresh fails",
+    highlights: [
+      {
+        kind: "fix",
+        text: "If a background refresh fails (for example while the server restarts), Work Items, Goals and its Objectives panel, Milestones and the Sprint Planning Capacity tab now keep what you were looking at, with a \"Couldn't refresh\" notice, instead of replacing it with an error. The notice clears on the next good refresh. Boards already worked this way.",
+      },
+      {
+        kind: "fix",
+        text: "When Notes, the CRM pipeline or the Capacity tab can't load at all, the error now has a \"Try again\" button.",
+      },
+      {
+        kind: "fix",
+        text: "The Link work items list on a milestone keeps its items when a refresh fails, and hides them if you no longer have access, until a refresh succeeds.",
+      },
+    ],
+  },
+  {
+    version: "2.567.2",
+    date: "2026-11-30",
+    title: "Enter in the command palette opens your search result",
+    highlights: [
+      {
+        kind: "fix",
+        text: "In Ctrl+K (⌘K), typing a few letters without '>' no longer puts an unrelated page above your search results. Pages now match from the start of a word, with exact names first, so 'ed' or 'art' leaves Enter to the first search result, while 'api keys' or 'settings api' still find API Keys. The hint now says you can type a page name.",
+      },
+    ],
+  },
+  {
+    version: "2.566.1",
+    date: "2026-12-01",
+    title: "Security update for a build-time dependency",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Updated a dependency used by build and developer tools to a release that fixes a newly reported command-injection issue on Windows. No change to how the app works.",
+      },
+    ],
+  },
+  {
     version: "2.566.0",
     date: "2026-11-30",
     title: "The assistant stays on top, stays put, and can be minimized",

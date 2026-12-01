@@ -82,4 +82,35 @@ test.describe("journey — command palette", () => {
     await expect(page.getByText(/No actions match/)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("option").filter({ hasText: /Finance/ })).toHaveCount(0);
   });
+
+  test("Enter on a short search opens the top search result, not a page", async ({
+    page,
+    signInAs,
+  }) => {
+    test.setTimeout(60_000);
+    await signInAs(EMAIL);
+    await page.goto(`/${ORG}`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("main", { timeout: 20_000 });
+
+    await page.getByRole("button", { name: /search/i }).first().click();
+    const input = page.getByPlaceholder(/Search everything/i);
+    await expect(input).toBeVisible({ timeout: 10_000 });
+
+    // "roj" sits inside "Projects" but starts no page word, so no page may sit
+    // above the search hits (on a substring match the Projects page would, and
+    // Enter would open it).
+    await input.fill("roj");
+    await expect(page.getByRole("option").filter({ hasText: /Test Project/i }).first()).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText("Pages", { exact: true })).toHaveCount(0);
+    // The seeded project (key TEST) is the top row, so Enter must open it.
+    await expect(page.getByRole("option").first()).toContainText(/Test Project/i);
+
+    await input.press("Enter");
+    await page.waitForURL((u) => u.pathname !== `/${ORG}`, { timeout: 10_000 });
+    const path = new URL(page.url()).pathname;
+    expect(path).not.toBe(`/${ORG}/projects`);
+    expect(path).toMatch(new RegExp(`^/${ORG}/projects/TEST(/|$)`));
+  });
 });

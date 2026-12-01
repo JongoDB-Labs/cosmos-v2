@@ -26,6 +26,7 @@ import {
   serviceRefusal,
   type ToolContext,
 } from "./_ctx";
+import type { AuthContext } from "@/lib/rbac/check";
 import { cqlOrg, diagnosticsForModel } from "./cql";
 
 /**
@@ -146,6 +147,34 @@ function columnsForModel(columns: Array<{ id: string; key: string; name: string;
 
 // ── get_board ───────────────────────────────────────────────────────────────
 
+/**
+ * May this caller read this board, as `get_board` decides it: BOARD_READ, the
+ * project's read gate, then the board service's own read (team visibility).
+ * Returns the board as the service returns it, or the refusal `get_board`
+ * answers with. Shared with the assistant's page context
+ * (`lib/ai/page-context.ts`), so "Cosmo may use this board" can never mean
+ * something different from "get_board would show it".
+ */
+export async function readableBoard(
+  ctx: ToolContext,
+  projectId: string,
+  boardId: string,
+): Promise<{ error: string } | { auth: AuthContext; board: Awaited<ReturnType<typeof getBoard>> }> {
+  const denied = await assertPermission(ctx, Permission.BOARD_READ);
+  if (denied) return denied;
+  const outOfScope = await assertProjectRead(ctx, projectId, "BOARD_READ");
+  if (outOfScope) return outOfScope;
+  const auth = await loadAuthContext(ctx);
+  if (!auth) return { error: "Project not found" };
+  try {
+    return { auth, board: await getBoard(auth, projectId, boardId) };
+  } catch (e) {
+    const refusal = serviceRefusal(e);
+    if (refusal) return refusal;
+    throw e;
+  }
+}
+
 export async function getBoardTool(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.BOARD_READ);
   if (denied) return denied;
@@ -153,13 +182,11 @@ export async function getBoardTool(input: Record<string, unknown>, ctx: ToolCont
   if (!parsed.success) return invalid(parsed.error);
   const { projectId, boardId } = parsed.data;
 
-  const outOfScope = await assertProjectRead(ctx, projectId, "BOARD_READ");
-  if (outOfScope) return outOfScope;
-  const auth = await loadAuthContext(ctx);
-  if (!auth) return { error: "Project not found" };
+  const readable = await readableBoard(ctx, projectId, boardId);
+  if ("error" in readable) return readable;
+  const { auth, board } = readable;
 
   try {
-    const board = await getBoard(auth, projectId, boardId);
     const query = storedBoardQuery(board.config);
     // Printed for THIS viewer: a value they cannot resolve prints as
     // ‹restricted›, exactly as a saved filter does, so a board's baseline

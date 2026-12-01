@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * React Query side of board-load-state.ts: per critical query, whether its
+ * React Query side of lib/query/load-state.ts: per critical query, whether its
  * last NETWORK fetch failed, and whether an access error is latched.
  *
  * `error` alone can't say that. React Query keeps the old data when a refetch
@@ -25,14 +25,14 @@ import {
 } from "@tanstack/react-query";
 import {
   FRESH_READ,
-  classifyBoardLoad,
+  classifyLoad,
   isAccessError,
   recordFetch,
-  type BoardLoadVerdict,
+  type LoadVerdict,
   type ReadMemory,
-} from "./board-load-state";
+} from "@/lib/query/load-state";
 
-export interface BoardRead {
+export interface LoadRead {
   queryKey: QueryKey;
   query: {
     data: unknown;
@@ -44,7 +44,7 @@ export interface BoardRead {
   notFoundIsAccess?: boolean;
 }
 
-export interface BoardLoadState extends BoardLoadVerdict {
+export interface LoadState extends LoadVerdict {
   /** A critical read is fetching right now (show the skeleton over a fatal error while retrying). */
   fetching: boolean;
   /** Refetch the critical reads that are in error. */
@@ -63,7 +63,7 @@ function memoryFromState(
   };
 }
 
-export function useBoardLoadState(reads: readonly BoardRead[]): BoardLoadState {
+export function useLoadState(reads: readonly LoadRead[]): LoadState {
   const qc = useQueryClient();
   const hashes = reads.map((r) => hashKey(r.queryKey));
   const hashList = hashes.join("|");
@@ -119,7 +119,7 @@ export function useBoardLoadState(reads: readonly BoardRead[]): BoardLoadState {
       notFoundIsAccess: r.notFoundIsAccess,
     };
   });
-  const verdict = classifyBoardLoad(states);
+  const verdict = classifyLoad(states);
 
   return {
     ...verdict,

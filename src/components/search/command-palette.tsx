@@ -47,6 +47,7 @@ import type { SidebarOrgSettings } from "@/components/layouts/nav-plugins";
 import {
   paletteDestinations,
   matchesWords,
+  rankPageMatches,
   type PaletteDestination,
 } from "./palette-destinations";
 import {
@@ -119,6 +120,9 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
+  // The query `results` answer. Until the next search lands (300 ms debounce +
+  // fetch), the rows on screen answer an older query.
+  const [resultsFor, setResultsFor] = useState("");
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("search");
   const [projects, setProjects] = useState<PaletteProject[]>([]);
@@ -227,12 +231,18 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
         const res = await fetch(
           `/api/v1/orgs/${currentOrg.id}/search?q=${encodeURIComponent(query)}`,
         );
-        if (!cancelled && res.ok) {
-          const data: SearchResult[] = await res.json();
-          setResults(data);
-        }
+        if (cancelled) return;
+        // A failed search shows "No results found." rather than leaving the
+        // older query's rows on screen, greyed out, until the next keystroke.
+        const data: SearchResult[] = res.ok ? await res.json() : [];
+        if (cancelled) return;
+        setResults(data);
+        setResultsFor(query);
       } catch {
-        // Silently fail
+        if (!cancelled) {
+          setResults([]);
+          setResultsFor(query);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -244,6 +254,10 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
     };
   }, [query, currentOrg, mode]);
   /* eslint-enable react-hooks/set-state-in-effect */
+
+  // Rows from an older query stay visible (no flicker while typing) but can't be
+  // picked, so a quick Enter never opens a result for text you've since changed.
+  const resultsStale = resultsFor !== query;
 
   const handleSelect = useCallback(
     (result: SearchResult) => {
@@ -352,11 +366,13 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
     showActions && actionQuery.trim() !== ""
       ? destinations.filter((d) => d.group === "settings" && matchesAction(d.label))
       : [];
-  // Typing without ">": the best few pages sit above the search results.
+  // Typing without ">": the best few pages sit above the search results. Only
+  // pages whose words start with what was typed, so a short fragment ("ed")
+  // leaves Enter to the first search result.
   const isSearchQuery =
     mode === "search" && query.trim() !== "" && !query.trimStart().startsWith(">");
   const pageMatches = isSearchQuery
-    ? destinations.filter((d) => matchesWords(d.label, query)).slice(0, MAX_PAGE_MATCHES)
+    ? rankPageMatches(destinations, query).slice(0, MAX_PAGE_MATCHES)
     : [];
 
   // Actions, each offered only to someone who can use it. The rows and the
@@ -443,7 +459,7 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
       ? "Work item title…"
       : mode === "projects"
         ? "Filter projects…"
-        : "Search everything — projects, items, docs, people… or “>” for actions";
+        : "Search everything, pages too · “>” for actions";
 
   // shouldFilter={false}: results are filtered server-side; cmdk's client filter
   // would otherwise re-hide rows (it matches the query against the item value, a
@@ -546,7 +562,7 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
           {query.trim() === "" ? (
             <div className="px-2 pb-3 pt-1 text-center">
               <p className="text-xs text-muted-foreground">
-                Type to search · “{">"}” for actions
+                Type a page name or search · “{">"}” for actions
               </p>
             </div>
           ) : query.trimStart().startsWith(">") ? (
@@ -569,6 +585,7 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
                     <CommandItem
                       key={result.id}
                       value={`${result.type}-${result.id}`}
+                      disabled={resultsStale}
                       onSelect={() => handleSelect(result)}
                     >
                       {typeIcons[result.type]}

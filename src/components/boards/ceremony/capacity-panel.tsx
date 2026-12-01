@@ -4,6 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import { useOrgQueryKey } from "@/lib/query/keys";
+import { loadErrorMessage } from "@/lib/query/load-state";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
+import { LoadError } from "@/components/ui/load-error";
 import { isOverCommitted, unitAbbrev } from "@/lib/intervals/sprint-planning";
 import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
 
@@ -39,7 +43,7 @@ export function CapacityPanel({
   // The team is part of the cache key: two squads' plans for the same sprint are
   // different answers, and sharing one entry would serve one team the other's.
   const key = useOrgQueryKey("interval-planning", intervalId, teamId ?? "all");
-  const { data, isLoading, isError } = useQuery({
+  const planningQ = useQuery({
     queryKey: key,
     queryFn: () =>
       jsonFetch<PlanningPayload>(
@@ -49,14 +53,25 @@ export function CapacityPanel({
       ),
   });
 
-  if (isLoading) return <Skeleton className="h-40" />;
-  if (isError || !data) {
+  const { data, isLoading } = planningQ;
+  // Fatal vs stale (lib/query/load-state.ts): a failed background refresh (the
+  // tab remounting after the data went stale, a reconnect) keeps the figures
+  // already on screen and shows a toast. A 404 means the sprint is gone.
+  const load = useLoadState([{ queryKey: key, query: planningQ, notFoundIsAccess: true }]);
+  useRefreshFailedNotice(load.refreshFailed, load.noticeKey);
+
+  // "Try again" in flight shows the skeleton, so it can't be clicked twice.
+  if (isLoading || (load.fatal && load.fetching)) return <Skeleton className="h-40" />;
+  if (load.fatal) {
     return (
-      <p className="text-sm text-[var(--text-muted)]">
-        Capacity is unavailable for this sprint.
-      </p>
+      <LoadError
+        title="Couldn't load capacity"
+        description={loadErrorMessage(load.fatalError)}
+        onRetry={load.retry}
+      />
     );
   }
+  if (!data) return <Skeleton className="h-40" />;
 
   const capacity = Object.values(data.current).reduce((s, n) => s + n, 0);
   const over = isOverCommitted(data.committed.total, capacity);

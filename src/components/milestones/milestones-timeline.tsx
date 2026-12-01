@@ -29,6 +29,10 @@ import {
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import { dueDateFollowsLinkedWork } from "@/lib/pm/milestone-date";
 import { useOrgQueryKey } from "@/lib/query/keys";
+import { loadErrorMessage } from "@/lib/query/load-state";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
+import { LoadError } from "@/components/ui/load-error";
 import { useOrgMutation } from "@/lib/query/use-org-mutation";
 import { milestoneInvalidations } from "@/lib/query/milestone-keys";
 import { cn } from "@/lib/utils";
@@ -134,6 +138,11 @@ export function MilestonesTimeline({ orgId, projectId }: MilestonesTimelineProps
     queryKey: milestonesKey,
     queryFn: () => jsonFetch<Milestone[]>(`${basePath}/milestones`),
   });
+  // Fatal vs stale (lib/query/load-state.ts): a failed background refresh (the
+  // refetch after a create, edit or delete; a reconnect) keeps the loaded list
+  // and shows a toast. A 404 means the project is gone.
+  const load = useLoadState([{ queryKey: milestonesKey, query: milestonesQ, notFoundIsAccess: true }]);
+  useRefreshFailedNotice(load.refreshFailed, load.noticeKey);
   const membersQ = useQuery({
     queryKey: membersKey,
     queryFn: () => jsonFetch<OrgMember[]>(`/api/v1/orgs/${orgId}/members`),
@@ -215,29 +224,17 @@ export function MilestonesTimeline({ orgId, projectId }: MilestonesTimelineProps
     deleteMutation.mutate(m.id);
   }
 
-  if (milestonesQ.isLoading) return <MilestonesSkeleton />;
+  // "Try again" in flight shows the skeleton, so it can't be clicked twice.
+  if (milestonesQ.isLoading || (load.fatal && load.fetching)) return <MilestonesSkeleton />;
 
-  if (milestonesQ.error) {
+  if (load.fatal) {
     return (
       <div className="mx-auto max-w-5xl p-8">
-        <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-          <p className="text-sm font-medium text-[var(--status-critical-text)]">
-            Failed to load milestones
-          </p>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            {milestonesQ.error instanceof Error
-              ? milestonesQ.error.message
-              : "Unknown error"}
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-4"
-            onClick={() => milestonesQ.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+        <LoadError
+          title="Failed to load milestones"
+          description={loadErrorMessage(load.fatalError)}
+          onRetry={load.retry}
+        />
       </div>
     );
   }
@@ -782,6 +779,9 @@ function LinkDialog({
     queryFn: () => jsonFetch<WorkItem[]>(`${basePath}/work-items`),
   });
   const items = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
+  // Same rule as the pages: a failed refresh keeps the list, but lost access
+  // (401/403/404) hides it and stays hidden until a fetch succeeds again.
+  const itemsLoad = useLoadState([{ queryKey: itemsKey, query: itemsQ, notFoundIsAccess: true }]);
 
   const linkMutation = useOrgMutation<MilestoneLink, Error, string>({
     mutationFn: (workItemId) =>
@@ -890,7 +890,7 @@ function LinkDialog({
                   <Skeleton key={i} className="h-6 w-full" />
                 ))}
               </div>
-            ) : itemsQ.error ? (
+            ) : itemsLoad.fatal ? (
               <p className="p-3 text-sm text-[var(--status-critical-text)]">
                 Failed to load work items.
               </p>

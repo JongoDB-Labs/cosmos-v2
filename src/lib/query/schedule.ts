@@ -10,6 +10,7 @@
  *
  * Pure and client-safe: the Subscribe dialog shows the next run with it.
  */
+import { tooLateToSend } from "@/lib/jobs/side-effect-window";
 
 export interface Schedule {
   minute: number;
@@ -135,6 +136,27 @@ export function checkSchedule(cron: string, timeZone: string, now = new Date()):
   if ("error" in s) return s;
   const next = nextRun(s, timeZone, now);
   return next ? { next } : { error: "That schedule never runs in the next year." };
+}
+
+/** A missed slot is skipped only if the next one is at most this far off. */
+export const STAND_IN_MS = 24 * 3_600_000;
+
+/**
+ * Was the slot at `slotAt` missed (the jobs were down) rather than merely late?
+ * Missed when it is more than an hour old AND the next slot comes within a day
+ * to stand in for it: a weekly or monthly schedule whose slot fell in an
+ * outage still runs late, rather than leave a week or a month without one.
+ * One rule for every scheduled feature (filter subscriptions, Cosmo routines).
+ * Pure: this file is loaded in the browser too.
+ */
+export function missedSlot(slotAt: Date, next: Date | null, now: Date): boolean {
+  return tooLateToSend(slotAt, now) && next !== null && next.getTime() - now.getTime() <= STAND_IN_MS;
+}
+
+/** Runs at most once a day: one hour value (the minute is always a single number). */
+export function atMostDaily(cron: string): boolean {
+  const s = parseSchedule(cron);
+  return !("error" in s) && s.hours.size === 1;
 }
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

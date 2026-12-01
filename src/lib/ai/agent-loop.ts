@@ -6,7 +6,8 @@ import { getRuntimeConfig } from "@/lib/runtime-config";
 import { getAgentPolicy } from "./policy";
 import { checkAgentPolicy } from "./policy/enforce";
 import { narrowAuthToPolicyProjects } from "./policy/project-scope";
-import { projectRosterBlock } from "./project-roster";
+import { projectRoster } from "./project-roster";
+import { pageContextBlock, NOTHING_ACCEPTED, type PageContextInput, type PageContextAccepted } from "./page-context";
 import { isConfirmClass } from "./confirm-class";
 import { confirmationChannel, confirmationGate, pendingConfirmationsBlock, withConfirmationArg, withoutToken } from "./confirmation";
 import { runModelTurn, toModelTools, projectForModel, projectResult, entityTypeForTool, augmentWithHandles, resolveHandlesDeep, sha256Hex, logEgressDecision, type ModelMessage } from "./egress";
@@ -95,6 +96,14 @@ export interface RunAgentLoopOptions {
    * that. The returned `text` is still the final turn alone.
    */
   onDelta?: (textSoFar: string) => void;
+  /**
+   * What the user has open (project, board, work item, board filters), as the
+   * client reported it — UNTRUSTED. Checked against `scopedAuth` in
+   * page-context.ts before any of it reaches the prompt.
+   */
+  pageContext?: PageContextInput;
+  /** Told once, before the first model turn, what of `pageContext` was kept. */
+  onPageContext?: (accepted: PageContextAccepted) => void;
 }
 
 export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoopResult> {
@@ -195,17 +204,45 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
   // as a `list_projects` result would be, and degrades to ids alone when withheld. See
   // project-roster.ts. Best-effort: a roster that cannot be built must not fail the run.
   let systemPrompt = opts.systemPrompt;
+  let rosterIds: string[] = [];
   try {
-    const roster = await projectRosterBlock({
+    const roster = await projectRoster({
       auth: scopedAuth,
       orgId: opts.orgId,
       tenantClass: opts.tenantClass,
       conversationId: opts.conversationId,
     });
-    if (roster) systemPrompt = `${systemPrompt}\n\n${roster}`;
+    if (roster.block) systemPrompt = `${systemPrompt}\n\n${roster.block}`;
+    rosterIds = roster.ids;
   } catch {
     // Leaving the roster out costs a discovery round-trip; it never widens access, because
     // every gate below still enforces `scopedAuth` on its own.
+  }
+  // ── WHAT THE USER HAS OPEN ──────────────────────────────────────────────
+  // Client-reported ids, each kept only if this run could already reach the row: checked
+  // with `scopedAuth` (never `opts.auth`), the offered tools and the agent policy, through
+  // the same functions the read tools call. The project is kept only if the roster above
+  // printed it. Best-effort: a failure leaves the block out and never fails the run.
+  if (opts.pageContext || opts.onPageContext) {
+    let accepted: PageContextAccepted = NOTHING_ACCEPTED;
+    try {
+      const page = await pageContextBlock({
+        input: opts.pageContext,
+        auth: scopedAuth,
+        orgId: opts.orgId,
+        userId: opts.userId,
+        offered,
+        policy: agentPolicy,
+        tenantClass: opts.tenantClass,
+        conversationId: opts.conversationId,
+        rosterIds,
+      });
+      if (page.block) systemPrompt = `${systemPrompt}\n\n${page.block}`;
+      accepted = page.accepted;
+    } catch {
+      // Left out; nothing is widened.
+    }
+    opts.onPageContext?.(accepted);
   }
   // The previews still waiting for this user's answer, with their tokens: the
   // history the model gets is text only, so the token would otherwise be lost

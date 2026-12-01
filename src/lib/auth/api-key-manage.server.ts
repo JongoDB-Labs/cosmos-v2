@@ -10,6 +10,7 @@ import {
   keyInactiveReason,
   managesAllApiKeys,
   mayManageOwnApiKeys,
+  type KeyCreator,
   type KeyInactiveReason,
   type KeyPolicy,
 } from "./api-key-policy";
@@ -49,6 +50,8 @@ export interface MintStanding {
   managesAll: boolean;
   /** Why they may not mint at all, or null. */
   refusal: string | null;
+  /** The rule behind `refusal`, or null when they may mint. */
+  refusalReason: KeyInactiveReason | null;
   policy: KeyPolicy;
   /** What the new key records as its IdP: the caller's session's, if single sign-on. */
   idpConnId: string | null;
@@ -75,14 +78,17 @@ export async function mintStanding(
   const now = new Date();
   const reason = keyInactiveReason(
     {
-      creatorPermissions: eff ? permissions : null,
+      creator: eff ? { permissions, role: eff.orgRole } : null,
       policy,
       requiredIdpConnId: managesAll ? null : await requiredIdpConnectionId(ctx.orgId),
     },
     { createdAt: now, idpConnId: sessionIdpConnId },
     now,
   );
-  return { permissions, managesAll, refusal: reason ? MINT_REFUSAL_TEXT[reason] : null, policy, idpConnId: sessionIdpConnId };
+  return {
+    permissions, managesAll, refusal: reason ? MINT_REFUSAL_TEXT[reason] : null, refusalReason: reason,
+    policy, idpConnId: sessionIdpConnId,
+  };
 }
 
 /** A key as the API keys page shows it. */
@@ -114,24 +120,27 @@ export async function listApiKeysFor(ctx: Pick<AuthContext, "orgId" | "userId">,
     orderBy: { createdAt: "desc" },
   });
   // Each creator's permissions as their keys see them (no break-glass, as in
-  // apiKeyAuthContext), once per creator: what decides whether, and until
-  // when, a key works. Null: no longer a member.
+  // apiKeyAuthContext) and their role, once per creator: what decides
+  // whether, and until when, a key works. Null: no longer a member.
   const creatorIds = [...new Set(rows.flatMap((r) => (r.createdBy ? [r.createdBy.id] : [])))];
-  const creatorPerms = new Map<string, bigint | null>(
+  const creators = new Map<string, KeyCreator | null>(
     await Promise.all(
-      creatorIds.map(async (id) => [id, (await loadEffectivePermissions(ctx.orgId, id, { forApiKey: true }))?.permissions ?? null] as const),
+      creatorIds.map(async (id) => {
+        const eff = await loadEffectivePermissions(ctx.orgId, id, { forApiKey: true });
+        return [id, eff ? { permissions: eff.permissions, role: eff.orgRole } : null] as const;
+      }),
     ),
   );
-  const policy = rows.length > 0 ? await loadKeyPolicy(ctx.orgId) : { memberApiKeysEnabled: true };
-  const needsIdp = [...creatorPerms.values()].some((p) => p !== null && !managesAllApiKeys(p));
+  const policy: KeyPolicy = rows.length > 0 ? await loadKeyPolicy(ctx.orgId) : { memberApiKeysEnabled: true, blockedRoles: [] };
+  const needsIdp = [...creators.values()].some((c) => c !== null && !managesAllApiKeys(c.permissions));
   const requiredIdpConnId = needsIdp ? await requiredIdpConnectionId(ctx.orgId) : null;
   const now = new Date();
   return rows.map(({ createdBy, idpConnId, ...row }) => {
-    const perms = createdBy ? (creatorPerms.get(createdBy.id) ?? null) : null;
+    const creator = createdBy ? (creators.get(createdBy.id) ?? null) : null;
     // The verifier's own rule (keyInactiveReason), so the list says a key
     // works exactly when it does.
     const inactiveReason: KeyInactiveReason | null = keyInactiveReason(
-      { creatorPermissions: perms, policy, requiredIdpConnId },
+      { creator, policy, requiredIdpConnId },
       { createdAt: row.createdAt, expiresAt: row.expiresAt, idpConnId },
       now,
     );
@@ -140,7 +149,7 @@ export async function listApiKeysFor(ctx: Pick<AuthContext, "orgId" | "userId">,
       // When the key really stops: its own expiry, or 366 days after it was
       // made once its creator can't manage keys (keyLapsedFor). The stored
       // `expiresAt` stays as it was set.
-      effectiveExpiresAt: perms === null ? row.expiresAt : effectiveExpiry(perms, row.createdAt, row.expiresAt),
+      effectiveExpiresAt: creator === null ? row.expiresAt : effectiveExpiry(creator.permissions, row.createdAt, row.expiresAt),
       inactiveReason,
       // Null when the creator's account was deleted (the key then authenticates
       // nobody: verifyApiKeyHeader refuses a key without a creator).

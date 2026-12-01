@@ -5,9 +5,9 @@ import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
 import { useMemo, useState, useCallback, useRef } from "react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { LoadError } from "@/components/ui/load-error";
-import { loadErrorMessage } from "@/components/boards/shared/board-load-state";
-import { useBoardLoadState } from "@/components/boards/shared/use-board-load-state";
-import { useRefreshFailedNotice } from "@/components/boards/shared/use-refresh-failed-notice";
+import { loadErrorMessage } from "@/lib/query/load-state";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import {
   DndContext,
   closestCorners,
@@ -254,8 +254,8 @@ export function RaidView({
 
   const loading = itemsQ.isLoading || membersQ.isLoading || intervalsQ.isLoading;
   // Fatal vs stale: a failed background refresh keeps the loaded board
-  // (boards/shared/board-load-state.ts).
-  const load = useBoardLoadState([
+  // (lib/query/load-state.ts).
+  const load = useLoadState([
     { queryKey: itemsKey, query: itemsQ, notFoundIsAccess: true },
   ]);
   useRefreshFailedNotice(load.refreshFailed, load.noticeKey);

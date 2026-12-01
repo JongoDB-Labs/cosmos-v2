@@ -150,6 +150,92 @@ describe("CommandPalette reaches every page the person may open", () => {
     await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
     expect(nav.push).toHaveBeenCalledWith("/acme/settings");
   });
+
+  it("leaves Enter to the first search result when a short fragment starts no page word", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => [{ id: "p1", type: "project", name: "Editorial calendar", url: "/acme/projects/ED" }],
+      })),
+    );
+    await openPalette("OWNER");
+    // "ed" sits inside "Feedback"; a substring match would put that page on top.
+    type("ed");
+    await screen.findByText("Editorial calendar");
+    expect(screen.queryByText("Pages")).toBeNull();
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
+    expect(nav.push).toHaveBeenCalledWith("/acme/projects/ED");
+  });
+
+  it("does not open a result for an older query when Enter comes before the new search", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const q = new URL(url, "http://x").searchParams.get("q");
+        return {
+          ok: true,
+          json: async () => [{ id: q, type: "project", name: `Hit for ${q}`, url: `/acme/projects/${q}` }],
+        };
+      }),
+    );
+    await openPalette("OWNER");
+    type("zq");
+    await screen.findByText("Hit for zq");
+    // Type more and press Enter at once: the "zq" row is still on screen, but it
+    // answers the old text, so Enter must not open it.
+    type("zqx");
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    expect(nav.push).not.toHaveBeenCalled();
+    // Once the new search lands, Enter opens its first result.
+    await screen.findByText("Hit for zqx");
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
+    expect(nav.push).toHaveBeenCalledWith("/acme/projects/zqx");
+  });
+
+  it("a failed search clears the older query's rows and says nothing was found", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const q = new URL(url, "http://x").searchParams.get("q");
+        if (q === "zqx") return { ok: false, status: 500, json: async () => ({}) };
+        return { ok: true, json: async () => [{ id: q, type: "project", name: `Hit for ${q}`, url: `/acme/projects/${q}` }] };
+      }),
+    );
+    await openPalette("OWNER");
+    type("zq");
+    await screen.findByText("Hit for zq");
+    type("zqx");
+    await screen.findByText("No results found.");
+    expect(screen.queryByText("Hit for zq")).toBeNull();
+  });
+
+  it("an older search that answers late never replaces the newer one", async () => {
+    let releaseOld: () => void = () => {};
+    const oldBody = new Promise<void>((r) => (releaseOld = r));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const q = new URL(url, "http://x").searchParams.get("q");
+        const rows = [{ id: q, type: "project", name: `Hit for ${q}`, url: `/acme/projects/${q}` }];
+        // The "zq" reply arrives at once but its body is slow.
+        if (q === "zq") return { ok: true, json: async () => (await oldBody, rows) };
+        return { ok: true, json: async () => rows };
+      }),
+    );
+    await openPalette("OWNER");
+    type("zq");
+    await new Promise((r) => setTimeout(r, 350));
+    type("zqx");
+    await screen.findByText("Hit for zqx");
+    releaseOld();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText("Hit for zq")).toBeNull();
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/acme/projects/zqx"));
+  });
 });
 
 describe("CommandPalette offers only the actions the person may use", () => {

@@ -18,7 +18,10 @@ import {
   scopeGrantable,
   scopeRefusal,
   scopeVerdicts,
+  BLOCKABLE_KEY_ROLES,
+  roleBlockedFromKeys,
 } from "@/lib/auth/api-key-policy";
+import { BLOCKABLE_ROLES, updateApiKeyPolicy } from "@/app/api/v1/orgs/[orgId]/api-keys/policy/route.contract";
 
 const ROLES = ["OWNER", "ADMIN", "BILLING_ADMIN", "MEMBER", "VIEWER", "GUEST"] as const;
 const perms = (role: (typeof ROLES)[number]) => RolePermissions[role];
@@ -46,23 +49,38 @@ describe("API_KEY_CREATE", () => {
   });
 });
 
-describe("mayHoldApiKeys: the one rule for minting AND for a key authenticating", () => {
-  const on = { memberApiKeysEnabled: true };
-  const off = { memberApiKeysEnabled: false };
+type Role = (typeof ROLES)[number];
+/** A creator holding exactly their role's permissions. */
+const as = (role: Role, permissions: bigint = perms(role)) => ({ permissions, role });
+const policy = (o: { on?: boolean; blocked?: Role[] } = {}) => ({ memberApiKeysEnabled: o.on ?? true, blockedRoles: o.blocked ?? [] });
+/** Every subset of the blockable roles, the empty one first. */
+const BLOCKED_SETS: (typeof BLOCKABLE_KEY_ROLES)[number][][] = BLOCKABLE_KEY_ROLES.reduce<(typeof BLOCKABLE_KEY_ROLES)[number][][]>(
+  (sets, r) => [...sets, ...sets.map((s) => [...s, r])],
+  [[]],
+);
 
-  it("with the switch on, anyone holding CREATE or MANAGE", () => {
-    expect(ROLES.filter((r) => mayHoldApiKeys(perms(r), on))).toEqual(["OWNER", "ADMIN", "BILLING_ADMIN", "MEMBER", "VIEWER"]);
+describe("mayHoldApiKeys: the one rule for minting AND for a key authenticating", () => {
+  const on = policy();
+  const off = policy({ on: false });
+
+  it("with the switch on and no role blocked, anyone holding CREATE or MANAGE", () => {
+    expect(ROLES.filter((r) => mayHoldApiKeys(as(r), on))).toEqual(["OWNER", "ADMIN", "BILLING_ADMIN", "MEMBER", "VIEWER"]);
   });
 
   it("with the switch off, only MANAGE holders", () => {
-    expect(ROLES.filter((r) => mayHoldApiKeys(perms(r), off))).toEqual(["OWNER", "ADMIN"]);
+    expect(ROLES.filter((r) => mayHoldApiKeys(as(r), off))).toEqual(["OWNER", "ADMIN"]);
   });
 
   it("MANAGE alone is enough, and CREATE alone only while the switch is on", () => {
-    expect(mayHoldApiKeys(Permission.API_KEY_MANAGE, off)).toBe(true);
-    expect(mayHoldApiKeys(Permission.API_KEY_CREATE, on)).toBe(true);
-    expect(mayHoldApiKeys(Permission.API_KEY_CREATE, off)).toBe(false);
-    expect(mayHoldApiKeys(0n, on)).toBe(false);
+    expect(mayHoldApiKeys(as("MEMBER", Permission.API_KEY_MANAGE), off)).toBe(true);
+    expect(mayHoldApiKeys(as("MEMBER", Permission.API_KEY_CREATE), on)).toBe(true);
+    expect(mayHoldApiKeys(as("MEMBER", Permission.API_KEY_CREATE), off)).toBe(false);
+    expect(mayHoldApiKeys(as("MEMBER", 0n), on)).toBe(false);
+  });
+
+  it("a blocked role may not hold keys; the others are untouched", () => {
+    expect(ROLES.filter((r) => mayHoldApiKeys(as(r), policy({ blocked: ["VIEWER"] })))).toEqual(["OWNER", "ADMIN", "BILLING_ADMIN", "MEMBER"]);
+    expect(ROLES.filter((r) => mayHoldApiKeys(as(r), policy({ blocked: ["BILLING_ADMIN", "MEMBER", "VIEWER", "GUEST"] })))).toEqual(["OWNER", "ADMIN"]);
   });
 
   it("a key's masked permissions never qualify: no scope carries an API_KEY bit", async () => {
@@ -81,9 +99,12 @@ describe("keyInactiveReason: the one rule the verifier, the key list and minting
   const made = new Date("2026-11-01T12:00:00Z");
   const IDP = "00000000-0000-4000-8000-0000000000aa";
   const OTHER_IDP = "00000000-0000-4000-8000-0000000000bb";
-  const standing = (creatorPermissions: bigint | null, o: { on?: boolean; idp?: string | null } = {}) => ({
-    creatorPermissions,
-    policy: { memberApiKeysEnabled: o.on ?? true },
+  const standing = (
+    creator: { permissions: bigint; role: Role } | null,
+    o: { on?: boolean; idp?: string | null; blocked?: Role[] } = {},
+  ) => ({
+    creator,
+    policy: policy(o),
     requiredIdpConnId: o.idp ?? null,
   });
   const key = (o: { createdAt?: Date; expiresAt?: Date | null; idpConnId?: string | null } = {}) => ({
@@ -92,55 +113,130 @@ describe("keyInactiveReason: the one rule the verifier, the key list and minting
     idpConnId: o.idpConnId ?? null,
   });
 
-  it("agrees with mayHoldApiKeys for every role, switch on and off, with no single sign-on", () => {
+  it("agrees with mayHoldApiKeys for every role, every set of blocked roles, switch on and off, with no single sign-on", () => {
+    let checked = 0;
     for (const role of ROLES) {
       for (const on of [true, false]) {
-        const works = keyInactiveReason(standing(perms(role), { on }), key(), now) === null;
-        expect(works, `${role} on=${on}`).toBe(mayHoldApiKeys(perms(role), { memberApiKeysEnabled: on }));
+        for (const blocked of BLOCKED_SETS) {
+          const works = keyInactiveReason(standing(as(role), { on, blocked }), key(), now) === null;
+          expect(works, `${role} on=${on} blocked=${blocked.join("+")}`).toBe(mayHoldApiKeys(as(role), policy({ on, blocked })));
+          checked++;
+        }
       }
+    }
+    expect(checked).toBe(ROLES.length * 2 * 16);
+  });
+
+  it("names why: creator gone, expired, role, switch off, role blocked, lapsed", () => {
+    expect(keyInactiveReason(standing(null), key(), now)).toBe("creator_gone");
+    expect(keyInactiveReason(standing(as("MEMBER")), key({ expiresAt: new Date("2026-11-12T00:00:00Z") }), now)).toBe("expired");
+    expect(keyInactiveReason(standing(as("GUEST")), key(), now)).toBe("role");
+    expect(keyInactiveReason(standing(as("MEMBER"), { on: false }), key(), now)).toBe("switch_off");
+    expect(keyInactiveReason(standing(as("MEMBER"), { blocked: ["MEMBER"] }), key(), now)).toBe("role_blocked");
+    expect(keyInactiveReason(standing(as("MEMBER")), key({ createdAt: new Date("2025-10-01T00:00:00Z") }), now)).toBe("lapsed");
+    // Control: the same member's fresh key works.
+    expect(keyInactiveReason(standing(as("MEMBER")), key(), now)).toBeNull();
+  });
+
+  it("each blockable role is role_blocked when listed, and works with an empty list", () => {
+    const withCreate = (r: Role) => as(r, perms(r) | Permission.API_KEY_CREATE); // GUEST via a work role
+    for (const role of BLOCKABLE_KEY_ROLES) {
+      expect(keyInactiveReason(standing(withCreate(role), { blocked: [role] }), key(), now), role).toBe("role_blocked");
+      expect(keyInactiveReason(standing(withCreate(role), { blocked: [] }), key(), now), role).toBeNull();
+      // Blocking another role leaves this one alone.
+      const others = BLOCKABLE_KEY_ROLES.filter((r) => r !== role);
+      expect(keyInactiveReason(standing(withCreate(role), { blocked: others }), key(), now), role).toBeNull();
     }
   });
 
-  it("names why: creator gone, expired, role, switch off, lapsed", () => {
-    expect(keyInactiveReason(standing(null), key(), now)).toBe("creator_gone");
-    expect(keyInactiveReason(standing(perms("MEMBER")), key({ expiresAt: new Date("2026-11-12T00:00:00Z") }), now)).toBe("expired");
-    expect(keyInactiveReason(standing(perms("GUEST")), key(), now)).toBe("role");
-    expect(keyInactiveReason(standing(perms("MEMBER"), { on: false }), key(), now)).toBe("switch_off");
-    expect(keyInactiveReason(standing(perms("MEMBER")), key({ createdAt: new Date("2025-10-01T00:00:00Z") }), now)).toBe("lapsed");
-    // Control: the same member's fresh key works.
-    expect(keyInactiveReason(standing(perms("MEMBER")), key(), now)).toBeNull();
+  it("checks in order: role, then switch off, then role blocked, then lapsed", () => {
+    const old = key({ createdAt: new Date("2025-10-01T00:00:00Z") });
+    expect(keyInactiveReason(standing(as("GUEST"), { on: false, blocked: ["GUEST"] }), old, now)).toBe("role");
+    expect(keyInactiveReason(standing(as("MEMBER"), { on: false, blocked: ["MEMBER"] }), old, now)).toBe("switch_off");
+    expect(keyInactiveReason(standing(as("MEMBER"), { blocked: ["MEMBER"] }), old, now)).toBe("role_blocked");
+    expect(keyInactiveReason(standing(as("MEMBER"), { blocked: ["MEMBER"], idp: IDP }), key(), now)).toBe("role_blocked");
+  });
+
+  it("a block beats a work role's API_KEY_CREATE: a blocked viewer given it is still blocked", () => {
+    const viewerWithGrant = as("VIEWER", perms("VIEWER") | Permission.API_KEY_CREATE);
+    expect(keyInactiveReason(standing(viewerWithGrant, { blocked: ["VIEWER"] }), key(), now)).toBe("role_blocked");
+    const guestWithGrant = as("GUEST", perms("GUEST") | Permission.API_KEY_CREATE);
+    expect(keyInactiveReason(standing(guestWithGrant, { blocked: ["GUEST"] }), key(), now)).toBe("role_blocked");
+    // Control: unblocked, the guest's grant is what lets their key work.
+    expect(keyInactiveReason(standing(guestWithGrant), key(), now)).toBeNull();
+  });
+
+  it("a key admin (API_KEY_MANAGE) is never role_blocked, even when their role is listed", () => {
+    for (const role of BLOCKABLE_KEY_ROLES) {
+      const keyAdmin = as(role, perms(role) | Permission.API_KEY_MANAGE); // a work role made them one
+      expect(keyInactiveReason(standing(keyAdmin, { blocked: [role] }), key(), now), role).toBeNull();
+    }
+  });
+
+  it("OWNER and ADMIN can't be blocked, even written into the list and without API_KEY_MANAGE", () => {
+    for (const role of ["OWNER", "ADMIN"] as const) {
+      // An org deny rule removed their API_KEY_MANAGE, so they are judged as a member would be.
+      const restricted = as(role, perms(role) & ~Permission.API_KEY_MANAGE);
+      expect(keyInactiveReason(standing(restricted, { blocked: [role] }), key(), now), role).toBeNull();
+      expect(roleBlockedFromKeys(role, policy({ blocked: [role] })), role).toBe(false);
+    }
   });
 
   it("where single sign-on is required, a member's key works only if made through that IdP", () => {
-    const sso = standing(perms("MEMBER"), { idp: IDP });
+    const sso = standing(as("MEMBER"), { idp: IDP });
     expect(keyInactiveReason(sso, key({ idpConnId: IDP }), now)).toBeNull();
     // No recorded IdP fails closed, and so does another IdP's.
     expect(keyInactiveReason(sso, key({ idpConnId: null }), now)).toBe("sso");
     expect(keyInactiveReason(sso, key({ idpConnId: OTHER_IDP }), now)).toBe("sso");
     // Control: the same key with no requirement works, so turning it off restores it.
-    expect(keyInactiveReason(standing(perms("MEMBER")), key({ idpConnId: null }), now)).toBeNull();
+    expect(keyInactiveReason(standing(as("MEMBER")), key({ idpConnId: null }), now)).toBeNull();
   });
 
   it("a creator who manages keys is not held to single sign-on, the switch or the 366 days", () => {
     for (const role of ["OWNER", "ADMIN"] as const) {
-      expect(keyInactiveReason(standing(perms(role), { idp: IDP, on: false }), key({ createdAt: new Date("2024-01-01T00:00:00Z") }), now)).toBeNull();
+      expect(keyInactiveReason(standing(as(role), { idp: IDP, on: false }), key({ createdAt: new Date("2024-01-01T00:00:00Z") }), now)).toBeNull();
     }
     // But expiry and membership still bind them.
-    expect(keyInactiveReason(standing(perms("ADMIN")), key({ expiresAt: new Date("2026-11-12T00:00:00Z") }), now)).toBe("expired");
+    expect(keyInactiveReason(standing(as("ADMIN")), key({ expiresAt: new Date("2026-11-12T00:00:00Z") }), now)).toBe("expired");
     expect(keyInactiveReason(standing(null, { idp: IDP }), key({ idpConnId: IDP }), now)).toBe("creator_gone");
   });
 
   it("an owner whose API_KEY_MANAGE a restriction removes is held to the member rules", () => {
-    const restricted = perms("OWNER") & ~Permission.API_KEY_MANAGE;
+    const restricted = as("OWNER", perms("OWNER") & ~Permission.API_KEY_MANAGE);
     expect(keyInactiveReason(standing(restricted, { idp: IDP }), key(), now)).toBe("sso");
     expect(keyInactiveReason(standing(restricted), key({ createdAt: new Date("2025-10-01T00:00:00Z") }), now)).toBe("lapsed");
   });
 
   it("every reason has words for the key list and for the create form", () => {
-    for (const r of ["creator_gone", "expired", "role", "switch_off", "lapsed", "sso"] as const) {
+    for (const r of ["creator_gone", "expired", "role", "switch_off", "role_blocked", "lapsed", "sso"] as const) {
       expect(KEY_INACTIVE_TEXT[r]).toMatch(/^Not active: /);
       expect(MINT_REFUSAL_TEXT[r].length).toBeGreaterThan(10);
     }
+  });
+});
+
+describe("the policy route's body", () => {
+  const body = updateApiKeyPolicy.request.body;
+
+  it("offers exactly the roles the rules can block", () => {
+    expect([...BLOCKABLE_ROLES]).toEqual([...BLOCKABLE_KEY_ROLES]);
+  });
+
+  const expected = { memberApiKeysEnabled: true, blockedRoles: [] };
+
+  it("takes the switch and any set of the four blockable roles", () => {
+    expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles: [], expected }).success).toBe(true);
+    expect(body.safeParse({ memberApiKeysEnabled: false, blockedRoles: ["BILLING_ADMIN", "MEMBER", "VIEWER", "GUEST"], expected }).success).toBe(true);
+  });
+
+  it("refuses OWNER, ADMIN, unknown roles, duplicates, and a missing field", () => {
+    for (const blockedRoles of [["OWNER"], ["ADMIN"], ["VIEWER", "ADMIN"], ["NOBODY"], ["viewer"], ["VIEWER", "VIEWER"]]) {
+      expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles, expected }).success, blockedRoles.join()).toBe(false);
+    }
+    expect(body.safeParse({ memberApiKeysEnabled: true, expected }).success).toBe(false);
+    expect(body.safeParse({ blockedRoles: [], expected }).success).toBe(false);
+    // The policy the form was built on is required: without it a stale form could undo a newer save.
+    expect(body.safeParse({ memberApiKeysEnabled: true, blockedRoles: [] }).success).toBe(false);
   });
 });
 

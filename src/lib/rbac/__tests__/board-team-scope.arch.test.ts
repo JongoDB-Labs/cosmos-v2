@@ -44,6 +44,8 @@ const APPLIES_TEAM_GATE = /\b(narrowBoards|isBoardVisible|requireBoardRead|visib
  * counts toward a rollup.
  */
 const ALLOWED: Record<string, string> = {
+  "lib/ai/page-context.ts":
+    "reads only a board's projectId by id to call readableBoard (executors/boards.ts), which runs getBoard and so the team gate; nothing from the unchecked read is used or returned",
   "lib/templates/slugify.ts":
     "uniqueBoardSlug reads existing slugs to avoid a collision when CREATING a board; it returns a slug, never board data, and the caller has already passed the create gate",
 };

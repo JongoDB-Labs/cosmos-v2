@@ -13,6 +13,7 @@ import { cqlReference, describeField, fieldNames } from "@/lib/query/describe";
 import type { IssueRow } from "@/lib/work-items/query/project";
 import { SEARCH_FIELDS } from "../tools/cql";
 import { assertPermission, loadAuthContext, type ToolContext } from "./_ctx";
+import type { AuthContext } from "@/lib/rbac/check";
 
 /**
  * The assistant on the query language (query design §12.3): one search across
@@ -132,17 +133,31 @@ const describeSchema = z.object({
   prefix: z.string().max(100).optional(),
 });
 
+/**
+ * `describe_cql`'s gates and scope: ITEM_READ, the query language switched on,
+ * and the projects whose values it may list (`getReadableProjectIds`, the same
+ * set `suggestValues` scopes project statuses to). Shared with the page context
+ * (`lib/ai/page-context.ts`), so a name it prints is one this tool would list.
+ */
+export async function describeCqlScope(ctx: ToolContext): Promise<{ auth: AuthContext; readable: string[] } | { error: string }> {
+  const denied = await assertPermission(ctx, Permission.ITEM_READ);
+  if (denied) return denied;
+  const auth = await loadAuthContext(ctx);
+  if (!auth) return { error: "Insufficient permissions" };
+  const org = await cqlOrg(ctx);
+  if ("error" in org) return org;
+  return { auth, readable: await getReadableProjectIds(auth) };
+}
+
 export async function describeCql(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.ITEM_READ);
   if (denied) return denied;
   const parsed = describeSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);
-  const auth = await loadAuthContext(ctx);
-  if (!auth) return { error: "Insufficient permissions" };
-  const org = await cqlOrg(ctx);
-  if ("error" in org) return org;
+  const scope = await describeCqlScope(ctx);
+  if ("error" in scope) return scope;
 
-  const readable = await getReadableProjectIds(auth);
+  const { auth, readable } = scope;
   const customFields = await loadSchemaCustomFields(ctx.orgId, readable);
   const { field, prefix } = parsed.data;
   if (!field) return { reference: cqlReference(customFields) };

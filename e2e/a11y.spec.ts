@@ -69,6 +69,8 @@ const PAGES: Array<{ name: string; path: string; redirects?: true }> = [
   // The full-page assistant was retired for the drawer (scanned below); the old
   // path redirects to the org home.
   { name: "assistant (redirects to overview)", path: "/assistant", redirects: true },
+  // Scheduled assistant checks (duplicates, stale items).
+  { name: "assistant/routines", path: "/assistant/routines" },
   { name: "program-management", path: "/program-management" },
   // Settings.
   // /settings is now a redirect to the viewer's first accessible page (profile
@@ -78,6 +80,8 @@ const PAGES: Array<{ name: string; path: string; redirects?: true }> = [
   { name: "settings/profile", path: "/settings/profile" },
   { name: "settings/preferences", path: "/settings/preferences" },
   { name: "settings/security", path: "/settings/security" },
+  // Carries "Who can create API keys" for the e2e admin, who holds SECURITY_MANAGE.
+  { name: "settings/api-keys", path: "/settings/api-keys" },
   // Org-wide pages (ADMIN); rendered fully when signed in as the e2e admin.
   { name: "settings/organization", path: "/settings/organization" },
   { name: "settings/account-security", path: "/settings/account-security" },

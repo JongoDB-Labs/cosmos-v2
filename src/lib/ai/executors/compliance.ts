@@ -104,6 +104,25 @@ const listMembersSchema = z.object({
   limit: z.number().int().min(1).max(500).optional(),
 });
 
+/**
+ * Which org members this caller may list, as `list_org_members` decides it:
+ * ORG_READ, then the roster GET /members returns this caller (the whole org for
+ * a session, only the scoped projects' people for a project-scoped key).
+ * Returns a where clause for `orgMember`, or the tool's refusal. Shared with
+ * the assistant's page context (`lib/ai/page-context.ts`), so a person Cosmo
+ * is told about is always one this tool would list.
+ */
+export async function readableOrgMembersWhere(
+  ctx: ToolContext,
+): Promise<{ error: string } | { where: Prisma.OrgMemberWhereInput }> {
+  const denied = await assertPermission(ctx, Permission.ORG_READ);
+  if (denied) return denied;
+  const auth = await loadAuthContext(ctx);
+  if (!auth) return { error: "Insufficient permissions" };
+  const roster = await scopedRosterUserIds(auth);
+  return { where: { orgId: ctx.orgId, ...(roster ? { userId: { in: roster } } : {}) } };
+}
+
 export async function listOrgMembers(
   input: Record<string, unknown>,
   ctx: ToolContext
@@ -115,12 +134,8 @@ export async function listOrgMembers(
     return { error: `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ")}` };
   }
   const { query, limit } = parsed.data;
-  const auth = await loadAuthContext(ctx);
-  if (!auth) return { error: "Insufficient permissions" };
-
-  // The roster GET /members returns this caller: the whole org for a session,
-  // only the scoped projects' people for a project-scoped key.
-  const roster = await scopedRosterUserIds(auth);
+  const readable = await readableOrgMembersWhere(ctx);
+  if ("error" in readable) return readable;
   // Looking someone up by name ("who is Sam?") matches the name or the email,
   // case-insensitively, so the model need not page the whole roster.
   const match = query
@@ -134,7 +149,7 @@ export async function listOrgMembers(
       }
     : {};
   const members = await prisma.orgMember.findMany({
-    where: { orgId: ctx.orgId, ...(roster ? { userId: { in: roster } } : {}), ...match },
+    where: { ...readable.where, ...match },
     select: { userId: true, role: true, user: { select: { displayName: true, email: true } } },
     orderBy: { joinedAt: "asc" },
     ...(limit ? { take: limit } : {}),
