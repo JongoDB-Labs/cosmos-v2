@@ -66,6 +66,10 @@ const WRONG_TENANT = {
   error:
     "Your Microsoft sign-in belongs to a different Microsoft 365 tenant than this organization's, so your mail, calendar and files can't be opened here.",
 } as const;
+const NO_ORG_TENANT = {
+  error:
+    "This organization's Microsoft 365 connection isn't set up or couldn't sign in, so your mail, calendar and files can't be opened here.",
+} as const;
 const LIST_USERS_ADMIN_ONLY = { error: "Listing the Microsoft 365 directory is limited to organization admins." } as const;
 
 /**
@@ -80,7 +84,8 @@ async function ownGraphUserId(ctx: M365ToolContext): Promise<{ id: string } | { 
   });
   if (!identity) return NO_IDENTITY;
   const tid = await graphTenantId(ctx.orgId, { fetchImpl: ctx.fetchImpl });
-  if (!tid || tid !== identity.tenantId.toLowerCase()) return WRONG_TENANT;
+  if (!tid) return NO_ORG_TENANT;
+  if (tid !== identity.tenantId.toLowerCase()) return WRONG_TENANT;
   return { id: identity.objectId };
 }
 

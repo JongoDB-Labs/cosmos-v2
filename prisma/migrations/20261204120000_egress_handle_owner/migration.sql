@@ -2,14 +2,14 @@
 -- (src/lib/ai/egress/handles.ts `HandleScope`). A handle now resolves only for the
 -- same conversation, user and org.
 --
--- Additive and nullable: existing rows keep their data and get NULL in both
--- columns. resolveHandle refuses a row with no user or org, so a handle minted
--- before this migration simply stops resolving (fail closed). Handles are short-
--- lived (a TTL sweep deletes them), so nothing needs a backfill.
+-- Nullable for the schema, but no handle is left without an owner: resolveHandle
+-- refuses a row with no user or org, so a handle minted before this migration
+-- could never resolve again. Those rows are deleted below rather than kept as
+-- sealed values nothing can use or clean up.
 --
 -- org_id cascades on org delete, like every org-scoped table, so a deleted
--- tenant's handles go with it. user_id has no foreign key, like conversation_id:
--- the TTL sweep owns the row's lifetime.
+-- tenant's handles go with it; the index keeps that delete from scanning the
+-- table. user_id has no foreign key, like conversation_id.
 -- IF NOT EXISTS / a guarded constraint, so an interrupted deploy can run it again.
 ALTER TABLE "egress_handles" ADD COLUMN IF NOT EXISTS "user_id" UUID;
 ALTER TABLE "egress_handles" ADD COLUMN IF NOT EXISTS "org_id" UUID;
@@ -22,3 +22,7 @@ BEGIN
       FOREIGN KEY ("org_id") REFERENCES "organizations"("id") ON DELETE CASCADE ON UPDATE CASCADE;
   END IF;
 END $$;
+
+CREATE INDEX IF NOT EXISTS "egress_handles_org_id_idx" ON "egress_handles"("org_id");
+
+DELETE FROM "egress_handles" WHERE "user_id" IS NULL OR "org_id" IS NULL;

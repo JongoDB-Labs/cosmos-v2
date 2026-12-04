@@ -848,6 +848,7 @@ model EgressHandle {
   createdAt      DateTime @default(now()) @map("created_at")
 
   @@index([conversationId])
+  @@index([orgId])
   @@index([createdAt])
   @@map("egress_handles")
 }

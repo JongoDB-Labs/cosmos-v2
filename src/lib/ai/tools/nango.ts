@@ -12,15 +12,16 @@ import type { ToolDefinition } from "../tools";
  * tenant-filtered tool list excludes them; dispatch + the executor also hard-refuse).
  * They appear in a COMMERCIAL tenant's tool list only.
  *
- * `nango_proxy_read` (GET) and `nango_proxy_write` (confirm-class) carry the breadth (any provider/endpoint the org
- * has connected); `nango_list_connections` / `nango_get_connection` report what the
- * org has connected so the assistant can degrade gracefully ("not connected").
+ * `nango_proxy_write` (confirm-class) reaches any provider the org has connected;
+ * `nango_proxy_read` (GET) reaches only endpoints on a per-provider allowlist.
+ * `nango_list_connections` / `nango_get_connection` report what the org has
+ * connected so the assistant can degrade gracefully ("not connected").
  */
 export const nangoTools: ToolDefinition[] = [
   {
     name: "nango_list_connections",
     description:
-      "List the external SaaS providers this organization has connected via Nango (the unified-connector engine). Returns structural connection metadata (which providers are connected) — never credentials. Use this to discover what nango_proxy_read and nango_proxy_write can reach.",
+      "List the external SaaS providers this organization has connected via Nango (the unified-connector engine). Returns structural connection metadata (which providers are connected) — never credentials. Use this to discover which providers nango_proxy_write can reach.",
     input_schema: {
       type: "object",
       properties: {},

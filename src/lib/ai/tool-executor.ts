@@ -798,7 +798,7 @@ async function auditAssistantToolUse(
     if (!slug) return;
     mapping = { action: `assistant.plugin.${slug}.${name}`, entity: "plugin" };
   }
-  // An input-dependent connector tool (the Nango proxy) is audited when it wrote.
+  // An input-dependent connector tool is audited only when this call wrote.
   if (connectorToolAccess(name, input) === "read") return;
   // Don't record an audit entry for a tool call that failed.
   if (result && typeof result === "object" && "error" in (result as Record<string, unknown>)) return;

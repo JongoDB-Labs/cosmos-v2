@@ -27,6 +27,14 @@ import crypto from "node:crypto";
 /** A handle's scope for this acceptance run: the conversation, plus a fixed user and org. */
 const ACC_USER = "00000000-0000-0000-0000-00000000acc1";
 const ACC_ORG = "00000000-0000-0000-0000-00000000acc2";
+/** Handles carry an org foreign key, so the fixed org must exist. Deleting it removes its handles. */
+async function seedAccOrg() {
+  await prisma.organization.upsert({
+    where: { id: ACC_ORG },
+    update: {},
+    create: { id: ACC_ORG, name: "Acceptance Handles Org", slug: "accept-handle-resolver" },
+  });
+}
 const scope = (conversationId: string) => ({ conversationId, userId: ACC_USER, orgId: ACC_ORG });
 
 const CUI = "CUI//SP Sentinel kill-chain timeline 2026 — withheld";
@@ -37,6 +45,7 @@ function check(label: string, cond: boolean, detail = "") {
 }
 
 async function main() {
+  await seedAccOrg();
   const convA = "accept-conv-A-" + Date.now();
   const convB = "accept-conv-B-" + Date.now();
 
@@ -158,6 +167,7 @@ async function main() {
   const c1Unfixed = projectForModel(echoedOutput, c1Ctx, { valueKind: "error", toolName: "update_compliance_control", ceiling: echoOrgCeiling });
   check("C1: counter-proof — WITHOUT the ceiling fold the SAME result would have leaked (was exposed)", c1Unfixed.decision.exposed === true);
 
+  await prisma.organization.delete({ where: { id: ACC_ORG } });
   await prisma.$disconnect();
   console.log(`\n${failures === 0 ? "ALL ACCEPTANCE CHECKS PASSED" : failures + " CHECK(S) FAILED"}`);
   process.exit(failures === 0 ? 0 : 1);

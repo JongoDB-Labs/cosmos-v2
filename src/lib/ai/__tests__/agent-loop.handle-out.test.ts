@@ -13,6 +13,8 @@ vi.mock("../egress", async (importOriginal) => ({ ...(await importOriginal<objec
 vi.mock("../tool-executor", () => ({ executeTool }));
 vi.mock("@/lib/runtime-config", () => ({ getRuntimeConfig }));
 vi.mock("../policy", () => ({ getAgentPolicy }));
+// A confirmation channel exists, so confirm-class tools are offered too.
+vi.mock("../confirmation", async (importOriginal) => ({ ...(await importOriginal<object>()), confirmationChannel: vi.fn(async () => ({})) }));
 vi.mock("@/lib/classification/effective", async (importOriginal) => ({ ...(await importOriginal<object>()), effectiveCeiling, conservativeCeiling }));
 
 import { runAgentLoop } from "../agent-loop";
@@ -36,11 +38,11 @@ beforeEach(() => {
   delete process.env.EGRESS_HANDLES_ENABLED; // handles on (the default)
 });
 
-async function run(name: string, input: Record<string, unknown>) {
+async function run(name: string, input: Record<string, unknown>, tenantClass: "gov" | "commercial" = "gov") {
   runModelTurn.mockResolvedValueOnce({ text: "", toolUses: [{ id: "t1", name, input }], stopReason: "tool_use" });
   runModelTurn.mockResolvedValueOnce({ text: "done", toolUses: [], stopReason: "end_turn" });
   return runAgentLoop({
-    orgId: "o1", userId: "u1", auth: stubAuth("o1", "u1"), tenantClass: "gov", conversationId: "c1",
+    orgId: "o1", userId: "u1", auth: stubAuth("o1", "u1"), tenantClass, conversationId: "c1",
     systemPrompt: "sys", initialPrompt: "hi",
   });
 }
@@ -64,6 +66,20 @@ describe("a handle never goes out through a connector or link tool", () => {
   it("fetch_url with a handle as its url is refused too", async () => {
     const res = await run("fetch_url", { url: HANDLE });
     expect(executeTool).not.toHaveBeenCalled();
+    expect(JSON.stringify(res.toolCalls[0].result)).toMatch(/can't be sent outside Cosmos/);
+  });
+
+  it.each([
+    ["send_email", { to: "a@acme.us", subject: "Hi", body: HANDLE }],
+    ["slack_post_message", { channel: "C1", text: HANDLE }],
+    ["jira_create_issue", { projectKey: "OPS", summary: HANDLE, issueType: "Task" }],
+    ["update_calendar_event", { eventId: "ev1", description: HANDLE }],
+    ["nango_proxy_write", { provider: "hubspot", method: "POST", endpoint: "/x", data: { note: HANDLE } }],
+    ["fetch_found_url", { url: HANDLE }],
+  ])("%s (asks the user first) with a handle is refused before any preview", async (name, input) => {
+    const res = await run(name, input, "commercial");
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(resolveHandlesDeep).not.toHaveBeenCalled();
     expect(JSON.stringify(res.toolCalls[0].result)).toMatch(/can't be sent outside Cosmos/);
   });
 

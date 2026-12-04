@@ -110,7 +110,9 @@ export function proposalDetails(tc: ToolCallLike): [string, string][] {
   const out: [string, string][] = [];
   for (const [key, label] of fields) {
     const v = (change as Record<string, unknown>)[key];
-    const text = Array.isArray(v) ? v.filter((x) => typeof x === "string").join(", ") : typeof v === "string" ? v : "";
+    // Show every value as the executor would receive it; never drop one it might act on.
+    const show = (x: unknown) => (typeof x === "string" ? x : JSON.stringify(x) ?? "");
+    const text = v === undefined || v === null ? "" : Array.isArray(v) ? v.map(show).join(", ") : show(v);
     if (text) out.push([label, text]);
   }
   return out;

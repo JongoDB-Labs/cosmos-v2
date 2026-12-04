@@ -574,6 +574,9 @@ describe("letting more people see something needs the user's yes", () => {
     expect(calendar.writes).toEqual([]);
     expect(attendeesOf(id)).toEqual(["ann@example.com"]);
     expect(calendar.events.get(id)?.summary).toBe("Planning");
+
+    // Control: the same person in another case is no one new, so after the yes it is written.
+    await previewYesReplay(update({ summary: "Moved", attendees: ["ANN@example.com"] }), async () => calendar.events.get(id)?.summary === "Moved");
   });
 
   it("the sharing tools are not offered where the user can't be asked", async () => {

@@ -215,6 +215,16 @@ describe("caller's own data only", () => {
     }
   });
 
+  it("the sign-in looked up is the caller's own, and the tenant is this org's", async () => {
+    findIdentity.mockImplementation(async (q: { where: { userId: string } }) =>
+      q.where.userId === USER ? { tenantId: TENANT, objectId: OWN_OBJECT_ID } : { tenantId: TENANT, objectId: "someone-else" },
+    );
+    graphFetch.mockResolvedValue(ok({ value: [] }));
+    await m365ListMessages({ userId: "someone-else" }, memberCtx);
+    expect(graphFetch.mock.calls[0][1]).toContain(`/users/${OWN_OBJECT_ID}/`);
+    expect(graphTenantId).toHaveBeenCalledWith(ORG, expect.anything());
+  });
+
   it("no linked Microsoft sign-in → refused before any Graph call", async () => {
     findIdentity.mockResolvedValue(null);
     for (const call of [m365ListMessages, m365ListEvents, m365ListDriveItems]) {
@@ -234,7 +244,7 @@ describe("caller's own data only", () => {
   it("the tenant comes from the app token, not the credential text (a domain name there changes nothing)", async () => {
     graphTenantId.mockResolvedValue(null); // no GUID tid → refuse, never trust the stored text
     const res = (await m365ListMessages({}, memberCtx)) as { error?: string };
-    expect(res.error).toMatch(/different Microsoft 365 tenant/);
+    expect(res.error).toMatch(/connection isn't set up or couldn't sign in/);
     expect(graphFetch).not.toHaveBeenCalled();
   });
 

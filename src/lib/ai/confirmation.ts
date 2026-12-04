@@ -139,13 +139,14 @@ export function namedTargetIds(args: Record<string, unknown>, targets?: readonly
   return [...ids].sort();
 }
 
+/** The one "target" of a single-action tool: the action itself, bound by the arguments hash. */
+export const SINGLE_ACTION_TARGET = "single-action";
+
 /**
  * The ids a call would act on. A bulk change resolves its selection exactly as
  * its executor does; any other confirm-class tool acts on the ids it names.
  * `refusal` is the executor's own answer for an input it would refuse.
  */
-/** The one "target" of a single-action tool: the action itself, bound by the arguments hash. */
-export const SINGLE_ACTION_TARGET = "single-action";
 
 async function resolveTargets(
   toolName: string,

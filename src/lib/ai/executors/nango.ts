@@ -81,7 +81,7 @@ const PROVIDER_RE = /^[A-Za-z0-9_-]+$/;
  */
 export function isSafeProxyEndpoint(endpoint: string, host: string | undefined): boolean {
   if (!endpoint.startsWith("/") || endpoint.startsWith("//")) return false;
-   
+
   if (/[\u0000-\u001f\u007f\\#@]/.test(endpoint)) return false;
   if (endpoint.includes("..") || endpoint.includes("//")) return false;
   if (/%(2e|2f|5c|00)/i.test(endpoint)) return false;
@@ -106,7 +106,7 @@ export function isSafeProxyEndpoint(endpoint: string, host: string | undefined):
 export const NANGO_READ_ALLOWLIST: Readonly<Record<string, readonly RegExp[]>> = {};
 
 function readAllowed(provider: string, endpoint: string): boolean {
-  const rules = NANGO_READ_ALLOWLIST[provider];
+  const rules = Object.hasOwn(NANGO_READ_ALLOWLIST, provider) ? NANGO_READ_ALLOWLIST[provider] : undefined;
   return Boolean(rules?.some((re) => re.test(endpoint)));
 }
 
@@ -220,4 +220,3 @@ export const NANGO_TOOL_NAMES: ReadonlySet<string> = new Set([
   "nango_proxy_read",
   "nango_proxy_write",
 ]);
-

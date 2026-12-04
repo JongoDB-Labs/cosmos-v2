@@ -10,7 +10,15 @@ import { prisma } from "../../src/lib/db/client";
 
 /** A handle's scope for this acceptance run: the conversation, plus a fixed user and org. */
 const ACC_USER = "00000000-0000-0000-0000-00000000acc1";
-const ACC_ORG = "00000000-0000-0000-0000-00000000acc2";
+const ACC_ORG = "00000000-0000-0000-0000-00000000acc3";
+/** Handles carry an org foreign key, so the fixed org must exist. Deleting it removes its handles. */
+async function seedAccOrg() {
+  await prisma.organization.upsert({
+    where: { id: ACC_ORG },
+    update: {},
+    create: { id: ACC_ORG, name: "Acceptance Handles Org", slug: "accept-handle-flag-off" },
+  });
+}
 const scope = (conversationId: string) => ({ conversationId, userId: ACC_USER, orgId: ACC_ORG });
 
 function handlesEnabled(): boolean {
@@ -25,6 +33,7 @@ function check(label: string, cond: boolean, detail = "") {
 }
 
 async function main() {
+  await seedAccOrg();
   console.log(`EGRESS_HANDLES_ENABLED=${process.env.EGRESS_HANDLES_ENABLED ?? "(unset)"} → handlesEnabled()=${handlesEnabled()}`);
   check("FLAG-OFF: handlesEnabled() is false", handlesEnabled() === false);
 
@@ -54,6 +63,7 @@ async function main() {
   check("FLAG-OFF: a handle-shaped arg passes through literally (no resolve attempted)",
     (execInput as { content: string }).content === fakeTok);
 
+  await prisma.organization.delete({ where: { id: ACC_ORG } });
   await prisma.$disconnect();
   console.log(`\n${failures === 0 ? "FLAG-OFF PARITY: ALL CHECKS PASSED" : failures + " CHECK(S) FAILED"}`);
   process.exit(failures === 0 ? 0 : 1);

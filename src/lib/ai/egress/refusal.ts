@@ -93,6 +93,7 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "This feedback was merged into another item; its status can't be changed until the merge is undone.",
   "This link isn't in the user's own message, so fetch_url won't open it. Use fetch_found_url with the same URL: it shows the user the link and asks them first.",
   "This link would create a circular dependency — the two items would each depend on the other.",
+  "This organization's Microsoft 365 connection isn't set up or couldn't sign in, so your mail, calendar and files can't be opened here.",
   "Work item not found",
   "Work item not in this project",
   "You do not have permission to change this project",
@@ -121,6 +122,7 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "summary is required",
   "summary, start, and end are required",
   "text is required",
+  "to, cc, bcc, subject and replyToMessageId must be plain text on one line",
   "to, subject, and body are required",
 ]);
 

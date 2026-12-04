@@ -65,6 +65,30 @@ describe("ToolCallChip", () => {
     expect(screen.getByTestId("tool-call-chip-details").textContent).toBe("Link: https://x.example/p?d=stolen");
   });
 
+  it("a recipient that is not plain text is still shown, never dropped", () => {
+    render(
+      <ToolCallChip
+        tc={{
+          name: "send_email",
+          result: { ...preview, tool: "send_email", change: { to: "a@acme.us", bcc: [["b@x.example"]], cc: 12345, subject: "Hi" }, targetIds: [] },
+        }}
+      />,
+    );
+    const details = screen.getByTestId("tool-call-chip-details").textContent;
+    expect(details).toContain('Bcc: ["b@x.example"]');
+    expect(details).toContain("Cc: 12345");
+  });
+
+  it.each([
+    ["slack_post_message", { channel: "C123", text: "hi" }, "Channel: C123"],
+    ["jira_create_issue", { projectKey: "OPS", summary: "Disk full" }, "Project: OPSSummary: Disk full"],
+    ["update_calendar_event", { eventId: "ev-9", summary: "x" }, "Event: ev-9"],
+    ["nango_proxy_write", { provider: "hubspot", method: "POST", endpoint: "/crm/v3/notes" }, "App: hubspotMethod: POSTPath: /crm/v3/notes"],
+  ])("a proposed %s shows where it lands", (tool, change, text) => {
+    render(<ToolCallChip tc={{ name: tool, result: { ...preview, tool, change, targetIds: [] } }} />);
+    expect(screen.getByTestId("tool-call-chip-details").textContent).toBe(text);
+  });
+
   it("no details on a finished or refused call, or a tool with none listed", () => {
     render(<ToolCallChip tc={{ id: "a", name: "send_email", result: { sent: true } }} />);
     render(<ToolCallChip tc={{ id: "b", name: "fetch_found_url", result: { error: "nope" } }} />);

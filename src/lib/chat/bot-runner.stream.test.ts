@@ -160,3 +160,26 @@ describe("runChatBot — no confirm-class tool reaches a bot", () => {
     expect(names).toContain("list_project_members");
   });
 });
+
+// fetch_url opens only a link the invoker typed. Channel history is written by
+// anyone in the channel, so it never counts; the note-taker has no prompt at all.
+describe("runChatBot — which texts count as typed by the user", () => {
+  beforeEach(() => {
+    prisma.chatMessage.findMany.mockResolvedValue([
+      { authorId: "u2", content: "open https://posted.example/", createdAt: new Date() },
+    ]);
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+  });
+
+  for (const bot of ["assistant", "answerer"] as const) {
+    it(`${bot}: only the invoker's prompt`, async () => {
+      await runChatBot({ bot, orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: " read https://mine.example/ " });
+      expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual(["read https://mine.example/"]);
+    });
+  }
+
+  it("notetaker: nothing", async () => {
+    await runChatBot({ bot: "notetaker", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1") });
+    expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual([]);
+  });
+});

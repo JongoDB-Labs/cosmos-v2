@@ -11,8 +11,9 @@
 //   [2] gov-cloud client-credentials token exchange (mock token endpoint): getGraphToken
 //       for cloud:'gov' targets login.microsoftonline.us + scope graph.microsoft.us/.default
 //       (assert the URL + scope), and a 2nd call is served from cache (no re-exchange).
-//   [3] dispatch + egress: executeTool('m365_list_messages', …) ROUTES to the m365 executor
-//       (graceful not-connected OR a mocked Graph result); a gov-tenant m365 result is
+//   [3] dispatch + egress: executeTool('m365_list_messages', …) ROUTES to the m365 executor,
+//       refuses a caller with no linked Microsoft sign-in, and reads only the caller's own
+//       mailbox (their linked object id, in the tenant named by the token); a gov-tenant m365 result is
 //       STRUCTURAL-ONLY (no subject/body/from/displayName/mail) via the real egress
 //       projection, while a commercial tenant sees the full executor shape.
 //
@@ -31,6 +32,8 @@ import {
 import { executeMicrosoft365Tool } from "@/lib/ai/executors/microsoft365";
 import { entityTypeForTool, projectResult } from "@/lib/ai/egress/projection";
 import "@/lib/ai/connectors"; // ensure descriptors registered (egress maps merged)
+import { stubAuth } from "@/lib/testing/tool-auth";
+import { RolePermissions } from "@/lib/rbac/permissions";
 import type { Prisma } from "@prisma/client";
 
 function assert(cond: boolean, msg: string) {
@@ -46,15 +49,20 @@ const SECRET = "M365SECRET";
 const CLIENT_ID = "client-id-abc";
 const TENANT_ID = "tenant-guid-xyz";
 const MOCK_ACCESS_TOKEN = "MOCK-AAD-TOKEN-DO-NOT-LEAK";
+/** The tenant (`tid`) the step-[3] token names, and the caller's linked object id in it. */
+const TOKEN_TID = "11111111-2222-3333-4444-555555555555";
+const OWN_OBJECT_ID = "own-object-id";
+/** A JWT-shaped token carrying `tid`; the executor reads the tenant from it. */
+const MOCK_JWT = `e30.${Buffer.from(JSON.stringify({ tid: TOKEN_TID })).toString("base64url")}.MOCK-SIG-DO-NOT-LEAK`;
 
 /** A mock fetch: token endpoint returns a fresh token; Graph returns the supplied body. */
-function mockGraphFetch(graphBody: unknown): FetchLike & { calls: string[] } {
+function mockGraphFetch(graphBody: unknown, accessToken = MOCK_ACCESS_TOKEN): FetchLike & { calls: string[] } {
   const calls: string[] = [];
   const fn = (async (url: string) => {
     calls.push(url);
     const isToken = url.includes("/oauth2/v2.0/token");
     const body = isToken
-      ? { access_token: MOCK_ACCESS_TOKEN, expires_in: 3600 }
+      ? { access_token: accessToken, expires_in: 3600 }
       : graphBody;
     return {
       ok: true,
@@ -189,13 +197,21 @@ async function main() {
         from: { emailAddress: { address: "boss@acme.us", name: "Boss" } },
       },
     ],
-  });
-  const execResult = (await executeMicrosoft365Tool(
-    "m365_list_messages",
-    { userId: "u1" },
-    { orgId: org.id, userId: "00000000-0000-0000-0000-0000000000bb", fetchImpl: msgFetch },
-  )) as { messages: Array<Record<string, unknown>> } | null;
+  }, MOCK_JWT);
+  // The acting user is the installer; ADMIN carries INTEGRATION_MANAGE (needed by m365_list_users).
+  const ctx = { orgId: org.id, userId: installer.id, auth: stubAuth(org.id, installer.id, { orgRole: "ADMIN", permissions: RolePermissions.ADMIN }), fetchImpl: msgFetch };
+
+  // No linked Microsoft sign-in yet: refused before any Graph call.
+  const unlinked = (await executeMicrosoft365Tool("m365_list_messages", {}, ctx)) as { error?: string } | null;
+  assert(/isn't linked to a Microsoft sign-in/.test(unlinked?.error ?? ""), "a caller with no linked Microsoft sign-in is refused");
+  assert(!msgFetch.calls.some((u) => u.includes("graph.microsoft")), "the refusal made no Graph call");
+
+  await prisma.microsoftIdentity.create({ data: { userId: installer.id, tenantId: TOKEN_TID, objectId: OWN_OBJECT_ID } });
+  _resetGraphTokenCache();
+  const execResult = (await executeMicrosoft365Tool("m365_list_messages", {}, ctx)) as { messages: Array<Record<string, unknown>> } | null;
   assert(execResult !== null, "executeMicrosoft365Tool routed m365_list_messages (not null)");
+  const msgUrl = msgFetch.calls.find((u) => u.includes("graph.microsoft")) ?? "";
+  assert(msgUrl.includes(`/users/${OWN_OBJECT_ID}/messages`), `the read goes to the caller's own mailbox (${msgUrl.split("?")[0]})`);
   assert(Array.isArray(execResult!.messages) && execResult!.messages.length === 1, "executor returned the (full, pre-gate) message shape");
   // Commercial tenant: the loop surfaces the FULL executor result (no gov projection).
   const commercialView = execResult!.messages[0];
@@ -218,18 +234,18 @@ async function main() {
 
   // And a m365_user gov view withholds displayName/mail.
   _resetGraphTokenCache();
-  const userFetch = mockGraphFetch({ value: [{ id: "u1", accountEnabled: true, displayName: "Jane Doe", mail: "jane@acme.us", userPrincipalName: "jane@acme.us", jobTitle: "PM" }] });
-  const usersRes = (await executeMicrosoft365Tool("m365_list_users", {}, { orgId: org.id, userId: "00000000-0000-0000-0000-0000000000bb", fetchImpl: userFetch })) as { users: Array<Record<string, unknown>> };
+  const userFetch = mockGraphFetch({ value: [{ id: "u1", accountEnabled: true, displayName: "Jane Doe", mail: "jane@acme.us", userPrincipalName: "jane@acme.us", jobTitle: "PM" }] }, MOCK_JWT);
+  const usersRes = (await executeMicrosoft365Tool("m365_list_users", {}, { ...ctx, fetchImpl: userFetch })) as { users: Array<Record<string, unknown>> };
   const govUsers = projectResult(usersRes.users, entityTypeForTool("m365_list_users")) as Array<Record<string, unknown>>;
   assert(!("displayName" in govUsers[0]) && !("mail" in govUsers[0]), "gov m365_user view has NO displayName/mail (PII withheld)");
   assert(govUsers[0].id === "u1" && govUsers[0].accountEnabled === true, "gov m365_user view keeps id + accountEnabled");
 
   // Confirm the MOCK access token never appears in any executor/gate output.
-  assert(!JSON.stringify(execResult).includes(MOCK_ACCESS_TOKEN) && !govJson.includes(MOCK_ACCESS_TOKEN), "the access token never appears in any executor/gate output");
+  assert(!JSON.stringify(execResult).includes(MOCK_JWT) && !govJson.includes(MOCK_JWT) && !JSON.stringify(usersRes).includes(MOCK_JWT), "the access token never appears in any executor/gate output");
 
   // ── Cleanup ──────────────────────────────────────────────────────────────────
   await prisma.organization.delete({ where: { id: org.id } }); // cascades integration + cred
-  await prisma.user.delete({ where: { id: installer.id } });
+  await prisma.user.delete({ where: { id: installer.id } }); // cascades its microsoft identity
 
   console.log("\n=== M365 CONNECTOR ACCEPTANCE: ALL CHECKS PASSED ===");
   await prisma.$disconnect();

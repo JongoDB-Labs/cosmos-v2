@@ -6,7 +6,7 @@ operator-chosen identity provider names in its discovery document:
 | Who chose it | What | May reach a private address? |
 |---|---|---|
 | Any project admin | Webhooks | Never |
-| Cosmo, from a chat | `fetch_url` | Never |
+| Cosmo, from a chat | `fetch_url`, `fetch_found_url` | Never |
 | An org admin | OpenAI-compatible model endpoint, Jira site, MCP server URL | Only inside `OUTBOUND_ALLOW_PRIVATE_CIDRS` |
 | The operator, for an org | The org's SSO issuer, and every endpoint its discovery document names (token, userinfo, JWKS) | Only inside `SSO_ALLOW_PRIVATE_CIDRS` |
 
@@ -44,7 +44,7 @@ OUTBOUND_ALLOW_PRIVATE_CIDRS=10.20.30.0/24,fd12:3456:789a::/48
 ```
 
 - It applies only to endpoints an org admin configured. SSO issuers, webhooks
-  and `fetch_url` never use it.
+  and Cosmo's link fetches (`fetch_url`, `fetch_found_url`) never use it.
 - It is an instance setting, not an org setting: on a shared instance every org's
   admins can then point an endpoint into these ranges. List only what every
   tenant may reach.
