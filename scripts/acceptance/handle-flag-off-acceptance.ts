@@ -8,6 +8,11 @@ import { augmentWithHandles, projectResult } from "../../src/lib/ai/egress/proje
 import { resolveHandlesDeep } from "../../src/lib/ai/egress/handles";
 import { prisma } from "../../src/lib/db/client";
 
+/** A handle's scope for this acceptance run: the conversation, plus a fixed user and org. */
+const ACC_USER = "00000000-0000-0000-0000-00000000acc1";
+const ACC_ORG = "00000000-0000-0000-0000-00000000acc2";
+const scope = (conversationId: string) => ({ conversationId, userId: ACC_USER, orgId: ACC_ORG });
+
 function handlesEnabled(): boolean {
   const v = process.env.EGRESS_HANDLES_ENABLED?.toLowerCase().trim();
   return v !== "false" && v !== "0" && v !== "off";
@@ -31,7 +36,7 @@ async function main() {
   const flagOn = handlesEnabled();
   let modelView = projectResult(source, "work_item");
   if (flagOn) {
-    const aug = await augmentWithHandles(modelView, source, "work_item", conv, "CUI");
+    const aug = await augmentWithHandles(modelView, source, "work_item", scope(conv), "CUI");
     modelView = aug.modelView;
   }
   const mvStr = JSON.stringify(modelView);
@@ -45,7 +50,7 @@ async function main() {
   const before = await prisma.egressHandle.count({ where: { conversationId: conv } });
   check("FLAG-OFF: nothing was minted (0 rows for this conversation)", before === 0, `rows=${before}`);
   const fakeTok = "h:" + "B".repeat(24);
-  const execInput = flagOn ? (await resolveHandlesDeep({ content: fakeTok }, conv)).resolved : { content: fakeTok };
+  const execInput = flagOn ? (await resolveHandlesDeep({ content: fakeTok }, scope(conv))).resolved : { content: fakeTok };
   check("FLAG-OFF: a handle-shaped arg passes through literally (no resolve attempted)",
     (execInput as { content: string }).content === fakeTok);
 

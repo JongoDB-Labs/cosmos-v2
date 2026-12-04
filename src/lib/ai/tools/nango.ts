@@ -12,7 +12,7 @@ import type { ToolDefinition } from "../tools";
  * tenant-filtered tool list excludes them; dispatch + the executor also hard-refuse).
  * They appear in a COMMERCIAL tenant's tool list only.
  *
- * A generic `nango_proxy_request` carries the breadth (any provider/endpoint the org
+ * `nango_proxy_read` (GET) and `nango_proxy_write` (confirm-class) carry the breadth (any provider/endpoint the org
  * has connected); `nango_list_connections` / `nango_get_connection` report what the
  * org has connected so the assistant can degrade gracefully ("not connected").
  */
@@ -20,7 +20,7 @@ export const nangoTools: ToolDefinition[] = [
   {
     name: "nango_list_connections",
     description:
-      "List the external SaaS providers this organization has connected via Nango (the unified-connector engine). Returns structural connection metadata (which providers are connected) — never credentials. Use this to discover what nango_proxy_request can reach.",
+      "List the external SaaS providers this organization has connected via Nango (the unified-connector engine). Returns structural connection metadata (which providers are connected) — never credentials. Use this to discover what nango_proxy_read and nango_proxy_write can reach.",
     input_schema: {
       type: "object",
       properties: {},
@@ -44,9 +44,9 @@ export const nangoTools: ToolDefinition[] = [
     },
   },
   {
-    name: "nango_proxy_request",
+    name: "nango_proxy_read",
     description:
-      "Make an API request to a connected SaaS provider THROUGH Nango on behalf of this organization. Nango injects the org's stored credentials server-side (you never handle the token). Use the provider's own REST endpoints and parameters. Returns the upstream response body. Returns a 'not connected' message if the org hasn't connected that provider.",
+      "Read from a connected SaaS provider THROUGH Nango on behalf of this organization (GET only; nothing changes). Nango injects the org's stored credentials server-side (you never handle the token). Use the provider's own REST endpoints and parameters. Returns the upstream response body. Only providers with an approved endpoint list can be read.",
     input_schema: {
       type: "object",
       properties: {
@@ -58,11 +58,39 @@ export const nangoTools: ToolDefinition[] = [
         endpoint: {
           type: "string",
           description:
-            "The provider-relative API path, e.g. '/v3/objects/contacts' or '/crm/v3/owners'.",
+            "The provider-relative API path, starting with '/', e.g. '/v3/objects/contacts' or '/crm/v3/owners'.",
+        },
+        params: {
+          type: "object",
+          description:
+            "Optional query parameters as a flat object of string/number values (e.g. { limit: 10 }).",
+        },
+      },
+      required: ["provider", "endpoint"],
+    },
+  },
+  {
+    name: "nango_proxy_write",
+    description:
+      "Change data in a connected SaaS provider THROUGH Nango on behalf of this organization (POST, PUT, PATCH or DELETE). The user must confirm before it runs. Nango injects the org's stored credentials server-side (you never handle the token). Returns the upstream response body.",
+    confirm: true,
+    confirmSingleAction: true,
+    input_schema: {
+      type: "object",
+      properties: {
+        provider: {
+          type: "string",
+          description:
+            "The Nango integration id / provider config key (e.g. 'hubspot', 'salesforce', 'notion').",
+        },
+        endpoint: {
+          type: "string",
+          description:
+            "The provider-relative API path, starting with '/', e.g. '/v3/objects/contacts' or '/crm/v3/owners'.",
         },
         method: {
           type: "string",
-          description: "HTTP method: GET (default), POST, PUT, PATCH, or DELETE.",
+          description: "HTTP method: POST, PUT, PATCH or DELETE.",
         },
         params: {
           type: "object",
@@ -71,10 +99,10 @@ export const nangoTools: ToolDefinition[] = [
         },
         data: {
           type: "object",
-          description: "Optional request body for write methods (POST/PUT/PATCH).",
+          description: "Optional request body.",
         },
       },
-      required: ["provider", "endpoint"],
+      required: ["provider", "endpoint", "method"],
     },
   },
 ];

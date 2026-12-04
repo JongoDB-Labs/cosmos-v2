@@ -128,6 +128,25 @@ describe("runChatBot — no confirm-class tool reaches a bot", () => {
     }
   });
 
+  it("a FULL bot keeps outside reads but gets no outside write that now asks the user first", async () => {
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+    await runChatBot({ bot: "assistant", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
+    const names = (runAgentLoop.mock.calls[0][0].tools as { name: string }[]).map((t) => t.name);
+    for (const n of ["nango_proxy_read", "fetch_url", "github_list_issues"]) expect(names).toContain(n);
+    for (const n of ["nango_proxy_write", "send_email", "slack_post_message", "jira_create_issue", "update_calendar_event"]) {
+      expect(names).not.toContain(n);
+      expect(cosmosTools.map((t) => t.name)).toContain(n);
+    }
+  });
+
+  it("a READONLY bot is not offered the Nango read proxy", async () => {
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+    await runChatBot({ bot: "answerer", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
+    const names = (runAgentLoop.mock.calls[0][0].tools as { name: string }[]).map((t) => t.name);
+    expect(names).not.toContain("nango_proxy_read");
+    expect(names).toContain("github_list_issues");
+  });
+
   it("a bot gets no tool that changes access either: adding someone to a project or team, or sharing a view, a note or an event", async () => {
     runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
     await runChatBot({ bot: "assistant", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });

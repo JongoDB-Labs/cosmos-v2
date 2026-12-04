@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.570.0",
+    date: "2026-12-04",
+    title: "The assistant asks before acting in other apps",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "The assistant now asks you to confirm before it sends an email, posts to Slack, creates a Jira issue, updates a calendar event, changes data in a connected app, or opens a link you didn't give it. The request shows the recipients, address or link it will use.",
+      },
+      {
+        kind: "improvement",
+        text: "The assistant's tools for other apps now follow your own access.",
+      },
+      {
+        kind: "improvement",
+        text: "Chat bots in channels no longer send email, post to Slack, create Jira issues or update calendar events. Ask the assistant in your own conversation instead, where it can check with you first.",
+      },
+    ],
+  },
+  {
     version: "2.569.0",
     date: "2026-11-30",
     title: "Routines: scheduled checks for duplicates and stale items",

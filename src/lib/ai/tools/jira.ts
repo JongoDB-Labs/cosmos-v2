@@ -85,6 +85,9 @@ export const jiraTools: ToolDefinition[] = [
   },
   {
     name: "jira_create_issue",
+    // Writes outside Cosmos: the user confirms each issue.
+    confirm: true,
+    confirmSingleAction: true,
     description:
       "Create a new Jira Cloud issue (the one write tool). Requires projectKey, summary, and issueType (e.g. 'Task', 'Bug', 'Story'). An optional description may be supplied. Returns the created issue's key. projectKey defaults to the integration's configured default when omitted.",
     input_schema: {

@@ -187,6 +187,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       auth: ctx,
       conversationId,
       initialPrompt,
+      // The user's own messages (never assistant text): fetch_url opens only a link
+      // that appears in these. This turn's message is added explicitly, since the
+      // history read above stops at the conversation's first 50 rows.
+      userTexts: [...history.filter((m) => m.role === "USER").map((m) => m.content), data.content],
       systemPrompt,
       ipAddress: getIpAddress(request),
       model,
@@ -217,6 +221,8 @@ interface IterationCtx {
   conversationId: string;
   /** The full transcript serialized into the loop's initial user prompt. */
   initialPrompt: string;
+  /** The user's own messages in this conversation, for fetch_url's typed-link check. */
+  userTexts: string[];
   /** Cosmo's system prompt for this request, with the requesting user's identity. */
   systemPrompt: string;
   ipAddress: string | undefined;
@@ -270,6 +276,7 @@ async function runBlocking(ctx: IterationCtx): Promise<Response> {
     conversationId: ctx.conversationId,
     systemPrompt: ctx.systemPrompt,
     initialPrompt: ctx.initialPrompt,
+    userTexts: ctx.userTexts,
     model: ctx.model,
     pageContext: ctx.pageContext,
     ...(ctx.pageContext && { onPageContext: (a: PageContextAccepted) => { contextAccepted = a; } }),
@@ -317,6 +324,7 @@ function runStreaming(ctx: IterationCtx): Response {
           conversationId: ctx.conversationId,
           systemPrompt: ctx.systemPrompt,
           initialPrompt: ctx.initialPrompt,
+          userTexts: ctx.userTexts,
           model: ctx.model,
           pageContext: ctx.pageContext,
           // What of the page context was kept, before any text: the panel marks the

@@ -37,8 +37,11 @@ export const nangoConnector: ConnectorDescriptor = {
   access: {
     nango_list_connections: "read",
     nango_get_connection: "read",
-    // A proxied GET/HEAD only reads (no method means GET, as in the executor); any other may change data.
-    nango_proxy_request: (input) => (["GET", "HEAD"].includes(String(input.method ?? "GET").toUpperCase()) ? "read" : "write"),
+    // GET only (the executor refuses any other method). Chat bots with a READONLY
+    // scope still don't get it (chat/tool-filter.ts): some provider GETs change data.
+    nango_proxy_read: "read",
+    // Confirm-class: the user says yes before anything changes.
+    nango_proxy_write: "write",
   },
   egress: {},
 };

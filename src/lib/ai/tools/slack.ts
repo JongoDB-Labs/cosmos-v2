@@ -55,6 +55,9 @@ export const slackTools: ToolDefinition[] = [
   },
   {
     name: "slack_post_message",
+    // Posts outside Cosmos: the user confirms each message.
+    confirm: true,
+    confirmSingleAction: true,
     description:
       "Post a message to a Slack channel (the one write tool). Requires a channel id and the message text. Returns the posted message's id (ts) and channel id. channel defaults to the integration's configured default channel when omitted.",
     input_schema: {

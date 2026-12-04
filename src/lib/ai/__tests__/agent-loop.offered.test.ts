@@ -23,7 +23,7 @@ import { stubAuth } from "@/lib/testing/tool-auth";
 const PERMISSIVE = { allowedTools: null, deniedTools: [], deniedDomains: [], maxResultLimit: null, allowedProjectIds: null };
 const CONNECTOR_WRITES = [
   "send_email", "create_calendar_event", "update_calendar_event", "share_calendar_event", "delete_calendar_event", "create_drive_folder",
-  "jira_create_issue", "slack_post_message", "nango_proxy_request",
+  "jira_create_issue", "slack_post_message", "nango_proxy_write",
 ];
 
 beforeEach(() => {
@@ -50,9 +50,13 @@ const notOfferedAudit = (toolName: string) =>
   expect(logEgressDecision).toHaveBeenCalledWith(expect.objectContaining({ toolName, exposed: false, decidedBy: "tool_not_offered_block", conversationId: "c1" }));
 
 describe("what the model is offered", () => {
-  it("the default catalog still includes the connector tools (unchanged)", async () => {
+  it("the default catalog still includes the connector tools; with no way to ask the user, it drops the outside writes", async () => {
     const { offered } = await run(undefined);
-    for (const t of ["send_email", "github_list_issues", "slack_post_message", "list_projects"]) expect(offered).toContain(t);
+    for (const t of ["create_calendar_event", "github_list_issues", "slack_search_messages", "list_projects"]) expect(offered).toContain(t);
+    // Confirm-class now: offered only to a run with a confirmation channel (this one has none).
+    for (const t of ["send_email", "slack_post_message", "jira_create_issue", "update_calendar_event", "nango_proxy_write"]) {
+      expect(offered).not.toContain(t);
+    }
   });
 
   it("`tools: []` (meeting summarize) offers nothing at all, no connector tool", async () => {

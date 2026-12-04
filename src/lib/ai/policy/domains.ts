@@ -244,10 +244,12 @@ export const TOOL_DOMAIN: Record<string, AgentDomain> = {
   // ── nango (commercial breadth broker) ─────────────────────────────────────────
   nango_list_connections: "nango",
   nango_get_connection: "nango",
-  nango_proxy_request: "nango",
+  nango_proxy_read: "nango",
+  nango_proxy_write: "nango",
 
   // ── utility ──────────────────────────────────────────────────────────────────
   fetch_url: "utility",
+  fetch_found_url: "utility",
   process_transcript: "utility",
 };
 

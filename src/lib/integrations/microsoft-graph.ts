@@ -232,6 +232,29 @@ export async function getGraphToken(
   return { accessToken: token, graphBaseUrl, cloud: access.cloud };
 }
 
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The org's real Entra tenant id: the `tid` claim of the app token Entra just
+ * issued (over TLS, to us), never the credential's `tenantId` text, which an admin
+ * may have typed as a domain name. Null when there is no token or no GUID claim.
+ */
+export async function graphTenantId(
+  orgId: string,
+  opts: { fetchImpl?: FetchLike } = {},
+): Promise<string | null> {
+  const tok = await getGraphToken(orgId, opts);
+  if ("error" in tok) return null;
+  const payload = tok.accessToken.split(".")[1];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { tid?: unknown };
+    return typeof claims.tid === "string" && GUID.test(claims.tid) ? claims.tid.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A successful Graph response payload, or a graceful, token-free error. */
 export type GraphFetchResult =
   | { ok: true; data: unknown }

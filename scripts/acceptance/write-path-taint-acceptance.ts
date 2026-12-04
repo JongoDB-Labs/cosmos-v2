@@ -39,6 +39,11 @@ import { loadMemberAuthContext } from "../../src/lib/rbac/effective-permissions"
 import { prisma } from "../../src/lib/db/client";
 import type { ClassificationLevel } from "@prisma/client";
 
+/** A handle's scope for this acceptance run: the conversation, plus a fixed user and org. */
+const ACC_USER = "00000000-0000-0000-0000-00000000acc1";
+const ACC_ORG = "00000000-0000-0000-0000-00000000acc2";
+const scope = (conversationId: string) => ({ conversationId, userId: ACC_USER, orgId: ACC_ORG });
+
 // UNMARKED CUI: real controlled content with NO "CUI//" marking token, so it is the
 // CEILING/taint check — not the marking-DLP detector — that contains it.
 const CUI_VALUE = "Sentinel program kill-chain timeline 2026 — sensor fusion exfil path";
@@ -94,7 +99,7 @@ async function main() {
   check("SEED: project U effective ceiling = UNCLASSIFIED (DB-backed)", ceilU === "UNCLASSIFIED", `got=${ceilU}`);
 
   // ── MINT a CUI handle for a withheld project-P title (sealed at rest in the vault) ──
-  const token = await mintHandle(conv, CUI_VALUE, { entityType: "work_item", fieldName: "title" }, "CUI");
+  const token = await mintHandle(scope(conv), CUI_VALUE, { entityType: "work_item", fieldName: "title" }, "CUI");
   check("MINT: an h:… token was minted (not the CUI value)", /^h:[A-Za-z0-9_-]{24}$/.test(token) && token !== CUI_VALUE, `token=${token}`);
   const row = await prisma.egressHandle.findUnique({ where: { token } });
   check("MINT: sealed egress_handles row exists; value_enc is a vault envelope (no plaintext CUI)",
@@ -104,7 +109,7 @@ async function main() {
   // BLOCK — resolve the CUI handle into a write targeting UNCLASSIFIED project U.
   // ════════════════════════════════════════════════════════════════════════════════
   const blockArgs = { projectId: projectU.id, title: token };
-  const { resolved: blockResolved, count: blockCount, maxCeiling: blockMax } = await resolveHandlesDeep(blockArgs, conv);
+  const { resolved: blockResolved, count: blockCount, maxCeiling: blockMax } = await resolveHandlesDeep(blockArgs, scope(conv));
   check("BLOCK: the handle resolves in-boundary (count=1, maxCeiling=CUI)", blockCount === 1 && blockMax === "CUI", `count=${blockCount} max=${blockMax}`);
   check("BLOCK: (sanity) the resolved args WOULD carry the real CUI to the executor", (blockResolved as { title: string }).title === CUI_VALUE);
 
@@ -155,7 +160,7 @@ async function main() {
   // ALLOW — resolve the SAME handle into a write targeting CUI-cleared project P.
   // ════════════════════════════════════════════════════════════════════════════════
   const allowArgs = { projectId: projectP.id, title: token, workItemTypeId: wit.id };
-  const { resolved: allowResolved, count: allowCount, maxCeiling: allowMax } = await resolveHandlesDeep(allowArgs, conv);
+  const { resolved: allowResolved, count: allowCount, maxCeiling: allowMax } = await resolveHandlesDeep(allowArgs, scope(conv));
   const allowTarget = await effectiveCeiling(org.id, projectP.id);
   const allowBlocked = isTaintBlocked(allowTarget, allowMax);
   check("ALLOW: taint predicate does NOT fire (target CUI >= resolved CUI)", allowBlocked === false, `target=${allowTarget} resolved=${allowMax}`);

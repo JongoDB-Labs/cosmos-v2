@@ -23,11 +23,17 @@ const EXPECTED = [
   "delete_objective",
   "delete_saved_view",
   "delete_work_item",
+  "fetch_found_url",
+  "jira_create_issue",
+  "nango_proxy_write",
   "remove_project_member",
   "remove_team_member",
+  "send_email",
   "share_calendar_event",
   "share_note",
   "share_saved_view",
+  "slack_post_message",
+  "update_calendar_event",
 ];
 
 describe("confirm-class tools are tagged in the registry", () => {

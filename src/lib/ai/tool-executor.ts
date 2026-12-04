@@ -439,7 +439,9 @@ async function dispatchTool(
       return createInterval(input, ctx);
 
     case "fetch_url":
-      return fetchUrl(input, ctx);
+      return fetchUrl(input, ctx, { userTypedOnly: true });
+    case "fetch_found_url":
+      return fetchUrl(input, ctx, { userTypedOnly: false });
 
     case "semantic_search":
       return semanticSearch(input, ctx);
@@ -742,8 +744,8 @@ const ASSISTANT_AUDIT_ACTIONS: Record<string, { action: string; entity: string }
   create_drive_folder: { action: "assistant.drive_folder.created", entity: "drive_folder" },
   jira_create_issue: { action: "assistant.jira_issue.created", entity: "jira_issue" },
   slack_post_message: { action: "assistant.slack_message.posted", entity: "slack_message" },
-  // Audited only when it writes (any method but GET/HEAD); see auditAssistantToolUse.
-  nango_proxy_request: { action: "assistant.nango_request.sent", entity: "nango_request" },
+  // Same action name the old single proxy tool used, so past and new rows line up.
+  nango_proxy_write: { action: "assistant.nango_request.sent", entity: "nango_request" },
 };
 
 /** Best-effort entity-id extraction from a tool result of unknown shape. */

@@ -57,6 +57,12 @@ export interface ToolDefinition {
    */
   confirmTargets?: readonly string[];
   /**
+   * For a confirm-class tool that acts on no stored item (sending an email,
+   * posting a message, fetching a link): the preview is one action, bound to
+   * the exact arguments, instead of a count of target ids.
+   */
+  confirmSingleAction?: boolean;
+  /**
    * JSON Schema describing the tool's parameters.
    * Named `input_schema` to mirror Anthropic's native tool_use shape — the
    * Claude CLI text protocol does not care about the field name, but other

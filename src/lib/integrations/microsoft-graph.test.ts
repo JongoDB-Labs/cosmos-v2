@@ -21,6 +21,7 @@ vi.mock("@/lib/db/client", () => ({ prisma }));
 import {
   getGraphToken,
   graphFetch,
+  graphTenantId,
   _resetGraphTokenCache,
 } from "./microsoft-graph";
 
@@ -238,5 +239,25 @@ describe("secret / token never leak into returned values", () => {
     const fetchImpl = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
     const res = (await getGraphToken(ORG, { fetchImpl })) as { error?: string };
     expect(res.error).toContain("ECONNREFUSED");
+  });
+});
+
+describe("graphTenantId: the tenant comes from the app token, not the stored text", () => {
+  const jwt = (claims: Record<string, unknown>) =>
+    `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
+
+  it("returns the token's tid (lowercased) even when the credential's tenantId is a domain name", async () => {
+    getOrgCredential.mockResolvedValue({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, tenantId: "acme.onmicrosoft.com" });
+    const fetchImpl = mockFetch({ tokenBody: { access_token: jwt({ tid: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE" }), expires_in: 3600 } });
+    expect(await graphTenantId(ORG, { fetchImpl })).toBe("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+  });
+
+  it("returns null for a token without a GUID tid, or no token", async () => {
+    expect(await graphTenantId(ORG, { fetchImpl: mockFetch({ tokenBody: { access_token: jwt({ tid: "acme.com" }), expires_in: 3600 } }) })).toBeNull();
+    _resetGraphTokenCache();
+    expect(await graphTenantId(ORG, { fetchImpl: mockFetch({ tokenBody: { access_token: "opaque", expires_in: 3600 } }) })).toBeNull();
+    _resetGraphTokenCache();
+    getOrgCredential.mockResolvedValue(null);
+    expect(await graphTenantId(ORG, { fetchImpl: mockFetch({}) })).toBeNull();
   });
 });

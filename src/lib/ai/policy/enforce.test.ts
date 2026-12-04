@@ -152,3 +152,26 @@ describe("checkAgentPolicy — axis ordering (deny beats clamp)", () => {
     expect(d.action).toBe("deny");
   });
 });
+
+describe("checkAgentPolicy — a rule naming a replaced tool covers its replacements", () => {
+  it("denying nango_proxy_request denies both Nango proxy tools; denying fetch_url denies fetch_found_url", () => {
+    const p = policy({ deniedTools: ["nango_proxy_request", "fetch_url"] });
+    for (const t of ["nango_proxy_read", "nango_proxy_write", "fetch_url", "fetch_found_url"]) {
+      expect(checkAgentPolicy(p, t, {}).action, t).toBe("deny");
+    }
+    expect(checkAgentPolicy(p, "nango_list_connections", {}).action).toBe("allow");
+  });
+
+  it("an allowlist naming the old tool allows its replacements, and nothing else", () => {
+    const p = policy({ allowedTools: ["nango_proxy_request", "fetch_url"] });
+    for (const t of ["nango_proxy_read", "nango_proxy_write", "fetch_url", "fetch_found_url"]) {
+      expect(checkAgentPolicy(p, t, {}).action, t).toBe("allow");
+    }
+    expect(checkAgentPolicy(p, "send_email", {}).action).toBe("deny");
+  });
+
+  it("a domain rule still covers the new tools", () => {
+    expect(checkAgentPolicy(policy({ deniedDomains: ["nango"] }), "nango_proxy_write", {}).action).toBe("deny");
+    expect(checkAgentPolicy(policy({ deniedDomains: ["nango"] }), "nango_proxy_read", {}).action).toBe("deny");
+  });
+});

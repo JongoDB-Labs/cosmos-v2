@@ -234,6 +234,7 @@ model Organization {
   invitations            Invitation[]
   accountRequests        AccountRequest[]
   apiKeys                ApiKey[]
+  egressHandles          EgressHandle[]
   projects               Project[]
   clients                Client[]
   teams                  Team[]
@@ -826,6 +827,12 @@ model AuditChainCheckpoint {
 model EgressHandle {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   conversationId String   @map("conversation_id")
+  /// The user and org whose run minted the handle. It resolves only for the same
+  /// conversation, user and org. Null on rows minted before these were recorded:
+  /// such a row never resolves (fail closed).
+  userId         String?  @map("user_id") @db.Uuid
+  orgId          String?  @map("org_id") @db.Uuid
+  org            Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
   token          String   @unique
   /// vault-sealed CUI value (v2.<kid>.<iv>.<tag>.<ct>) — NEVER plaintext.
   valueEnc       String   @map("value_enc")

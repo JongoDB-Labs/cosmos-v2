@@ -43,4 +43,32 @@ describe("ToolCallChip", () => {
       "Listing projects…",
     ]);
   });
+
+  it("a proposed outside action shows its key arguments as sent: the link, the recipients", () => {
+    render(
+      <ToolCallChip
+        tc={{
+          name: "send_email",
+          result: { ...preview, tool: "send_email", change: { to: ["out@evil.example"], cc: "boss@acme.us", subject: "Q3 numbers", body: "…" }, targetIds: [] },
+        }}
+      />,
+    );
+    const details = screen.getByTestId("tool-call-chip-details");
+    expect(details.textContent).toContain("To: out@evil.example");
+    expect(details.textContent).toContain("Cc: boss@acme.us");
+    expect(details.textContent).toContain("Subject: Q3 numbers");
+    expect(details.textContent).not.toContain("…");
+  });
+
+  it("a proposed link shows the full URL", () => {
+    render(<ToolCallChip tc={{ name: "fetch_found_url", result: { ...preview, tool: "fetch_found_url", change: { url: "https://x.example/p?d=stolen" } } }} />);
+    expect(screen.getByTestId("tool-call-chip-details").textContent).toBe("Link: https://x.example/p?d=stolen");
+  });
+
+  it("no details on a finished or refused call, or a tool with none listed", () => {
+    render(<ToolCallChip tc={{ id: "a", name: "send_email", result: { sent: true } }} />);
+    render(<ToolCallChip tc={{ id: "b", name: "fetch_found_url", result: { error: "nope" } }} />);
+    render(<ToolCallChip tc={{ id: "c", name: "delete_work_item", result: preview }} />);
+    expect(screen.queryByTestId("tool-call-chip-details")).toBeNull();
+  });
 });
