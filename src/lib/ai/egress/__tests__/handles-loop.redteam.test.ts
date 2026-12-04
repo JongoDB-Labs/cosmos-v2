@@ -544,3 +544,31 @@ describe("red-team: C1 cross-turn ceiling-divergence exfiltration", () => {
     expect(JSON.stringify(resolves[0])).not.toContain("Sentinel");
   });
 });
+
+describe("red-team: a shared conversation id doesn't share handles across users", () => {
+  it("user B's run in the same channel passes user A's token to create_note: the executor gets the token, not the value", async () => {
+    // Run 1, user A, conversation chan-1 (a chat channel's id): list → mint.
+    callModel
+      .mockResolvedValueOnce({ text: "", toolUses: [{ id: "a1", name: "list_work_items", input: {} }], stopReason: "tool_use" })
+      .mockResolvedValueOnce({ text: "done", toolUses: [], stopReason: "end_turn" });
+    executeTool.mockImplementation(async (name: string, input: Record<string, unknown>) => {
+      if (name === "list_work_items") return WORK_ITEM_LIST;
+      if (name === "create_note") return { created: true, id: "n9", title: input.title, content: input.content, visibility: "PRIVATE" };
+      return {};
+    });
+    const { runAgentLoop } = await import("@/lib/ai/agent-loop");
+    await runAgentLoop(loopOpts("chan-1", { userId: "u-a", auth: stubAuth("org-rt", "u-a") }));
+    const token = [...store.keys()].find((t) => store.get(t)?.conversationId === "chan-1")!;
+    expect(extractToken(token ?? "")).toBe(token);
+
+    // Run 2, user B, SAME conversation id: the token shows up (say, in a posted bot reply).
+    callModel
+      .mockResolvedValueOnce({ text: "", toolUses: [{ id: "b1", name: "create_note", input: { title: "From B", content: token } }], stopReason: "tool_use" })
+      .mockResolvedValueOnce({ text: "done", toolUses: [], stopReason: "end_turn" });
+    await runAgentLoop(loopOpts("chan-1", { userId: "u-b", auth: stubAuth("org-rt", "u-b") }));
+
+    const createCall = executeTool.mock.calls.find((c) => c[0] === "create_note")!;
+    expect((createCall[1] as { content: string }).content).toBe(token);
+    expect(JSON.stringify(createCall[1])).not.toContain("Sentinel");
+  });
+});

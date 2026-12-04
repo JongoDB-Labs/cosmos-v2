@@ -2,7 +2,7 @@
 
 import { Hourglass, Loader2, Wrench, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { toolCallOutcome, type ToolCallLike } from "@/lib/assistant/tool-status";
+import { proposalDetails, toolCallOutcome, type ToolCallLike } from "@/lib/assistant/tool-status";
 
 // Friendly badges for known tools; falls back to `Running ${name}` for
 // anything not listed. Keep verbs in the present-progressive — these labels
@@ -94,13 +94,16 @@ export function ToolCallChip({ tc }: { tc: ToolCallLike }) {
           ? `Not done: ${toolPhrase(tc.name)}`
           : pastTenseLabel(tc.name);
   const Icon = outcome === "running" ? Loader2 : outcome === "proposed" ? Hourglass : outcome === "refused" ? X : Wrench;
+  // A proposed outside action shows its key arguments as sent (the address, the
+  // recipients), so the user judges the real call, not the model's account of it.
+  const details = proposalDetails(tc);
   return (
     <span
       data-testid="tool-call-chip"
       data-outcome={outcome}
       title={outcome === "proposed" ? "Nothing has changed yet. This is waiting for your yes." : undefined}
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]",
+        "inline-flex flex-wrap items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]",
         outcome === "running"
           ? "border-primary/30 bg-primary/10 text-primary"
           : outcome === "proposed"
@@ -110,6 +113,15 @@ export function ToolCallChip({ tc }: { tc: ToolCallLike }) {
     >
       <Icon className={cn("size-3", outcome === "running" && "animate-spin")} aria-hidden />
       {label}
+      {details.length > 0 && (
+        <span data-testid="tool-call-chip-details" className="basis-full break-all text-muted-foreground">
+          {details.map(([k, v]) => (
+            <span key={k} className="block">
+              {k}: {v}
+            </span>
+          ))}
+        </span>
+      )}
     </span>
   );
 }

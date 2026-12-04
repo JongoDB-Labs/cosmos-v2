@@ -65,6 +65,18 @@ export function isHandle(s: unknown): s is string {
   );
 }
 
+/**
+ * Who a handle belongs to: the conversation, user and org that minted it. A handle
+ * resolves only for that same triple. The conversation alone doesn't say whose value
+ * it is: every chat-bot run in a channel uses the channel id as its conversation id,
+ * whoever invoked it.
+ */
+export interface HandleScope {
+  conversationId: string;
+  userId: string;
+  orgId: string;
+}
+
 /** Generate a fresh unguessable token `h:<base64url(18 random bytes)>`. */
 function newToken(): string {
   return HANDLE_PREFIX + crypto.randomBytes(TOKEN_BYTES).toString("base64url");
@@ -86,7 +98,7 @@ function newToken(): string {
  * reports a unique violation we retry once with a fresh token.
  */
 export async function mintHandle(
-  conversationId: string,
+  scope: HandleScope,
   value: string,
   meta: HandleMeta,
   ceiling: ClassificationLevel,
@@ -97,7 +109,9 @@ export async function mintHandle(
     try {
       await prisma.egressHandle.create({
         data: {
-          conversationId,
+          conversationId: scope.conversationId,
+          userId: scope.userId,
+          orgId: scope.orgId,
           token,
           valueEnc,
           entityType: meta.entityType,
@@ -129,8 +143,9 @@ export interface ResolvedHandle {
  * Returns null (not the value) when:
  *   - the token shape is invalid, OR
  *   - no row matches the token, OR
- *   - the row's conversationId !== the caller's conversationId (SCOPE CHECK — the
- *     cross-conversation / cross-tenant boundary), OR
+ *   - the row's conversation, user or org differs from the caller's (SCOPE CHECK —
+ *     the cross-conversation / cross-user / cross-tenant boundary; a row minted
+ *     before user and org were recorded has neither and never resolves), OR
  *   - the sealed value fails to open (tamper / retired key → fail closed).
  *
  * On success returns `{ value, ceiling }` where `ceiling` is the mint-time
@@ -142,14 +157,16 @@ export interface ResolvedHandle {
  * check is constant w.r.t. which conversation asked.
  */
 export async function resolveHandle(
-  conversationId: string,
+  scope: HandleScope,
   token: string,
 ): Promise<ResolvedHandle | null> {
   if (!isHandle(token)) return null;
   const row = await prisma.egressHandle.findUnique({ where: { token } });
   if (!row) return null;
-  // SCOPE CHECK: the handle only resolves inside the conversation it was minted in.
-  if (row.conversationId !== conversationId) return null;
+  // SCOPE CHECK: the handle only resolves for the conversation, user and org that minted it.
+  if (row.conversationId !== scope.conversationId) return null;
+  if (!row.userId || row.userId !== scope.userId) return null;
+  if (!row.orgId || row.orgId !== scope.orgId) return null;
   try {
     const value = openSecret(row.valueEnc);
     return { value, ceiling: (row.ceiling as ClassificationLevel | null) ?? null };
@@ -170,6 +187,23 @@ function maxCeilingOf(
 }
 
 /**
+ * Does `input` carry a handle anywhere a resolve would look (the same walk and
+ * depth as `resolveHandlesDeep`)? Shape only: no lookup.
+ */
+export function containsHandle(input: unknown): boolean {
+  function walk(node: unknown, depth: number): boolean {
+    if (depth > MAX_RESOLVE_DEPTH) return false;
+    if (typeof node === "string") return isHandle(node);
+    if (Array.isArray(node)) return node.some((v) => walk(v, depth + 1));
+    if (node !== null && typeof node === "object") {
+      return Object.values(node as Record<string, unknown>).some((v) => walk(v, depth + 1));
+    }
+    return false;
+  }
+  return walk(input, 0);
+}
+
+/**
  * Deep-walk tool-call args and substitute every string that is BOTH handle-shaped
  * AND resolves (in this conversation) with its real value. Whole-string match only
  * (a handle embedded inside a larger string is left untouched — no partial
@@ -186,7 +220,7 @@ function maxCeilingOf(
  */
 export async function resolveHandlesDeep(
   input: unknown,
-  conversationId: string,
+  scope: HandleScope,
 ): Promise<{ resolved: unknown; count: number; maxCeiling: ClassificationLevel | null }> {
   let count = 0;
   let maxCeiling: ClassificationLevel | null = null;
@@ -196,7 +230,7 @@ export async function resolveHandlesDeep(
 
     if (typeof node === "string") {
       if (!isHandle(node)) return node; // not a token → leave it (exact whole-string match)
-      const real = await resolveHandle(conversationId, node);
+      const real = await resolveHandle(scope, node);
       if (real === null) return node; // wrong conversation / fabricated / unopenable → pass through
       count++;
       maxCeiling = maxCeilingOf(maxCeiling, real.ceiling); // C1: track the highest mint ceiling

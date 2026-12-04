@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 
 // In-memory prisma double keyed by token (mirrors @@unique([token])).
 const { store, prisma } = vi.hoisted(() => {
-  const store = new Map<string, { conversationId: string; token: string; valueEnc: string; entityType: string; fieldName: string; ceiling?: string | null }>();
+  const store = new Map<string, { conversationId: string; userId?: string | null; orgId?: string | null; token: string; valueEnc: string; entityType: string; fieldName: string; ceiling?: string | null }>();
   return {
     store,
     prisma: {
@@ -53,8 +53,11 @@ beforeEach(() => {
 
 import { isHandle, mintHandle, resolveHandle, resolveHandlesDeep } from "./handles";
 
-const CONV_A = "conv-aaaa";
-const CONV_B = "conv-bbbb";
+const ORG = "00000000-0000-0000-0000-0000000000aa";
+const USER_A = "00000000-0000-0000-0000-0000000000a1";
+// A handle's scope: the conversation, user and org that minted it.
+const CONV_A = { conversationId: "conv-aaaa", userId: USER_A, orgId: ORG };
+const CONV_B = { conversationId: "conv-bbbb", userId: USER_A, orgId: ORG };
 
 describe("isHandle", () => {
   it("recognizes a real minted token shape h:<24 base64url chars>", () => {
@@ -199,5 +202,37 @@ describe("resolveHandlesDeep", () => {
     for (let i = 0; i < 8; i++) node = { next: node };
     const { count } = await resolveHandlesDeep(node, CONV_A);
     expect(count).toBe(0);
+  });
+});
+
+describe("a handle resolves only for the user and org that minted it", () => {
+  const CUI = "CUI//SP scoped value";
+  const USER_B = "00000000-0000-0000-0000-0000000000b2";
+  const OTHER_ORG = "00000000-0000-0000-0000-0000000000ff";
+
+  it("another user in the SAME conversation (a shared chat channel) gets null", async () => {
+    const token = await mintHandle(CONV_A, CUI, { entityType: "work_item", fieldName: "title" }, "CUI");
+    expect(await resolveHandle({ ...CONV_A, userId: USER_B }, token)).toBeNull();
+    const deep = await resolveHandlesDeep({ content: token }, { ...CONV_A, userId: USER_B });
+    expect(deep.count).toBe(0);
+    expect(deep.resolved).toEqual({ content: token }); // the literal token, never the value
+    expect((await resolveHandle(CONV_A, token))?.value).toBe(CUI); // the minter still can
+  });
+
+  it("the same user in another org gets null", async () => {
+    const token = await mintHandle(CONV_A, CUI, { entityType: "work_item", fieldName: "title" }, "CUI");
+    expect(await resolveHandle({ ...CONV_A, orgId: OTHER_ORG }, token)).toBeNull();
+  });
+
+  it("the row records the minter's user and org", async () => {
+    const token = await mintHandle(CONV_A, CUI, { entityType: "note", fieldName: "content" }, "CUI");
+    expect(store.get(token)).toMatchObject({ conversationId: "conv-aaaa", userId: USER_A, orgId: ORG });
+  });
+
+  it("a row from before the migration (no user or org) never resolves", async () => {
+    const token = await mintHandle(CONV_A, CUI, { entityType: "note", fieldName: "content" }, "CUI");
+    const row = store.get(token)!;
+    store.set(token, { ...row, userId: null, orgId: null } as typeof row);
+    expect(await resolveHandle(CONV_A, token)).toBeNull();
   });
 });

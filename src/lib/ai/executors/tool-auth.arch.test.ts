@@ -70,6 +70,9 @@ const EXEMPT: Record<string, string> = {
   fetch_url:
     "Fetches an EXTERNAL url and returns its text. Touches no tenant data; its " +
     "own risk is SSRF, handled by `webhookUrlSchema`, not by RBAC.",
+  fetch_found_url:
+    "Same executor as fetch_url, for a link the user didn't type; confirm-class, " +
+    "so the user approves the exact URL first. Touches no tenant data.",
 };
 
 /**

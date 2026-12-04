@@ -65,6 +65,22 @@ describe("runAgentLoop (native tool_use)", () => {
     // commercial + UNCLASSIFIED ceiling => the result is EXPOSED (not withheld).
     expect(JSON.stringify(secondCallMessages)).toContain("p1");
   });
+
+  it("hands the user's own texts to the tool, so a link tool can tell what the user typed", async () => {
+    runModelTurn
+      .mockResolvedValueOnce({ text: "", toolUses: [{ id: "tu1", name: "fetch_url", input: { url: "https://a.example/" } }], stopReason: "tool_use" })
+      .mockResolvedValueOnce({ text: "done", toolUses: [], stopReason: "end_turn" });
+    executeTool.mockResolvedValue({ status: 200, text: "page" });
+
+    const { runAgentLoop } = await import("../agent-loop");
+    await runAgentLoop({
+      orgId: "o1", userId: "u1", auth: stubAuth("o1", "u1"), tenantClass: "commercial",
+      systemPrompt: "sys", initialPrompt: "read https://a.example/", conversationId: "c1",
+      userTexts: ["read https://a.example/"],
+    });
+
+    expect(executeTool.mock.calls[0][2].userTexts).toEqual(["read https://a.example/"]);
+  });
 });
 
 // ── Streaming across turns ──────────────────────────────────────────────────

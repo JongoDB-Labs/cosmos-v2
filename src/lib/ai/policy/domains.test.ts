@@ -30,7 +30,8 @@ describe("domainForTool", () => {
     expect(domainForTool("query_finance")).toBe("finance");
     expect(domainForTool("create_work_item")).toBe("work_items");
     expect(domainForTool("send_email")).toBe("google");
-    expect(domainForTool("nango_proxy_request")).toBe("nango");
+    expect(domainForTool("nango_proxy_read")).toBe("nango");
+    expect(domainForTool("nango_proxy_write")).toBe("nango");
   });
 
   it("an UNKNOWN tool falls back to the DEFAULT domain (NOT auto-denied)", () => {

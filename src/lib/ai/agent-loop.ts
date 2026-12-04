@@ -10,11 +10,19 @@ import { projectRoster } from "./project-roster";
 import { pageContextBlock, NOTHING_ACCEPTED, type PageContextInput, type PageContextAccepted } from "./page-context";
 import { isConfirmClass } from "./confirm-class";
 import { confirmationChannel, confirmationGate, pendingConfirmationsBlock, withConfirmationArg, withoutToken } from "./confirmation";
-import { runModelTurn, toModelTools, projectForModel, projectResult, entityTypeForTool, augmentWithHandles, resolveHandlesDeep, sha256Hex, logEgressDecision, type ModelMessage } from "./egress";
+import { runModelTurn, toModelTools, projectForModel, projectResult, entityTypeForTool, augmentWithHandles, resolveHandlesDeep, containsHandle, sha256Hex, logEgressDecision, type ModelMessage } from "./egress";
 import type { TenantClass } from "./egress";
 import { conservativeCeiling, effectiveCeiling, maxByRank, rankOf } from "@/lib/classification/effective";
 import type { ClassificationLevel } from "@prisma/client";
 import type { AuthContext } from "@/lib/rbac/check";
+
+/** Native tools that send their arguments outside Cosmos. */
+const OUTSIDE_NATIVE_TOOLS: ReadonlySet<string> = new Set(["fetch_url", "fetch_found_url"]);
+/** The answer to a call that would carry a withheld value out of Cosmos. Names no value. */
+const HANDLE_OUT_REFUSAL = {
+  error:
+    "blocked: this call carries a withheld value, and withheld values can't be sent outside Cosmos. Nothing was sent. Tell the user it can't be sent from chat.",
+} as const;
 
 /**
  * Opaque-handle resolver feature flag (default ON). When `EGRESS_HANDLES_ENABLED`
@@ -86,6 +94,13 @@ export interface RunAgentLoopOptions {
   conversationId: string;
   systemPrompt: string;
   initialPrompt: string;
+  /**
+   * The user's own words this run: their messages in this conversation (assistant
+   * route) or the invoker's prompt (bots). NEVER `initialPrompt` in the assistant
+   * route, which holds the rendered history with assistant replies. `fetch_url`
+   * opens only a link that appears here; absent, it opens none.
+   */
+  userTexts?: readonly string[];
   model?: string;
   tools?: ToolDefinition[];
   maxIterations?: number;
@@ -186,6 +201,14 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
     offeredTools.filter(isConfirmClass).map((t) => [t.name, t.confirmTargets]),
   );
   const confirmClass: ReadonlySet<string> = new Set(confirmTargets.keys());
+  // Tools that send what they are given outside Cosmos (see the handle check below).
+  // Handles minted or resolved in this run belong to this conversation, user and org.
+  const handleScope = { conversationId: opts.conversationId, userId: opts.userId, orgId: opts.orgId };
+  const sendsOutside = (name: string) => allConnectorNames.has(name) || OUTSIDE_NATIVE_TOOLS.has(name);
+  // Confirm-class tools that act on no stored item: one action bound to its arguments.
+  const singleAction: ReadonlySet<string> = new Set(
+    offeredTools.filter((t) => isConfirmClass(t) && t.confirmSingleAction === true).map((t) => t.name),
+  );
   const tools = toModelTools(offeredTools);
   // What the model was offered: the only names this run will execute.
   const offered: ReadonlySet<string> = new Set(offeredTools.map((t) => t.name));
@@ -313,6 +336,23 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
         toolCalls.push({ id: u.id, name: u.name, arguments: u.input, result: notOffered });
         continue;
       }
+      // ── NO HANDLES OUT OF COSMOS ─────────────────────────────────────────────
+      // A tool that sends data outside Cosmos (every connector tool, and the link
+      // fetchers) never gets a handle resolved into its args: that would carry a
+      // withheld value out, which the model never saw. Checked before resolving,
+      // whatever the target's ceiling (in a gov org with no classification rows a
+      // handle is UNCLASSIFIED, so the taint check below would let it through).
+      if (sendsOutside(u.name) && containsHandle(u.input)) {
+        logEgressDecision({
+          conversationId: opts.conversationId, turn, valueKind: "tool_args",
+          toolName: u.name, exposed: false, withheldCount: 1,
+          contentHash: sha256Hex(JSON.stringify(u.input)), decidedBy: "handle_taint_block",
+          tenantClass: opts.tenantClass, mode: "enforced",
+        });
+        toolResultBlocks.push({ type: "tool_result" as const, tool_use_id: u.id, content: JSON.stringify(HANDLE_OUT_REFUSAL) });
+        toolCalls.push({ id: u.id, name: u.name, arguments: u.input, result: HANDLE_OUT_REFUSAL });
+        continue;
+      }
       // ── RESOLVE handles in the tool args BEFORE execution (in-boundary) ──
       // The model may carry an opaque handle (a token minted for a previously
       // withheld CUI field) into a later tool call. Resolve every whole-string,
@@ -335,7 +375,7 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
       // lower per-turn ceiling (e.g. a no-projectId turn re-gating at the org ceiling).
       let resolvedMaxCeiling: ClassificationLevel | null = null;
       if (flagOn) {
-        const r = await resolveHandlesDeep(u.input, opts.conversationId);
+        const r = await resolveHandlesDeep(u.input, handleScope);
         execInput = r.resolved as Record<string, unknown>;
         resolvedCount = r.count;
         resolvedMaxCeiling = r.maxCeiling;
@@ -453,6 +493,7 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
           channel, orgId: opts.orgId, userId: opts.userId, toolName: u.name, args: u.input, execInput,
           ctx: { orgId: opts.orgId, userId: opts.userId, auth: scopedAuth },
           targets: confirmTargets.get(u.name),
+          singleAction: singleAction.has(u.name),
         });
         if (gate.kind === "notice") {
           // Written by the confirmation step from the model's own arguments, ids and
@@ -479,6 +520,7 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
         // context so it binds tools that never name a project. Identical to `opts.auth`
         // for an org with no allowlist set.
         auth: scopedAuth,
+        userTexts: opts.userTexts,
         offered,
         tenantClass: opts.tenantClass,
         conversationId: opts.conversationId,
@@ -550,7 +592,7 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
         // Bind THIS result's (possibly handle-raised) ceiling to any handle minted on
         // the withheld structural view, so a downstream resolve of one of these tokens
         // re-gates at ≥ this ceiling too (C1 binding propagates transitively).
-        const aug = await augmentWithHandles(modelView, output, entityType, opts.conversationId, ceiling);
+        const aug = await augmentWithHandles(modelView, output, entityType, handleScope, ceiling);
         modelView = aug.modelView;
         if (aug.minted > 0) {
           // AC-4: record that N withheld CUI fields were minted as opaque handles.

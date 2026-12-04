@@ -16,6 +16,9 @@ export const googleTools: ToolDefinition[] = [
   // ── Gmail ──────────────────────────────────────────────────────────────
   {
     name: "send_email",
+    // Sends outside Cosmos: the user confirms each email (one action, bound to its exact arguments).
+    confirm: true,
+    confirmSingleAction: true,
     description:
       "Send an email via the current user's Gmail mailbox. Supports plain text body, CC/BCC, and threaded replies. The user's Gmail signature is appended automatically when available.",
     input_schema: {
@@ -143,6 +146,9 @@ export const googleTools: ToolDefinition[] = [
   },
   {
     name: "update_calendar_event",
+    // Google emails the event's attendees the new details: the user confirms first.
+    confirm: true,
+    confirmTargets: ["eventId"],
     description:
       "Update an existing Google Calendar event. Only the fields you pass are changed. " +
       "attendees can only take people off (pass the people to keep): to invite anyone new, use share_calendar_event, which asks the user first.",

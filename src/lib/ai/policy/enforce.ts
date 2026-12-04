@@ -36,6 +36,23 @@ export interface AgentPolicyDecision {
   clampedArgs?: Record<string, unknown>;
 }
 
+/**
+ * Tools that replaced an older tool. A stored rule naming the old tool keeps
+ * covering what replaced it, in both lists: denying `fetch_url` still denies any
+ * link fetch, and allowing it still allows them.
+ */
+const REPLACED_BY: Readonly<Record<string, string>> = {
+  nango_proxy_read: "nango_proxy_request",
+  nango_proxy_write: "nango_proxy_request",
+  fetch_found_url: "fetch_url",
+};
+
+/** Does a stored tool list name this tool, directly or by the tool it replaced? */
+function listNames(list: readonly string[], toolName: string): boolean {
+  const older = REPLACED_BY[toolName];
+  return list.includes(toolName) || (older !== undefined && list.includes(older));
+}
+
 /** The arg keys the maxResultLimit clamp applies to (a tool may use either spelling). */
 const LIMIT_ARG_KEYS = ["limit", "maxResults"] as const;
 
@@ -50,10 +67,10 @@ export function checkAgentPolicy(
 ): AgentPolicyDecision {
   // ── AXIS 1: TOOLS ───────────────────────────────────────────────────────────
   // Denylist wins. Then an allowlist (when set) excludes anything not in it.
-  if (policy.deniedTools.includes(toolName)) {
+  if (listNames(policy.deniedTools, toolName)) {
     return { action: "deny", reason: `tool "${toolName}" is denied by agent policy (tools axis)` };
   }
-  if (policy.allowedTools !== null && !policy.allowedTools.includes(toolName)) {
+  if (policy.allowedTools !== null && !listNames(policy.allowedTools, toolName)) {
     return { action: "deny", reason: `tool "${toolName}" is not in the agent policy allowlist (tools axis)` };
   }
 

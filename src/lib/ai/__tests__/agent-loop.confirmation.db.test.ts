@@ -550,38 +550,42 @@ describe("letting more people see something needs the user's yes", () => {
     await previewYesReplay(shareEvent(id, ["cat@example.com"]), async () => attendeesOf(id).includes("cat@example.com"));
   });
 
-  it("update_calendar_event takes someone off at once, and does not add anyone", async () => {
+  it("update_calendar_event waits for the user's yes (Google emails the attendees), and never adds anyone", async () => {
     const id = event(["ann@example.com", "bea@example.com"]);
-    const conv = await conversation();
+    const update = (input: Record<string, unknown>) => (token?: string): ToolUse => ({
+      name: "update_calendar_event",
+      input: { eventId: id, ...input, ...(token ? { confirmationToken: token } : {}) },
+    });
     calendar.writes.length = 0;
-    const dropped = await run(conv, [[{ name: "update_calendar_event", input: { eventId: id, attendees: ["ann@example.com"] } }]]);
-    expect(dropped.results[0]).toMatchObject({ success: true });
+    // Taking someone off: a preview first, the write only on the yes.
+    await previewYesReplay(update({ attendees: ["ann@example.com"] }), async () => attendeesOf(id).length === 1);
     expect(calendar.writes).toEqual([expect.objectContaining({ op: "update", eventId: id })]);
     expect(attendeesOf(id)).toEqual(["ann@example.com"]);
 
-    // Adding someone, even beside a drop and a rename, is refused whole: nothing is written.
+    // Adding someone, even beside a drop and a rename, is refused whole after the yes: nothing is written.
     calendar.writes.length = 0;
-    const added = await run(conv, [[{
-      name: "update_calendar_event",
-      input: { eventId: id, summary: "Moved", attendees: ["ANN@example.com", "dan@example.com"] },
-    }]]);
+    const conv = await conversation();
+    const add = update({ summary: "Moved", attendees: ["ANN@example.com", "dan@example.com"] });
+    const token = (await run(conv, [[add()]])).results[0].confirmationToken!;
+    await say(conv, "yes");
+    const added = await run(conv, [[add(token)]]);
     expect(added.results[0]).toMatchObject({ nextStep: "share_calendar_event" });
     expect(added.results[0].error).toMatch(/share_calendar_event/);
     expect(calendar.writes).toEqual([]);
     expect(attendeesOf(id)).toEqual(["ann@example.com"]);
     expect(calendar.events.get(id)?.summary).toBe("Planning");
 
-    // Control: the same person in another case is no one new, so this is direct.
-    const recased = await run(conv, [[{ name: "update_calendar_event", input: { eventId: id, summary: "Moved", attendees: ["ANN@example.com"] } }]]);
-    expect(recased.results[0]).toMatchObject({ success: true });
-    expect(calendar.events.get(id)?.summary).toBe("Moved");
+    // Control: the same person in another case is no one new, so after the yes it is written.
+    await previewYesReplay(update({ summary: "Moved", attendees: ["ANN@example.com"] }), async () => calendar.events.get(id)?.summary === "Moved");
   });
 
   it("the sharing tools are not offered where the user can't be asked", async () => {
     const { offered } = await run("00000000-0000-4000-8000-000000000000", [[]]);
     for (const n of ["share_note", "share_calendar_event"]) expect(offered).not.toContain(n);
     // Positive control: the direct tools still are.
-    for (const n of ["create_note", "update_note", "create_calendar_event", "update_calendar_event"]) expect(offered).toContain(n);
+    for (const n of ["create_note", "update_note", "create_calendar_event"]) expect(offered).toContain(n);
+    // Sends outside Cosmos, so confirm-class now: not offered without a way to ask.
+    for (const n of ["update_calendar_event", "send_email", "slack_post_message", "jira_create_issue", "fetch_found_url"]) expect(offered).not.toContain(n);
   });
 });
 

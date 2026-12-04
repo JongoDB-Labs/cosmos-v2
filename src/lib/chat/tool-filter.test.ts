@@ -116,8 +116,10 @@ describe("filterToolsByScope classifies connector tools by their declared access
     for (const w of ["send_email", "create_calendar_event", "delete_calendar_event", "create_drive_folder", "jira_create_issue", "slack_post_message"]) {
       expect(kept).not.toContain(w);
     }
-    // Input-dependent (a proxy whose method decides): never offered to READONLY.
-    expect(kept).not.toContain("nango_proxy_request");
+    // The Nango proxy: never offered to READONLY, the read half included (some
+    // provider GETs change data; it stays out until per-provider allowlists exist).
+    expect(kept).not.toContain("nango_proxy_read");
+    expect(kept).not.toContain("nango_proxy_write");
   });
 });
 

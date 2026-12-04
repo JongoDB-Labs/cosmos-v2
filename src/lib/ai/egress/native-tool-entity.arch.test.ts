@@ -26,8 +26,9 @@ const native = () => cosmosTools.filter((t) => !CONNECTOR.has(t.name));
  * projection to key off. Each must be a tool whose result is not org data.
  */
 const NO_ENTITY = new Set([
-  // Returns the fetched text of an EXTERNAL url — not a tenant entity.
+  // Return the fetched text of an EXTERNAL url — not a tenant entity.
   "fetch_url",
+  "fetch_found_url",
   // A stub returning a fixed sentence.
   "process_transcript",
   // Withheld in full, and it must STAY that way — but not for the reason this

@@ -454,8 +454,8 @@ async function main() {
     // A couple of minted opaque handles (withheld CUI the agent acted on by reference)
     await prisma.egressHandle.createMany({
       data: [
-        { conversationId: conv, token: "h_" + sha("handle1").slice(0, 24), valueEnc: "enc:" + sha("ssp-task-id"), entityType: "work_item", fieldName: "id", ceiling: "CUI" },
-        { conversationId: conv, token: "h_" + sha("handle2").slice(0, 24), valueEnc: "enc:" + sha("control-3.11.2"), entityType: "compliance_control", fieldName: "id", ceiling: "CUI" },
+        { conversationId: conv, userId: jon, orgId, token: "h_" + sha("handle1").slice(0, 24), valueEnc: "enc:" + sha("ssp-task-id"), entityType: "work_item", fieldName: "id", ceiling: "CUI" },
+        { conversationId: conv, userId: jon, orgId, token: "h_" + sha("handle2").slice(0, 24), valueEnc: "enc:" + sha("control-3.11.2"), entityType: "compliance_control", fieldName: "id", ceiling: "CUI" },
       ],
     });
     // Signed chain checkpoints (AU-9/AU-11 tamper-evidence). Read back the

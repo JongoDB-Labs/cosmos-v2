@@ -1,6 +1,6 @@
 // src/lib/ai/egress/projection.ts
 import type { ClassificationLevel } from "@prisma/client";
-import { mintHandle } from "./handles";
+import { mintHandle, type HandleScope } from "./handles";
 import { refusalForModel } from "./refusal";
 import { connectorEgressMaps } from "../connectors";
 
@@ -541,7 +541,7 @@ async function augmentOneEntity(
   source: unknown,
   fields: readonly string[],
   entityType: string,
-  conversationId: string,
+  scope: HandleScope,
   ceiling: ClassificationLevel,
 ): Promise<number> {
   // We can only attach handles to a projected OBJECT entity matched to a source
@@ -556,7 +556,7 @@ async function augmentOneEntity(
     if (typeof v !== "string" || v.length === 0) continue; // present, non-empty STRING only
     // C1: bind the WITHHOLD ceiling to the handle so resolving it later forces the
     // resolving turn's result to re-gate at ≥ this ceiling (mint-ceiling binding).
-    proj[field] = await mintHandle(conversationId, v, { entityType, fieldName: field }, ceiling);
+    proj[field] = await mintHandle(scope, v, { entityType, fieldName: field }, ceiling);
     minted++;
   }
   return minted;
@@ -594,7 +594,7 @@ export async function augmentWithHandles(
   modelView: unknown,
   sourceOutput: unknown,
   entityType: string | undefined,
-  conversationId: string,
+  scope: HandleScope,
   ceiling: ClassificationLevel,
 ): Promise<{ modelView: unknown; minted: number }> {
   if (!entityType) return { modelView, minted: 0 };
@@ -609,7 +609,7 @@ export async function augmentWithHandles(
   if (Array.isArray(modelView)) {
     if (!Array.isArray(sourceOutput)) return { modelView, minted: 0 };
     for (let i = 0; i < modelView.length; i++) {
-      minted += await augmentOneEntity(modelView[i], sourceOutput[i], fields, entityType, conversationId, ceiling);
+      minted += await augmentOneEntity(modelView[i], sourceOutput[i], fields, entityType, scope, ceiling);
     }
     return { modelView, minted };
   }
@@ -626,7 +626,7 @@ export async function augmentWithHandles(
     const srcVal = src[key];
     if (!Array.isArray(srcVal)) continue; // shape changed under us → skip (default-deny)
     for (let i = 0; i < projVal.length; i++) {
-      minted += await augmentOneEntity(projVal[i], srcVal[i], fields, entityType, conversationId, ceiling);
+      minted += await augmentOneEntity(projVal[i], srcVal[i], fields, entityType, scope, ceiling);
     }
   }
   return { modelView, minted };

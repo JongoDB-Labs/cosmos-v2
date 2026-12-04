@@ -45,9 +45,17 @@ const READONLY_EXPLICIT = new Set<string>([
  */
 const READONLY_PREFIXES = ["query_", "list_", "get_", "search_", "read_"];
 
+/**
+ * Connector reads kept from READONLY bots anyway. The Nango read proxy is GET-only,
+ * but some provider APIs change data on a GET; it stays out until the provider
+ * endpoint allowlist exists.
+ */
+const READONLY_EXCLUDED = new Set<string>(["nango_proxy_read"]);
+
 function isReadOnlyTool(name: string): boolean {
-  // A connector tool is classified by its descriptor's declared access, never by
-  // its name (an input-dependent one, like an HTTP proxy, counts as a write here).
+  if (READONLY_EXCLUDED.has(name)) return false;
+  // Otherwise a connector tool is classified by its descriptor's declared access
+  // (an input-dependent one, like an HTTP proxy, counts as a write here).
   const access = connectorToolAccess(name);
   if (access !== undefined) return access === "read";
   if (READONLY_EXPLICIT.has(name)) return true;

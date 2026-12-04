@@ -43,7 +43,7 @@ export const microsoft365Connector: ConnectorDescriptor = {
   availability: "all", // gov-usable (GCC-High via the per-org cloud toggle in microsoft-graph.ts)
   toolDefs: microsoft365Tools,
   execute: (name, input, ctx) =>
-    executeMicrosoft365Tool(name, input, { userId: ctx.userId, orgId: ctx.orgId }),
+    executeMicrosoft365Tool(name, input, { userId: ctx.userId, orgId: ctx.orgId, auth: ctx.auth }),
   access: {
     m365_list_users: "read",
     m365_list_messages: "read",

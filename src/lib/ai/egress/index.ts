@@ -18,7 +18,7 @@ export type { EgressContext, EgressDecision, TenantClass, ValueKind, ModelCreden
 export { isWithheld, NoModelCredentialError, isNoModelCredentialError, NO_MODEL_CREDENTIAL_MESSAGE } from "./types";
 export { projectForModel, sha256Hex } from "./gate";
 export { projectStructural, projectResult, entityTypeForTool, augmentWithHandles, HANDLEABLE_FIELDS } from "./projection";
-export { mintHandle, resolveHandle, resolveHandlesDeep, isHandle } from "./handles";
+export { mintHandle, resolveHandle, resolveHandlesDeep, isHandle, containsHandle, type HandleScope } from "./handles";
 export { logEgressDecision } from "./audit";
 export type { ModelMessage, ModelTool, ModelToolUse, ModelTurnResult } from "./provider";
 
