@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.571.0",
+    date: "2026-12-07",
+    title: "Confirm or cancel the assistant's proposals with a button",
+    highlights: [
+      {
+        kind: "feature",
+        text: "When the assistant proposes an action, you can now confirm or cancel it with a button on the proposal. The proposal shows exactly what will happen, read from what was proposed, not from the assistant's description.",
+      },
+      {
+        kind: "improvement",
+        text: "Emails the assistant sends for you are now plain text, exactly as shown before you confirm, including your signature.",
+      },
+    ],
+  },
+  {
     version: "2.570.0",
     date: "2026-12-04",
     title: "The assistant asks before acting in other apps",
