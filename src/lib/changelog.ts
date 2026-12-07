@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.570.1",
+    date: "2026-12-07",
+    title: "The assistant can read approved HubSpot records",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "When HubSpot is connected through the integration engine, the assistant can read approved HubSpot records such as contacts, companies, deals, tickets and owners. Read-only chat bots can use it too.",
+      },
+    ],
+  },
+  {
     version: "2.570.0",
     date: "2026-12-04",
     title: "The assistant asks before acting in other apps",
