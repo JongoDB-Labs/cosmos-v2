@@ -208,4 +208,16 @@ describe("assistant messages — which texts count as typed by the user", () => 
 
     expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual(["read https://u.example/", "how many projects?"]);
   });
+
+  it("leaves out a Confirm / Cancel button's message: the user didn't type it", async () => {
+    prisma.assistantMessage.findMany.mockResolvedValue([
+      { role: "USER", content: "read https://u.example/", kind: null },
+      { role: "USER", content: "Cancelled: fetch https://b.example/", kind: "decision" },
+    ]);
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+
+    await POST(streamRequest("application/json"), { params });
+
+    expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual(["read https://u.example/", "how many projects?"]);
+  });
 });

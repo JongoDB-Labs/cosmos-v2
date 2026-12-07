@@ -356,6 +356,8 @@ async function dispatchTool(
       offered: ctx.offered,
       // The caller's own auth: dispatch decides the Cosmos permission from it.
       auth: ctx.auth,
+      // What a confirmed preview bound (an email's final text); set only by the confirmation step.
+      confirmedBound: ctx.confirmedBound,
     });
   }
 

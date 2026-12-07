@@ -17,6 +17,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { calendar_v3, docs_v1, drive_v3, gmail_v1, people_v1 } from "googleapis";
+import { emailText, toCrlf } from "../email-text";
 import {
   getCalendarClient,
   getDocsClient,
@@ -29,6 +30,8 @@ interface GoogleToolContext {
   userId: string;
   /** The caller's org — scopes the sealed credential lookup + self-heal. */
   orgId: string;
+  /** What a confirmed preview bound (see `confirmation.ts`); set only by the confirmation step. */
+  confirmedBound?: unknown;
 }
 
 type ToolArgs = Record<string, unknown>;
@@ -78,6 +81,66 @@ function headerValue(v: unknown): string | null {
   return text === null || /[\r\n]/.test(text) ? null : text;
 }
 
+/**
+ * What the preview of a `send_email` resolves and shows, and the send then uses
+ * as is (`confirmedBound`): the final text with the user's Gmail signature as
+ * plain text, and the thread a reply joins. A lookup that fails here leaves that
+ * part out, and the preview shows it left out.
+ */
+export interface BoundEmail {
+  text: string;
+  threadId?: string;
+  inReplyTo?: string;
+}
+
+export function isBoundEmail(v: unknown): v is BoundEmail {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const b = v as Record<string, unknown>;
+  return (
+    typeof b.text === "string" &&
+    (b.threadId === undefined || typeof b.threadId === "string") &&
+    (b.inReplyTo === undefined || typeof b.inReplyTo === "string")
+  );
+}
+
+export async function bindEmail(args: ToolArgs, ctx: GoogleToolContext): Promise<BoundEmail> {
+  const body = String(args.body ?? "");
+  let gmail: gmail_v1.Gmail;
+  try {
+    gmail = await getGmailClient(ctx.userId, ctx.orgId);
+  } catch {
+    return { text: body };
+  }
+  const bound: BoundEmail = { text: emailText(body, await fetchGmailSignature(gmail)) };
+  const replyToMessageId = headerValue(args.replyToMessageId);
+  if (replyToMessageId) {
+    try {
+      const orig = await gmail.users.messages.get({
+        userId: "me",
+        id: replyToMessageId,
+        format: "metadata",
+        metadataHeaders: ["Message-ID"],
+      });
+      const threadId = orig.data.threadId ?? undefined;
+      const origMessageId = (orig.data.payload?.headers || []).find((h) => h.name === "Message-ID")?.value;
+      // Another sender wrote this header: a line break in it would start a new one.
+      const inReplyTo = origMessageId ? headerValue(origMessageId) : null;
+      if (threadId) bound.threadId = threadId;
+      if (inReplyTo) bound.inReplyTo = inReplyTo;
+    } catch {
+      /* not a reply after all: the preview says so */
+    }
+  }
+  return bound;
+}
+
+/**
+ * Send an email as plain text, exactly as the user was shown it. Runs only
+ * after a confirmed preview: the text (signature included) and the thread come
+ * from `ctx.confirmedBound`, which the confirmation step sets from what the
+ * preview showed, never from the model's arguments. Nothing is looked up again
+ * at send time.
+ */
 export async function sendEmail(args: ToolArgs, ctx: GoogleToolContext) {
   return safeRun(async () => {
     const to = headerValue(args.to);
@@ -93,45 +156,34 @@ export async function sendEmail(args: ToolArgs, ctx: GoogleToolContext) {
     if (!to || !subject || !body) {
       return { error: "to, subject, and body are required" };
     }
+    const bound = ctx.confirmedBound;
+    if (!isBoundEmail(bound)) {
+      return { error: "This email needs a confirmed preview. Nothing was sent. Call send_email again without a token for a fresh preview, and ask the user to confirm it." };
+    }
+    const inReplyTo = bound.inReplyTo === undefined ? "" : headerValue(bound.inReplyTo);
+    if (inReplyTo === null) {
+      return { error: "to, cc, bcc, subject and replyToMessageId must be plain text on one line" };
+    }
 
     const gmail = await getGmailClient(ctx.userId, ctx.orgId);
-    const signature = await fetchGmailSignature(gmail);
-    const bodyHtml =
-      body.replace(/\n/g, "<br>") +
-      (signature ? `<br><br>--<br>${signature}` : "");
-
     const headers: string[] = [
       `To: ${to}`,
       `Subject: ${subject}`,
-      "Content-Type: text/html; charset=utf-8",
+      "Content-Type: text/plain; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
       "MIME-Version: 1.0",
     ];
     if (cc) headers.push(`Cc: ${cc}`);
     if (bcc) headers.push(`Bcc: ${bcc}`);
-
-    let threadId: string | undefined;
-    if (replyToMessageId) {
-      try {
-        const orig = await gmail.users.messages.get({
-          userId: "me",
-          id: replyToMessageId,
-          format: "metadata",
-          metadataHeaders: ["Message-ID"],
-        });
-        threadId = orig.data.threadId ?? undefined;
-        const origMessageId = (orig.data.payload?.headers || []).find(
-          (h) => h.name === "Message-ID",
-        )?.value;
-        if (origMessageId) {
-          headers.push(`In-Reply-To: ${origMessageId}`);
-          headers.push(`References: ${origMessageId}`);
-        }
-      } catch {
-        /* proceed without threading */
-      }
+    if (inReplyTo) {
+      headers.push(`In-Reply-To: ${inReplyTo}`);
+      headers.push(`References: ${inReplyTo}`);
     }
 
-    const raw = Buffer.from(headers.join("\r\n") + "\r\n\r\n" + bodyHtml)
+    // Base64 with CRLF line endings, so no relay rewraps a long line, changes
+    // the line endings or strips the space in the "-- " signature line.
+    const encodedBody = (Buffer.from(toCrlf(bound.text), "utf8").toString("base64").match(/.{1,76}/g) ?? []).join("\r\n");
+    const raw = Buffer.from(headers.join("\r\n") + "\r\n\r\n" + encodedBody)
       .toString("base64")
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
@@ -139,7 +191,7 @@ export async function sendEmail(args: ToolArgs, ctx: GoogleToolContext) {
 
     const response = await gmail.users.messages.send({
       userId: "me",
-      requestBody: threadId ? { raw, threadId } : { raw },
+      requestBody: bound.threadId ? { raw, threadId: bound.threadId } : { raw },
     });
 
     return {

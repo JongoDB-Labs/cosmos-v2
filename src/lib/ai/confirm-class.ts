@@ -41,3 +41,65 @@ export function isConfirmClass(def: { name: string; confirm?: boolean }): boolea
 
 /** The argument a confirm-class tool takes the token in. Never passed on to the executor. */
 export const CONFIRMATION_TOKEN_ARG = "confirmationToken";
+
+/**
+ * Confirm-class tools whose preview can be answered with the Confirm / Cancel
+ * buttons: everything the call will do is in the arguments and target ids the
+ * chip shows. Every other confirm-class tool keeps the typed reply.
+ */
+export const CLICK_CONFIRM_TOOLS: ReadonlySet<string> = new Set([
+  "add_project_member",
+  "add_team_member",
+  "remove_project_member",
+  "remove_team_member",
+  "close_ceremony",
+  "delete_ceremony_action",
+  "delete_ceremony_note",
+  "delete_comment",
+  "delete_milestone",
+  "delete_note",
+  "share_note",
+  "nango_proxy_write",
+  "send_email",
+]);
+
+/**
+ * Click-eligible only when the call names where it goes: without it the
+ * executor picks a configured default at run time, which the chip can't show.
+ * The test is the executor's own (`typeof x === "string" && x`).
+ */
+export const CLICK_CONFIRM_IF_NAMED: Readonly<Record<string, string>> = {
+  slack_post_message: "channel",
+  jira_create_issue: "projectKey",
+};
+
+/**
+ * Confirm-class tools that never get the buttons, each because it does more
+ * than its preview shows (it notifies or cancels for people not listed, runs
+ * its selection again, removes other people's content or subscriptions, or
+ * returns something only the model would read).
+ */
+export const TYPED_CONFIRM_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "bulk_update_work_items",
+  "update_calendar_event",
+  "share_calendar_event",
+  "delete_calendar_event",
+  "delete_meeting",
+  "fetch_found_url",
+  "delete_work_item",
+  "delete_board",
+  "delete_objective",
+  "delete_saved_view",
+  "share_saved_view",
+]);
+
+/** May this preview be answered with the buttons? Plugin tools never (their effects are not declared). */
+export function isClickConfirmable(toolName: string, args: Record<string, unknown>): boolean {
+  if (CLICK_CONFIRM_TOOLS.has(toolName)) return true;
+  const named = CLICK_CONFIRM_IF_NAMED[toolName];
+  if (named) {
+    const v = args[named];
+    return typeof v === "string" && v.length > 0;
+  }
+  return false;
+}

@@ -29,6 +29,23 @@ export interface ToolCallLike {
   arguments?: Record<string, unknown>;
   result?: unknown;
   status?: ToolCallStatus | string;
+  /** Set by the server only when the call stored a preview the chip's buttons can answer. */
+  proposal?: unknown;
+}
+
+/** The preview a call stored, as the server marked it; null for anything else. */
+export interface ToolCallProposal {
+  confirmationId: string;
+  expiresAt: string;
+  clickable: boolean;
+}
+
+export function proposalOf(tc: ToolCallLike): ToolCallProposal | null {
+  const p = tc.proposal;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return null;
+  const r = p as Record<string, unknown>;
+  if (typeof r.confirmationId !== "string" || typeof r.expiresAt !== "string" || typeof r.clickable !== "boolean") return null;
+  return { confirmationId: r.confirmationId, expiresAt: r.expiresAt, clickable: r.clickable };
 }
 
 /**
@@ -116,4 +133,135 @@ export function proposalDetails(tc: ToolCallLike): [string, string][] {
     if (text) out.push([label, text]);
   }
   return out;
+}
+
+// ── The Confirm / Cancel buttons ─────────────────────────────────────────
+
+/** A preview as the state endpoint returns it, read from the stored row. */
+export interface ConfirmationViewDto {
+  id: string;
+  state: "pending" | "approved" | "confirmed" | "cancelled" | "refused" | "expired" | "gone";
+  clickable?: boolean;
+  toolName?: string;
+  args?: Record<string, unknown>;
+  targets?: { id: string; label: string | null }[];
+  expiresAt?: string;
+  emailText?: string;
+  newThread?: boolean;
+  currentRole?: string | null;
+}
+
+/** May the buttons show for this view now? */
+export function canAnswer(view: ConfirmationViewDto | undefined, now = Date.now()): boolean {
+  return !!view && view.state === "pending" && view.clickable === true && !!view.expiresAt && Date.parse(view.expiresAt) > now;
+}
+
+/** Arguments shown with a default when the call leaves them out. */
+const SHOWN_DEFAULTS: Record<string, Record<string, { label: string; value: string }>> = {
+  add_project_member: { role: { label: "Role", value: "MEMBER" } },
+  add_team_member: { isLead: { label: "Lead", value: "no" } },
+};
+
+/** What else a click-eligible call does, beyond the row it names. */
+const SIDE_NOTES: Record<string, string> = {
+  remove_project_member: "Also removes them from this project's teams.",
+  delete_comment: "Replies to it stay, without a parent. If it is a feedback item's official answer, that answer is cleared.",
+  delete_milestone: "Its deliverables stay, no longer linked to it.",
+  jira_create_issue: "Jira's project settings may assign the issue and notify people.",
+};
+
+const show = (x: unknown) => (typeof x === "string" ? x : JSON.stringify(x) ?? "");
+const showValue = (v: unknown) => (Array.isArray(v) ? v.map(show).join(", ") : show(v));
+
+/** Slack markup in a message: who it notifies, and links shown as "label → url". */
+export function slackNotes(text: string): { notifies: string[]; shown: string } {
+  const notifies: string[] = [];
+  for (const [re, who] of [
+    [/<!channel>/, "everyone in the channel (@channel)"],
+    [/<!here>/, "everyone active in the channel (@here)"],
+    [/<!everyone>/, "everyone in the workspace (@everyone)"],
+  ] as const) {
+    if (re.test(text)) notifies.push(who);
+  }
+  const people = text.match(/<@[A-Z0-9]+(\|[^>]*)?>/gi) ?? [];
+  if (people.length) notifies.push(`${people.length} mentioned ${people.length === 1 ? "person" : "people"}`);
+  const shown = text.replace(/<((?:https?|mailto):[^|>]+)\|([^>]+)>/gi, (_m, url: string, label: string) => `${label} → ${url}`);
+  return { notifies, shown };
+}
+
+export interface ProposalDetail {
+  label: string;
+  value: string;
+  /** Long text, shown in its own block. */
+  long?: boolean;
+}
+
+/**
+ * Everything the chip shows for a click-eligible preview, from the stored row:
+ * the known fields first, then every other argument untruncated, defaults
+ * marked, the targets by name, and what else the call does.
+ */
+export function confirmationDetails(view: ConfirmationViewDto): { details: ProposalDetail[]; notes: string[]; email?: string } {
+  const tool = view.toolName ?? "";
+  const args = view.args ?? {};
+  const details: ProposalDetail[] = [];
+  const notes: string[] = [];
+  const done = new Set<string>();
+  const push = (label: string, value: string) => details.push({ label, value, ...(value.length > 120 || value.includes("\n") ? { long: true } : {}) });
+
+  for (const [key, label] of PROPOSAL_FIELDS[tool] ?? []) {
+    done.add(key);
+    const v = args[key];
+    if (v !== undefined && v !== null && v !== "") push(label, showValue(v));
+  }
+  for (const [key, d] of Object.entries(SHOWN_DEFAULTS[tool] ?? {})) {
+    done.add(key);
+    const v = args[key];
+    const value = v === undefined || v === null || v === "" ? `${d.value} (default)` : key === "isLead" ? (v ? "yes" : "no") : showValue(v);
+    if (tool === "add_project_member" && key === "role" && view.currentRole !== undefined) {
+      const next = v === undefined || v === null || v === "" ? d.value : showValue(v);
+      push(d.label, view.currentRole === null ? `${value} (not on the project yet)` : view.currentRole === next ? `${value} (unchanged)` : `${view.currentRole} → ${value}`);
+    } else {
+      push(d.label, value);
+    }
+  }
+  // The email's own text is shown whole below; its raw body would repeat it.
+  if (tool === "send_email") done.add("body");
+  const targetKeys = new Set((view.targets ?? []).map((t) => t.id));
+  for (const [key, v] of Object.entries(args)) {
+    if (done.has(key) || v === undefined || v === null || v === "") continue;
+    if (typeof v === "string" && targetKeys.has(v)) continue; // shown by name below
+    const value = tool === "slack_post_message" && key === "text" && typeof v === "string" ? slackNotes(v).shown : showValue(v);
+    push(key, value);
+  }
+  for (const t of view.targets ?? []) push("Target", t.label ? `${t.label} (${t.id})` : t.id);
+
+  if (tool === "nango_proxy_write") notes.push(`Acts as your organization's ${show(args.provider) || "app"} connection.`);
+  if (tool === "slack_post_message" && typeof args.text === "string") {
+    const { notifies } = slackNotes(args.text);
+    if (notifies.length) notes.push(`This will notify ${notifies.join(", ")}.`);
+  }
+  if (SIDE_NOTES[tool]) notes.push(SIDE_NOTES[tool]);
+  if (view.newThread) notes.push("Will be sent as a new email (not a reply).");
+  return { details, notes, ...(view.emailText !== undefined && { email: view.emailText }) };
+}
+
+/** The chip's words for a preview's state. */
+export function confirmationStateLabel(state: ConfirmationViewDto["state"]): string {
+  switch (state) {
+    case "pending":
+      return "Waiting for your answer";
+    case "approved":
+      return "Confirming…";
+    case "confirmed":
+      return "Confirmed";
+    case "cancelled":
+      return "Cancelled";
+    case "refused":
+      return "Not done";
+    case "expired":
+      return "Expired — ask again";
+    case "gone":
+      return "No longer waiting";
+  }
 }

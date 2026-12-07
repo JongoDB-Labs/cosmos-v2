@@ -41,6 +41,7 @@
  * only: never add a text built at run time, and never one quoting a value.
  */
 export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
+  "This email needs a confirmed preview. Nothing was sent. Call send_email again without a token for a fresh preview, and ask the user to confirm it.",
   "A work item cannot link to itself",
   "Access denied by policy",
   "Blocker not found",
