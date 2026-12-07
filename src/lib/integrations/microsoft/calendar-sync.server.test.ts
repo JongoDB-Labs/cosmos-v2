@@ -68,6 +68,17 @@ afterAll(() => {
  * is also what stops them drifting from START again.
  */
 const START = new Date(Math.floor((Date.now() + 60 * 60 * 1000) / 1000) * 1000);
+/**
+ * A time `days` after START's day (UTC), for an edit made in Outlook. Relative for the
+ * same reason as START: a fixed date leaves the pull window (-30d..+180d) and the
+ * edit stops being seen.
+ */
+const dayAt = (days: number, hours: number) => {
+  const d = new Date(START);
+  d.setUTCHours(hours, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d;
+};
 const at = (d: Date) => ({ dateTime: d.toISOString().slice(0, 23) + "0000", timeZone: "UTC" });
 /**
  * The `dateTime` the production push writes for an instant.
@@ -176,7 +187,7 @@ describe("Outlook meeting sync (e2e DB)", () => {
     const { org, alice, bob, g, deps, meeting } = await setup();
     await syncMeeting(org.id, meeting.id, deps);
     const aLink = (await linkOf(alice.id, meeting.id))!;
-    const moved = new Date("2026-11-03T09:00:00.000Z");
+    const moved = dayAt(2, 9);
     await new Promise((r) => setTimeout(r, 5));
     g.outlookEdit(aLink.externalEventId, { start: at(moved), end: at(new Date(moved.getTime() + 60 * 60_000)), subject: "Review" });
     const callsBefore = g.calls.length;
@@ -191,7 +202,7 @@ describe("Outlook meeting sync (e2e DB)", () => {
     const acts = await prisma.activity.findMany({ where: { subjectId: meeting.id, action: "outlook_updated" } });
     expect(acts.map((a) => a.field).sort()).toEqual(["durationMinutes", "meetingDate", "title"]);
     const bEv = g.events.get((await linkOf(bob.id, meeting.id))!.externalEventId)!;
-    expect(bEv.start.dateTime).toBe("2026-11-03T09:00:00.000");
+    expect(bEv.start.dateTime).toBe(graphTime(moved));
     expect(bEv.subject).toBe("Review");
     // Alice's own copy was not pushed back over her edit, and her next pull is quiet.
     expect(await pullChanges(org.id, alice.id, deps)).toMatchObject({ applied: 0, ignored: 0 });
@@ -202,7 +213,7 @@ describe("Outlook meeting sync (e2e DB)", () => {
     await syncMeeting(org.id, meeting.id, deps);
     const bLink = (await linkOf(bob.id, meeting.id))!;
     await new Promise((r) => setTimeout(r, 5));
-    g.outlookEdit(bLink.externalEventId, { start: at(new Date("2026-11-05T09:00:00.000Z")), subject: "Cancelled lol" });
+    g.outlookEdit(bLink.externalEventId, { start: at(dayAt(4, 9)), subject: "Cancelled lol" });
     const r = await pullChanges(org.id, bob.id, deps);
     expect(r).toMatchObject({ applied: 0, ignored: 1 });
     const m = await prisma.syncMeeting.findUniqueOrThrow({ where: { id: meeting.id } });
@@ -243,7 +254,7 @@ describe("Outlook meeting sync (e2e DB)", () => {
     expect(ev.showAs).toBe("busy");
     expect(JSON.stringify(g.calls)).not.toMatch(/Sprint review|meet\.example|\/meetings\//);
     await new Promise((r) => setTimeout(r, 5));
-    const moved = new Date("2026-11-04T10:00:00.000Z");
+    const moved = dayAt(3, 10);
     g.outlookEdit(aLink.externalEventId, { start: at(moved), end: at(new Date(moved.getTime() + 45 * 60_000)), subject: "My guess at the title" });
     expect(await pullChanges(org.id, alice.id, deps)).toMatchObject({ applied: 1 });
     const m = await prisma.syncMeeting.findUniqueOrThrow({ where: { id: meeting.id } });
@@ -333,13 +344,13 @@ describe("Outlook meeting sync (e2e DB)", () => {
     const { org, alice, g, deps, meeting } = await setup();
     await syncUserNow(org.id, alice.id, deps);
     const link = (await linkOf(alice.id, meeting.id))!;
-    const moved = new Date("2026-11-06T08:00:00.000Z");
+    const moved = dayAt(5, 8);
     await new Promise((r) => setTimeout(r, 5));
     g.outlookEdit(link.externalEventId, { start: at(moved), end: at(new Date(moved.getTime() + 45 * 60_000)) });
     expect(await syncUserNow(org.id, alice.id, deps)).toMatchObject({ applied: 1 });
     expect((await prisma.syncMeeting.findUniqueOrThrow({ where: { id: meeting.id } })).meetingDate).toEqual(moved);
     // Her copy is the source: left as Outlook wrote it, not pushed back.
-    expect(g.events.get(link.externalEventId)!.start.dateTime).toBe("2026-11-06T08:00:00.0000000");
+    expect(g.events.get(link.externalEventId)!.start.dateTime).toBe(at(moved).dateTime);
     // Nothing unchanged is rewritten.
     const patches = () => g.calls.filter((c) => c.method === "PATCH").length;
     const before = patches();
@@ -745,7 +756,7 @@ describe("Outlook meeting sync (e2e DB)", () => {
     await syncMeeting(org.id, meeting.id, deps);
     const link = (await linkOf(alice.id, meeting.id))!;
     await new Promise((r) => setTimeout(r, 5));
-    g.outlookEdit(link.externalEventId, { isAllDay: true, start: at(new Date("2026-11-09T00:00:00.000Z")), end: at(new Date("2026-11-10T00:00:00.000Z")) } as never);
+    g.outlookEdit(link.externalEventId, { isAllDay: true, start: at(dayAt(8, 0)), end: at(dayAt(9, 0)) } as never);
     expect(await pullChanges(org.id, alice.id, deps)).toMatchObject({ applied: 0, ignored: 1 });
     expect((await prisma.syncMeeting.findUniqueOrThrow({ where: { id: meeting.id } })).meetingDate).toEqual(START);
     const ev = g.events.get(link.externalEventId)! as FakeEvent & { isAllDay?: boolean };
@@ -1077,7 +1088,7 @@ describe("Outlook meeting sync (e2e DB)", () => {
     await setMeetingInvite(org.id, meeting.id, alice.id, true, deps);
     const invite = (await linkOf(alice.id, meeting.id))!.externalEventId;
     await new Promise((r) => setTimeout(r, 5));
-    g.outlookEdit(invite, { isAllDay: true, start: at(new Date("2026-11-09T00:00:00.000Z")), end: at(new Date("2026-11-10T00:00:00.000Z")) } as never);
+    g.outlookEdit(invite, { isAllDay: true, start: at(dayAt(8, 0)), end: at(dayAt(9, 0)) } as never);
     const ev = () => g.events.get(invite)! as FakeEvent & { isAllDay?: boolean };
     rl.denyOps = true;
     try {

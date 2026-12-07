@@ -152,7 +152,7 @@ describe("egress — no Nango tool maps to a gov-exposed entity", () => {
   it("projectResult full-withholds a Nango tool result on the withheld path (no fields survive)", () => {
     // A representative Nango proxy result body — none of it may reach a withheld-path model.
     const result = { success: true, status: 200, data: { contacts: [{ id: "1", email: "a@b.com" }] } };
-    const view = projectResult(result, entityTypeForTool("nango_proxy_request"));
+    const view = projectResult(result, entityTypeForTool("nango_proxy_read"));
     expect(view).toEqual({ withheld: true, ref: "withheld:structural" });
     expect(JSON.stringify(view)).not.toContain("a@b.com");
   });

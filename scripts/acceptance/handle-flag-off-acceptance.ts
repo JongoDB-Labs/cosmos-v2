@@ -8,6 +8,19 @@ import { augmentWithHandles, projectResult } from "../../src/lib/ai/egress/proje
 import { resolveHandlesDeep } from "../../src/lib/ai/egress/handles";
 import { prisma } from "../../src/lib/db/client";
 
+/** A handle's scope for this acceptance run: the conversation, plus a fixed user and org. */
+const ACC_USER = "00000000-0000-0000-0000-00000000acc1";
+const ACC_ORG = "00000000-0000-0000-0000-00000000acc3";
+/** Handles carry an org foreign key, so the fixed org must exist. Deleting it removes its handles. */
+async function seedAccOrg() {
+  await prisma.organization.upsert({
+    where: { id: ACC_ORG },
+    update: {},
+    create: { id: ACC_ORG, name: "Acceptance Handles Org", slug: "accept-handle-flag-off" },
+  });
+}
+const scope = (conversationId: string) => ({ conversationId, userId: ACC_USER, orgId: ACC_ORG });
+
 function handlesEnabled(): boolean {
   const v = process.env.EGRESS_HANDLES_ENABLED?.toLowerCase().trim();
   return v !== "false" && v !== "0" && v !== "off";
@@ -20,6 +33,7 @@ function check(label: string, cond: boolean, detail = "") {
 }
 
 async function main() {
+  await seedAccOrg();
   console.log(`EGRESS_HANDLES_ENABLED=${process.env.EGRESS_HANDLES_ENABLED ?? "(unset)"} → handlesEnabled()=${handlesEnabled()}`);
   check("FLAG-OFF: handlesEnabled() is false", handlesEnabled() === false);
 
@@ -31,7 +45,7 @@ async function main() {
   const flagOn = handlesEnabled();
   let modelView = projectResult(source, "work_item");
   if (flagOn) {
-    const aug = await augmentWithHandles(modelView, source, "work_item", conv, "CUI");
+    const aug = await augmentWithHandles(modelView, source, "work_item", scope(conv), "CUI");
     modelView = aug.modelView;
   }
   const mvStr = JSON.stringify(modelView);
@@ -45,10 +59,11 @@ async function main() {
   const before = await prisma.egressHandle.count({ where: { conversationId: conv } });
   check("FLAG-OFF: nothing was minted (0 rows for this conversation)", before === 0, `rows=${before}`);
   const fakeTok = "h:" + "B".repeat(24);
-  const execInput = flagOn ? (await resolveHandlesDeep({ content: fakeTok }, conv)).resolved : { content: fakeTok };
+  const execInput = flagOn ? (await resolveHandlesDeep({ content: fakeTok }, scope(conv))).resolved : { content: fakeTok };
   check("FLAG-OFF: a handle-shaped arg passes through literally (no resolve attempted)",
     (execInput as { content: string }).content === fakeTok);
 
+  await prisma.organization.delete({ where: { id: ACC_ORG } });
   await prisma.$disconnect();
   console.log(`\n${failures === 0 ? "FLAG-OFF PARITY: ALL CHECKS PASSED" : failures + " CHECK(S) FAILED"}`);
   process.exit(failures === 0 ? 0 : 1);

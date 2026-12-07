@@ -32,6 +32,12 @@ export interface ToolContext {
   userId: string;
   /** The caller's own AuthContext, exactly as the route received it. */
   auth: AuthContext;
+  /**
+   * The user's own words in this run (their messages in this conversation, or the
+   * invoker's prompt in a bot). Never model or assistant text. `fetch_url` opens
+   * only a link that appears here.
+   */
+  userTexts?: readonly string[];
 }
 
 /**

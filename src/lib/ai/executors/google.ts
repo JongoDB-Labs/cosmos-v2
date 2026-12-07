@@ -66,17 +66,30 @@ async function fetchGmailSignature(gmail: gmail_v1.Gmail): Promise<string> {
   }
 }
 
+/**
+ * A header value for `send_email`: a string, or a list of strings joined with
+ * ", ". Anything else, or a line break, is refused (null) — a line break would
+ * start a new header, and a non-string would be sent as text the user never saw
+ * on the confirmation chip.
+ */
+function headerValue(v: unknown): string | null {
+  if (v === undefined || v === null || v === "") return "";
+  const text = typeof v === "string" ? v : Array.isArray(v) && v.every((x) => typeof x === "string") ? v.join(", ") : null;
+  return text === null || /[\r\n]/.test(text) ? null : text;
+}
+
 export async function sendEmail(args: ToolArgs, ctx: GoogleToolContext) {
   return safeRun(async () => {
-    const to = String(args.to ?? "");
-    const subject = String(args.subject ?? "");
+    const to = headerValue(args.to);
+    const subject = headerValue(args.subject);
+    const cc = headerValue(args.cc);
+    const bcc = headerValue(args.bcc);
+    const replyToMessageId = headerValue(args.replyToMessageId);
     const body = String(args.body ?? "");
-    const cc = args.cc ? String(args.cc) : "";
-    const bcc = args.bcc ? String(args.bcc) : "";
-    const replyToMessageId = args.replyToMessageId
-      ? String(args.replyToMessageId)
-      : "";
 
+    if (to === null || subject === null || cc === null || bcc === null || replyToMessageId === null) {
+      return { error: "to, cc, bcc, subject and replyToMessageId must be plain text on one line" };
+    }
     if (!to || !subject || !body) {
       return { error: "to, subject, and body are required" };
     }

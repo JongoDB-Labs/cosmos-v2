@@ -139,17 +139,23 @@ export function namedTargetIds(args: Record<string, unknown>, targets?: readonly
   return [...ids].sort();
 }
 
+/** The one "target" of a single-action tool: the action itself, bound by the arguments hash. */
+export const SINGLE_ACTION_TARGET = "single-action";
+
 /**
  * The ids a call would act on. A bulk change resolves its selection exactly as
  * its executor does; any other confirm-class tool acts on the ids it names.
  * `refusal` is the executor's own answer for an input it would refuse.
  */
+
 async function resolveTargets(
   toolName: string,
   execArgs: Record<string, unknown>,
   ctx: ToolContext,
   targets: readonly string[] | undefined,
+  singleAction?: boolean,
 ): Promise<{ ids: string[] } | { refusal: Record<string, unknown> }> {
+  if (singleAction) return { ids: [SINGLE_ACTION_TARGET] };
   if (toolName === "bulk_update_work_items") return bulkTargetIds(execArgs, ctx);
   return { ids: namedTargetIds(execArgs, targets) };
 }
@@ -192,6 +198,8 @@ export interface GateInput {
   ctx: ToolContext;
   /** The tool's `confirmTargets`: which arguments name what it acts on. */
   targets?: readonly string[];
+  /** The tool's `confirmSingleAction`: one action bound to its arguments, no target ids. */
+  singleAction?: boolean;
 }
 
 /**
@@ -219,7 +227,7 @@ export async function confirmationGate(g: GateInput): Promise<GateDecision> {
 const notice = (forModel: Record<string, unknown>): GateDecision => ({ kind: "notice", forModel, forUser: forModel });
 
 async function issuePreview(g: GateInput, args: Record<string, unknown>, execArgs: Record<string, unknown>): Promise<GateDecision> {
-  const targets = await resolveTargets(g.toolName, execArgs, g.ctx, g.targets);
+  const targets = await resolveTargets(g.toolName, execArgs, g.ctx, g.targets, g.singleAction);
   if ("refusal" in targets) return { kind: "result", output: targets.refusal };
   if (targets.ids.length === 0) {
     return { kind: "result", output: { matched: 0, updated: 0, items: [], skipped: [], note: "Nothing matches that selection, so nothing was changed." } };
@@ -275,7 +283,7 @@ async function issuePreview(g: GateInput, args: Record<string, unknown>, execArg
     tool: g.toolName,
     change: args,
     targetCount: targets.ids.length,
-    targetIds: targets.ids,
+    targetIds: g.singleAction ? [] : targets.ids,
     expiresAt: new Date(expiresAt).toISOString(),
     instruction:
       "Nothing has changed yet. Tell the user exactly what this will do (how many items, and what changes on them) and ask them to confirm. " +
@@ -352,7 +360,7 @@ async function redeem(g: GateInput, token: unknown, args: Record<string, unknown
       error: "The user has not answered the preview yet. Show it to them, ask them to confirm, and wait for their reply. Nothing was changed.",
     });
   }
-  const targets = await resolveTargets(g.toolName, execArgs, g.ctx, g.targets);
+  const targets = await resolveTargets(g.toolName, execArgs, g.ctx, g.targets, g.singleAction);
   if ("refusal" in targets) return { kind: "result", output: targets.refusal };
   if (sha256(canonical(targets.ids)) !== row.idsHash) {
     return notice({

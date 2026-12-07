@@ -35,8 +35,10 @@ describe("a confirm-class call's targets", () => {
     expect(namedTargetIds({ itemIds: [U, B, U], projectId: P }, ["itemIds"])).toEqual([U, B].sort());
   });
 
-  it("every core confirm-class tool but the bulk one declares its targets, each a required argument", () => {
-    const tools = cosmosTools.filter(isConfirmClass).filter((t) => t.name !== "bulk_update_work_items");
+  it("every core confirm-class tool but the bulk one declares its targets (or is a single action), each a required argument", () => {
+    const tools = cosmosTools
+      .filter(isConfirmClass)
+      .filter((t) => t.name !== "bulk_update_work_items" && t.confirmSingleAction !== true);
     expect(tools.length).toBeGreaterThan(15);
     for (const t of tools) {
       const schema = t.input_schema as { properties?: Record<string, unknown>; required?: string[] };

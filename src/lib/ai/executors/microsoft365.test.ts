@@ -14,9 +14,14 @@
 // body/from) and a gov m365_user is structural-only (no displayName/mail).
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { graphFetch } = vi.hoisted(() => ({ graphFetch: vi.fn() }));
+const { graphFetch, graphTenantId, findIdentity } = vi.hoisted(() => ({
+  graphFetch: vi.fn(),
+  graphTenantId: vi.fn(),
+  findIdentity: vi.fn(),
+}));
 
-vi.mock("@/lib/integrations/microsoft-graph", () => ({ graphFetch }));
+vi.mock("@/lib/integrations/microsoft-graph", () => ({ graphFetch, graphTenantId }));
+vi.mock("@/lib/db/client", () => ({ prisma: { microsoftIdentity: { findUnique: findIdentity } } }));
 
 import {
   m365ListUsers,
@@ -27,6 +32,8 @@ import {
   executeMicrosoft365Tool,
 } from "./microsoft365";
 import { projectStructural } from "../egress/projection";
+import { RolePermissions } from "@/lib/rbac/permissions";
+import { stubAuth } from "@/lib/testing/tool-auth";
 
 const ORG = "00000000-0000-0000-0000-0000000000aa";
 const USER = "00000000-0000-0000-0000-0000000000bb";
@@ -39,21 +46,24 @@ function err(error: string) {
   return { ok: false as const, error };
 }
 
+const TENANT = "11111111-2222-3333-4444-555555555555";
+const OWN_OBJECT_ID = "own-object-id";
+const ADMIN_AUTH = stubAuth(ORG, USER, { orgRole: "ADMIN", permissions: RolePermissions.ADMIN });
+const MEMBER_AUTH = stubAuth(ORG, USER, { permissions: RolePermissions.MEMBER });
+const adminCtx = { orgId: ORG, userId: USER, auth: ADMIN_AUTH };
+const memberCtx = { orgId: ORG, userId: USER, auth: MEMBER_AUTH };
+
 beforeEach(() => {
   vi.clearAllMocks();
+  graphTenantId.mockResolvedValue(TENANT);
+  findIdentity.mockResolvedValue({ tenantId: TENANT, objectId: OWN_OBJECT_ID });
 });
 
 describe("not connected (graphFetch reports it)", () => {
   it("m365_list_users returns a graceful error, never throws", async () => {
     graphFetch.mockResolvedValue(err("Microsoft 365 is not connected for this organization."));
-    const res = (await m365ListUsers({}, { orgId: ORG, userId: USER })) as { error?: string };
+    const res = (await m365ListUsers({}, adminCtx)) as { error?: string };
     expect(res.error).toContain("not connected");
-  });
-
-  it("m365_list_messages requires a userId (before any Graph call)", async () => {
-    const res = (await m365ListMessages({}, { orgId: ORG, userId: USER })) as { error?: string };
-    expect(res.error).toContain("userId");
-    expect(graphFetch).not.toHaveBeenCalled();
   });
 });
 
@@ -66,7 +76,7 @@ describe("m365ListUsers (success)", () => {
         ],
       }),
     );
-    const res = (await m365ListUsers({ limit: 5 }, { orgId: ORG, userId: USER })) as {
+    const res = (await m365ListUsers({ limit: 5 }, adminCtx)) as {
       count: number;
       users: Array<Record<string, unknown>>;
     };
@@ -97,11 +107,11 @@ describe("m365ListMessages (success)", () => {
         ],
       }),
     );
-    const res = (await m365ListMessages({ userId: "u1" }, { orgId: ORG, userId: USER })) as {
+    const res = (await m365ListMessages({}, memberCtx)) as {
       count: number;
       messages: Array<Record<string, unknown>>;
     };
-    expect(graphFetch.mock.calls[0][1]).toContain("/users/u1/messages");
+    expect(graphFetch.mock.calls[0][1]).toContain(`/users/${OWN_OBJECT_ID}/messages`);
     expect(res.count).toBe(1);
     expect(res.messages[0]).toMatchObject({
       id: "m1",
@@ -132,11 +142,11 @@ describe("m365ListEvents (success)", () => {
         ],
       }),
     );
-    const res = (await m365ListEvents({ userId: "u1" }, { orgId: ORG, userId: USER })) as {
+    const res = (await m365ListEvents({}, memberCtx)) as {
       count: number;
       events: Array<Record<string, unknown>>;
     };
-    expect(graphFetch.mock.calls[0][1]).toContain("/users/u1/calendar/events");
+    expect(graphFetch.mock.calls[0][1]).toContain(`/users/${OWN_OBJECT_ID}/calendar/events`);
     expect(res.events[0]).toMatchObject({ id: "e1", isAllDay: false, isCancelled: false, showAs: "busy", subject: "Classified review", location: "SCIF 3" });
   });
 });
@@ -151,11 +161,11 @@ describe("m365ListDriveItems (success)", () => {
         ],
       }),
     );
-    const res = (await m365ListDriveItems({ userId: "u1" }, { orgId: ORG, userId: USER })) as {
+    const res = (await m365ListDriveItems({}, memberCtx)) as {
       count: number;
       items: Array<Record<string, unknown>>;
     };
-    expect(graphFetch.mock.calls[0][1]).toContain("/users/u1/drive/root/children");
+    expect(graphFetch.mock.calls[0][1]).toContain(`/users/${OWN_OBJECT_ID}/drive/root/children`);
     expect(res.items[0]).toMatchObject({ id: "f1", size: 0, isFolder: true, name: "Secret Plans" });
     expect(res.items[1]).toMatchObject({ id: "f2", size: 4096, isFolder: false });
   });
@@ -164,14 +174,14 @@ describe("m365ListDriveItems (success)", () => {
 describe("Graph error handling (graceful, token-free)", () => {
   it("a Graph 403 becomes a clean error with no token leak", async () => {
     graphFetch.mockResolvedValue(err("Microsoft Graph API error (HTTP 403): Authorization_RequestDenied"));
-    const res = (await m365ListUsers({}, { orgId: ORG, userId: USER })) as { error?: string };
+    const res = (await m365ListUsers({}, adminCtx)) as { error?: string };
     expect(res.error).toContain("HTTP 403");
     expect(JSON.stringify(res)).not.toContain(TOKEN);
   });
 
   it("a thrown graphFetch (unexpected) is caught → graceful error", async () => {
     graphFetch.mockRejectedValue(new Error("boom"));
-    const res = (await m365ListMessages({ userId: "u1" }, { orgId: ORG, userId: USER })) as { error?: string };
+    const res = (await m365ListMessages({}, memberCtx)) as { error?: string };
     expect(res.error).toContain("boom");
   });
 });
@@ -185,11 +195,86 @@ describe("dispatch", () => {
 
   it("executeMicrosoft365Tool routes a known tool and returns null for a non-m365 tool", async () => {
     graphFetch.mockResolvedValue(ok({ value: [] }));
-    const routed = (await executeMicrosoft365Tool("m365_list_users", {}, { orgId: ORG, userId: USER })) as {
+    const routed = (await executeMicrosoft365Tool("m365_list_users", {}, adminCtx)) as {
       success?: boolean;
     };
     expect(routed.success).toBe(true);
     expect(await executeMicrosoft365Tool("send_email", {}, { orgId: ORG, userId: USER })).toBeNull();
+  });
+});
+
+describe("caller's own data only", () => {
+  it("a member's userId argument is ignored: the read goes to the caller's own mailbox", async () => {
+    graphFetch.mockResolvedValue(ok({ value: [] }));
+    for (const call of [m365ListMessages, m365ListEvents, m365ListDriveItems]) {
+      graphFetch.mockClear();
+      await call({ userId: "ceo@acme.us" }, memberCtx);
+      const path = graphFetch.mock.calls[0][1] as string;
+      expect(path).toContain(`/users/${OWN_OBJECT_ID}/`);
+      expect(path).not.toContain("ceo@acme.us");
+    }
+  });
+
+  it("the sign-in looked up is the caller's own, and the tenant is this org's", async () => {
+    findIdentity.mockImplementation(async (q: { where: { userId: string } }) =>
+      q.where.userId === USER ? { tenantId: TENANT, objectId: OWN_OBJECT_ID } : { tenantId: TENANT, objectId: "someone-else" },
+    );
+    graphFetch.mockResolvedValue(ok({ value: [] }));
+    await m365ListMessages({ userId: "someone-else" }, memberCtx);
+    expect(graphFetch.mock.calls[0][1]).toContain(`/users/${OWN_OBJECT_ID}/`);
+    expect(graphTenantId).toHaveBeenCalledWith(ORG, expect.anything());
+  });
+
+  it("no linked Microsoft sign-in → refused before any Graph call", async () => {
+    findIdentity.mockResolvedValue(null);
+    for (const call of [m365ListMessages, m365ListEvents, m365ListDriveItems]) {
+      const res = (await call({}, memberCtx)) as { error?: string };
+      expect(res.error).toMatch(/isn't linked to a Microsoft sign-in/);
+    }
+    expect(graphFetch).not.toHaveBeenCalled();
+  });
+
+  it("a sign-in from another tenant → refused", async () => {
+    findIdentity.mockResolvedValue({ tenantId: "99999999-0000-0000-0000-000000000000", objectId: OWN_OBJECT_ID });
+    const res = (await m365ListMessages({}, memberCtx)) as { error?: string };
+    expect(res.error).toMatch(/different Microsoft 365 tenant/);
+    expect(graphFetch).not.toHaveBeenCalled();
+  });
+
+  it("the tenant comes from the app token, not the credential text (a domain name there changes nothing)", async () => {
+    graphTenantId.mockResolvedValue(null); // no GUID tid → refuse, never trust the stored text
+    const res = (await m365ListMessages({}, memberCtx)) as { error?: string };
+    expect(res.error).toMatch(/connection isn't set up or couldn't sign in/);
+    expect(graphFetch).not.toHaveBeenCalled();
+  });
+
+  it("the tenant match ignores case", async () => {
+    findIdentity.mockResolvedValue({ tenantId: TENANT.toUpperCase(), objectId: OWN_OBJECT_ID });
+    graphFetch.mockResolvedValue(ok({ value: [] }));
+    expect(((await m365ListMessages({}, memberCtx)) as { success?: boolean }).success).toBe(true);
+  });
+});
+
+describe("m365_list_users is admin-only", () => {
+  it("a MEMBER is refused before any Graph call; an ADMIN is allowed", async () => {
+    graphFetch.mockResolvedValue(ok({ value: [] }));
+    const member = (await m365ListUsers({}, memberCtx)) as { error?: string };
+    expect(member.error).toMatch(/limited to organization admins/);
+    expect(graphFetch).not.toHaveBeenCalled();
+    const admin = (await m365ListUsers({}, adminCtx)) as { success?: boolean };
+    expect(admin.success).toBe(true);
+  });
+
+  it("no auth, or auth for another user/org → refused", async () => {
+    for (const ctx of [
+      { orgId: ORG, userId: USER },
+      { orgId: ORG, userId: USER, auth: stubAuth("other-org", USER, { permissions: RolePermissions.ADMIN }) },
+      { orgId: ORG, userId: USER, auth: stubAuth(ORG, "other-user", { permissions: RolePermissions.ADMIN }) },
+    ]) {
+      const res = (await m365ListUsers({}, ctx)) as { error?: string };
+      expect(res.error).toMatch(/limited to organization admins/);
+    }
+    expect(graphFetch).not.toHaveBeenCalled();
   });
 });
 

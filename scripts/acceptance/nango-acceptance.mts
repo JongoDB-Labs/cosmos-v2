@@ -52,18 +52,18 @@ async function main() {
   check("gov connectorToolDefs('gov') has NO nango_* tool", !govHasNango, `gov tools: ${govToolNames.filter(n=>n.startsWith("nango_")).join(",") || "(none)"}`);
   check("commercial connectorToolDefs('commercial') HAS nango_* tools", commHasNango,
     `nango tools: ${commToolNames.filter((n) => n.startsWith("nango_")).join(", ")}`);
-  check("gov connectorToolNames('gov') excludes nango_proxy_request", !connectorToolNames("gov").has("nango_proxy_request"));
-  check("commercial connectorToolNames('commercial') includes nango_proxy_request", connectorToolNames("commercial").has("nango_proxy_request"));
+  check("gov connectorToolNames('gov') excludes nango_proxy_write", !connectorToolNames("gov").has("nango_proxy_write"));
+  check("commercial connectorToolNames('commercial') includes nango_proxy_write", connectorToolNames("commercial").has("nango_proxy_write"));
 
   // ── 3. gov-block LAYER 2: dispatch hard-refuses a commercial-only tool for gov ─
   console.log("\n[3] L2 — dispatch refusal (executeConnectorTool):");
   let l2Refused = false;
   try {
-    await executeConnectorTool("nango_proxy_request", { provider: "x", endpoint: "/y" }, { orgId: "o", userId: "u", tenantClass: "gov", auth: caller("o", "u"), offered: new Set(["nango_proxy_request"]) });
+    await executeConnectorTool("nango_proxy_write", { provider: "x", endpoint: "/y" }, { orgId: "o", userId: "u", tenantClass: "gov", auth: caller("o", "u"), offered: new Set(["nango_proxy_write"]) });
   } catch (e) {
     l2Refused = /commercial-only|not available to a gov tenant|D5/i.test((e as Error).message);
   }
-  check("direct executeConnectorTool(nango_proxy_request, GOV ctx) THROWS", l2Refused);
+  check("direct executeConnectorTool(nango_proxy_write, GOV ctx) THROWS", l2Refused);
 
   // ── 4. gov-block LAYER 3: the executor itself hard-refuses gov ─────────────────
   console.log("\n[4] L3 — executor hard-gate (executeNangoTool):");

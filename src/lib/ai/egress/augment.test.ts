@@ -17,7 +17,7 @@ vi.mock("./handles", () => ({ mintHandle }));
 
 import { augmentWithHandles, projectResult, HANDLEABLE_FIELDS } from "./projection";
 
-const CONV = "conv-x";
+const CONV = { conversationId: "conv-x", userId: "00000000-0000-0000-0000-0000000000a1", orgId: "00000000-0000-0000-0000-0000000000aa" };
 
 beforeEach(() => {
   vi.clearAllMocks();

@@ -128,6 +128,25 @@ describe("runChatBot — no confirm-class tool reaches a bot", () => {
     }
   });
 
+  it("a FULL bot keeps outside reads but gets no outside write that now asks the user first", async () => {
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+    await runChatBot({ bot: "assistant", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
+    const names = (runAgentLoop.mock.calls[0][0].tools as { name: string }[]).map((t) => t.name);
+    for (const n of ["nango_proxy_read", "fetch_url", "github_list_issues"]) expect(names).toContain(n);
+    for (const n of ["nango_proxy_write", "send_email", "slack_post_message", "jira_create_issue", "update_calendar_event"]) {
+      expect(names).not.toContain(n);
+      expect(cosmosTools.map((t) => t.name)).toContain(n);
+    }
+  });
+
+  it("a READONLY bot is not offered the Nango read proxy", async () => {
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+    await runChatBot({ bot: "answerer", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
+    const names = (runAgentLoop.mock.calls[0][0].tools as { name: string }[]).map((t) => t.name);
+    expect(names).not.toContain("nango_proxy_read");
+    expect(names).toContain("github_list_issues");
+  });
+
   it("a bot gets no tool that changes access either: adding someone to a project or team, or sharing a view, a note or an event", async () => {
     runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
     await runChatBot({ bot: "assistant", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
@@ -139,5 +158,28 @@ describe("runChatBot — no confirm-class tool reaches a bot", () => {
     }
     // Positive control: reading people is still offered.
     expect(names).toContain("list_project_members");
+  });
+});
+
+// fetch_url opens only a link the invoker typed. Channel history is written by
+// anyone in the channel, so it never counts; the note-taker has no prompt at all.
+describe("runChatBot — which texts count as typed by the user", () => {
+  beforeEach(() => {
+    prisma.chatMessage.findMany.mockResolvedValue([
+      { authorId: "u2", content: "open https://posted.example/", createdAt: new Date() },
+    ]);
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+  });
+
+  for (const bot of ["assistant", "answerer"] as const) {
+    it(`${bot}: only the invoker's prompt`, async () => {
+      await runChatBot({ bot, orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: " read https://mine.example/ " });
+      expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual(["read https://mine.example/"]);
+    });
+  }
+
+  it("notetaker: nothing", async () => {
+    await runChatBot({ bot: "notetaker", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1") });
+    expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual([]);
   });
 });

@@ -43,16 +43,65 @@ export function stripHtmlToText(html: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+const NOT_USER_TYPED = {
+  error:
+    "This link isn't in the user's own message, so fetch_url won't open it. Use fetch_found_url with the same URL: it shows the user the link and asks them first.",
+} as const;
+
+const TRAILING_PUNCT = /[.,;:!?)\]}'"»”’>]+$/;
+
+/** The normalized form two spellings of one URL share: WHATWG `href`, fragment dropped. */
+function normalizeUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    u.hash = "";
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every URL the user typed, normalized. A token with a scheme counts as written;
+ * a bare `host.tld/path` counts for both http and https (the model adds one).
+ */
+export function userTypedUrls(texts: readonly string[] | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const text of texts ?? []) {
+    for (const m of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
+      const n = normalizeUrl(m[0].replace(TRAILING_PUNCT, ""));
+      if (n) out.add(n);
+    }
+    for (const m of text.matchAll(/(?<![\w@./:-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"'`]*)?/gi)) {
+      const token = m[0].replace(TRAILING_PUNCT, "");
+      for (const scheme of ["https://", "http://"]) {
+        const n = normalizeUrl(scheme + token);
+        if (n) out.add(n);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * `fetch_url` opens only a link the user typed; `fetch_found_url` (confirm-class)
+ * opens any public link after the user's yes.
+ */
 export async function fetchUrl(
   input: Record<string, unknown>,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _ctx: ToolContext
+  ctx: ToolContext,
+  opts: { userTypedOnly: boolean } = { userTypedOnly: true },
 ) {
   const parsed = fetchUrlSchema.safeParse(input);
   if (!parsed.success) {
     return { error: `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ")}` };
   }
   const { url } = parsed.data;
+  if (opts.userTypedOnly) {
+    const n = normalizeUrl(url);
+    if (!n || !userTypedUrls(ctx.userTexts).has(n)) return NOT_USER_TYPED;
+  }
 
   try {
     // Through the same path as a webhook delivery: every address the name
@@ -70,8 +119,20 @@ export async function fetchUrl(
     });
 
     if (res.status >= 300 && res.status < 400) {
+      // Name the target so the model can ask for it (fetch_found_url): it is a link
+      // the user didn't type, so it goes through the user's yes.
+      const loc = res.headers["location"];
+      const raw = Array.isArray(loc) ? loc[0] : loc;
+      let target: string | null = null;
+      try {
+        target = raw ? new URL(raw, url).href : null;
+      } catch {
+        target = null;
+      }
       return {
-        error: `Refused to follow redirect (status ${res.status}). Resolve the final URL yourself and re-fetch.`,
+        error: target
+          ? `Refused to follow redirect (status ${res.status}) to ${target}. To open it, call fetch_found_url with that URL (the user confirms first).`
+          : `Refused to follow redirect (status ${res.status}). Resolve the final URL yourself and re-fetch.`,
       };
     }
 

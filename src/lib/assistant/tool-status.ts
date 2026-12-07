@@ -86,3 +86,34 @@ export function toolCallOutcome(tc: ToolCallLike): ToolCallOutcome {
   }
   return "done";
 }
+
+/**
+ * The arguments of a proposed outside action that the user must see to judge it,
+ * per tool, in display order. The preview (`result.change`) holds the model's
+ * exact arguments, so the chip shows them as sent, not as the model describes them.
+ */
+const PROPOSAL_FIELDS: Record<string, readonly (readonly [key: string, label: string])[]> = {
+  fetch_found_url: [["url", "Link"]],
+  send_email: [["to", "To"], ["cc", "Cc"], ["bcc", "Bcc"], ["subject", "Subject"]],
+  slack_post_message: [["channel", "Channel"]],
+  jira_create_issue: [["projectKey", "Project"], ["summary", "Summary"]],
+  update_calendar_event: [["eventId", "Event"]],
+  nango_proxy_write: [["provider", "App"], ["method", "Method"], ["endpoint", "Path"]],
+};
+
+/** The key details of a proposed outside action, as `[label, value]` pairs. Empty when not proposed or not listed. */
+export function proposalDetails(tc: ToolCallLike): [string, string][] {
+  if (toolCallOutcome(tc) !== "proposed" || !tc.name) return [];
+  const fields = PROPOSAL_FIELDS[tc.name];
+  const change = (tc.result as { change?: unknown }).change;
+  if (!fields || !change || typeof change !== "object" || Array.isArray(change)) return [];
+  const out: [string, string][] = [];
+  for (const [key, label] of fields) {
+    const v = (change as Record<string, unknown>)[key];
+    // Show every value as the executor would receive it; never drop one it might act on.
+    const show = (x: unknown) => (typeof x === "string" ? x : JSON.stringify(x) ?? "");
+    const text = v === undefined || v === null ? "" : Array.isArray(v) ? v.map(show).join(", ") : show(v);
+    if (text) out.push([label, text]);
+  }
+  return out;
+}

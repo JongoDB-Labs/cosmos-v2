@@ -192,3 +192,20 @@ describe("assistant messages — page context", () => {
     expect((body.data ?? body).contextAccepted).toEqual({ projectId: false, boardId: B, workItemId: false, filters: false });
   });
 });
+
+// fetch_url opens only a link the user typed: the loop gets the user's own
+// messages, never the assistant's, plus this turn's message even when the
+// history read stops before it.
+describe("assistant messages — which texts count as typed by the user", () => {
+  it("passes only USER messages and this turn's message", async () => {
+    prisma.assistantMessage.findMany.mockResolvedValue([
+      { role: "USER", content: "read https://u.example/" },
+      { role: "ASSISTANT", content: "see https://a.example/" },
+    ]);
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+
+    await POST(streamRequest("application/json"), { params });
+
+    expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual(["read https://u.example/", "how many projects?"]);
+  });
+});

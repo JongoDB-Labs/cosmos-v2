@@ -38,10 +38,10 @@ describe("executeTool → connector dispatch", () => {
     ]);
   });
 
-  it("audits the Nango proxy only when it wrote", async () => {
-    await executeTool("nango_proxy_request", { method: "GET", endpoint: "/x" }, ctx("nango_proxy_request"));
+  it("audits the Nango write tool, not the read tool", async () => {
+    await executeTool("nango_proxy_read", { method: "GET", endpoint: "/x" }, ctx("nango_proxy_read"));
     expect(logAudit).not.toHaveBeenCalled();
-    await executeTool("nango_proxy_request", { method: "POST", endpoint: "/x" }, ctx("nango_proxy_request"));
+    await executeTool("nango_proxy_write", { method: "POST", endpoint: "/x" }, ctx("nango_proxy_write"));
     expect(logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "assistant.nango_request.sent" }));
   });
 

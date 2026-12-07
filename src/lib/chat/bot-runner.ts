@@ -219,6 +219,9 @@ export async function runChatBot(args: {
       args.bot === "notetaker"
         ? "Summarize the recent conversation above into Decisions and Action items."
         : `${invoker} asks: ${(args.prompt ?? "").trim() || "(no question provided)"}`;
+    // The invoker's own words only (never channel history, which anyone can post
+    // into): fetch_url opens only a link that appears here.
+    const userTexts = args.bot === "notetaker" ? [] : [(args.prompt ?? "").trim()];
 
     // Two-stage tool gating. (1) Start from the bot's CANDIDATE set: the
     // note-taker uses its explicit allow-list (read tools + create_work_item) —
@@ -279,6 +282,7 @@ export async function runChatBot(args: {
         conversationId: channel.id,
         systemPrompt,
         initialPrompt,
+        userTexts,
         model,
         tools,
       });
@@ -303,6 +307,7 @@ export async function runChatBot(args: {
         conversationId: channel.id,
         systemPrompt,
         initialPrompt,
+        userTexts,
         model,
         tools,
       });
@@ -329,6 +334,7 @@ export async function runChatBot(args: {
         botUserId,
         systemPrompt,
         initialPrompt,
+        userTexts,
         model,
         tools,
         tenantClass,
@@ -378,6 +384,7 @@ async function runStreamingAssistant(args: {
   botUserId: string;
   systemPrompt: string;
   initialPrompt: string;
+  userTexts: string[];
   model: string;
   tools: typeof cosmosTools;
   tenantClass: "gov" | "commercial";
@@ -433,6 +440,7 @@ async function runStreamingAssistant(args: {
       conversationId: channel.id,
       systemPrompt: args.systemPrompt,
       initialPrompt: args.initialPrompt,
+      userTexts: args.userTexts,
       model: args.model,
       tools: args.tools,
       onDelta: (textSoFar) => {

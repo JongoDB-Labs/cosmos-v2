@@ -694,6 +694,8 @@ export const BARE_USER_REF_COLUMNS: ReadonlyMap<string, readonly string[]> = new
   ["meeting_attendees", ["user_id"]],
   ["sync_meetings", ["created_by_id"]],
   ["assistant_conversations", ["user_id"]],
+  // The user whose agent run minted the handle; a handle resolves only for them.
+  ["egress_handles", ["user_id"]],
   ["session_records", ["user_id"]],
   ["connector_credentials", ["user_id"]],
   // Adjudicated 2026-10-01, closing the ratchet's own backlog. Each is @db.Uuid

@@ -261,11 +261,11 @@ describe("INVARIANT LOCK — every connector tool declares read or write", () =>
     const writes = [...connectorToolNames()].filter((n) => connectorToolAccess(n) === "write").sort();
     expect(writes).toEqual([
       "create_calendar_event", "create_drive_folder", "delete_calendar_event", "jira_create_issue",
-      "nango_proxy_request", "send_email", "share_calendar_event", "slack_post_message", "update_calendar_event",
+      "nango_proxy_write", "send_email", "share_calendar_event", "slack_post_message", "update_calendar_event",
     ]);
-    expect(connectorToolAccess("nango_proxy_request", { method: "GET" })).toBe("read");
-    expect(connectorToolAccess("nango_proxy_request", {})).toBe("read"); // no method ⇒ GET, as the executor does
-    expect(connectorToolAccess("nango_proxy_request", { method: "delete" })).toBe("write");
+    // The split proxy: the read tool is GET-only, the write tool always a write.
+    expect(connectorToolAccess("nango_proxy_read", { method: "GET" })).toBe("read");
+    expect(connectorToolAccess("nango_proxy_write", { method: "GET" })).toBe("write");
     expect(connectorToolAccess("not_a_connector_tool")).toBeUndefined();
   });
 });
