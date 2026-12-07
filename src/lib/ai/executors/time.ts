@@ -47,6 +47,11 @@ export async function logTime(
     return { error: `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ")}` };
   }
   const data = parsed.data;
+  // One calendar day for both the pay period and the stored entry: the UTC day
+  // of the given date, which is the day the DATE column keeps.
+  const when = new Date(data.date);
+  if (Number.isNaN(when.getTime())) return { error: "date must be a calendar date (YYYY-MM-DD) or an ISO date-time." };
+  const day = when.toISOString().slice(0, 10);
 
   // Logging your OWN time is always allowed, but not against a project you
   // cannot open: a team-scoped project is restricted to its members, and
@@ -67,14 +72,14 @@ export async function logTime(
 
   // The pay period the entry belongs to, as the time-entry API does, resolved
   // before the insert so the entry is never unattached.
-  const timesheetId = await timesheetIdForEntry(ctx.orgId, ctx.userId, data.date);
+  const timesheetId = await timesheetIdForEntry(ctx.orgId, ctx.userId, day);
 
   const entry = await prisma.timeEntry.create({
     data: {
       orgId: ctx.orgId,
       userId: ctx.userId,
       timesheetId,
-      date: new Date(data.date),
+      date: new Date(`${day}T00:00:00.000Z`),
       hours: data.hours,
       rate: data.rate ?? null,
       client: data.client ?? null,

@@ -34,7 +34,7 @@ import { teamFilter } from "./teams";
 import { calendarDateInput, toCalendarNoonUTC } from "../date-input";
 import { allocateTicketNumber, allocateSortOrder } from "@/lib/work-items/allocate";
 import { intervalRequirementError } from "@/lib/work-items/interval-required.server";
-import { refsError } from "@/lib/rbac/foreign-refs";
+import { foreignRef, refsError } from "@/lib/rbac/foreign-refs";
 import { escapeLike } from "@/lib/query/like";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────
@@ -209,13 +209,10 @@ async function resolveWorkItemTypeId(
   projectId: string,
   typeOrId: string
 ): Promise<string | null> {
-  // Already a uuid? Only this org's types or a shared one, never another org's.
+  // Already a uuid? Only this org's types or a shared one (the create API's
+  // own reference rule), never another org's.
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(typeOrId)) {
-    const exists = await prisma.workItemType.findFirst({
-      where: { id: typeOrId, OR: [{ orgId }, { orgId: null }] },
-      select: { id: true },
-    });
-    if (exists) return exists.id;
+    if (!(await foreignRef(prisma, { orgId }, { workItemType: typeOrId }))) return typeOrId;
   }
 
   const normalized = typeOrId.trim().toLowerCase();
@@ -313,12 +310,6 @@ export async function createWorkItem(
     if (!resolvedTypeId) {
       return { error: `No work item type found for "${data.type ?? "task"}"` };
     }
-    // The resolved type goes through the create API's own check too.
-    const foreignType = await refsError(
-      { orgId: ctx.orgId, projectId: data.projectId },
-      { workItemType: resolvedTypeId },
-    );
-    if (foreignType) return { error: foreignType };
   }
 
   // Same rule as the create API (COSMOS-205): the model gets the reason back

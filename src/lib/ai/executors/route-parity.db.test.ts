@@ -28,6 +28,7 @@ import { createWorkItem } from "./work-items";
 import { listObjectives } from "./okrs";
 import { logTime } from "./time";
 import { executeTool } from "@/lib/ai/tool-executor";
+import { narrowAuthToPolicyProjects } from "@/lib/ai/policy/project-scope";
 import { PUT as crmPut } from "@/app/api/v1/orgs/[orgId]/crm/contacts/[contactId]/route";
 import { DELETE as meetingDelete, PUT as meetingPut } from "@/app/api/v1/orgs/[orgId]/meetings/[meetingId]/route";
 
@@ -172,6 +173,28 @@ describe("Cosmo's tools follow the app's routes for the same actor", () => {
       });
     }
 
+    it("a meeting on a team-only project the caller is not on reads as missing, and is left alone", async () => {
+      const hidden = (await prisma.project.create({
+        data: { orgId, name: "Hidden", key: `PH${stamp.slice(-4)}`.toUpperCase(), teamScopedAccess: true },
+      })).id;
+      const m = await meetingBy(control.userId, hidden);
+      expect(await updateMeeting({ meetingId: m, title: "by Cosmo" }, control)).toEqual({ error: "Meeting not found" });
+      expect(await deleteMeeting({ meetingId: m }, control)).toEqual({ error: "Meeting not found" });
+      expect(await meetingTitle(m)).toBe("Original");
+    });
+
+    it("a Cosmo limited to some projects can't change a meeting with no project, as a project-limited key can't", async () => {
+      // Intended: a project allowlist acts like an API key's project scope, and
+      // the meeting routes refuse such a key a meeting outside its projects.
+      const limited: ToolContext = { ...control, auth: narrowAuthToPolicyProjects(control.auth, [p1]) };
+      const m = await meetingBy(control.userId, null);
+      expect(await updateMeeting({ meetingId: m, title: "by Cosmo" }, limited)).toEqual({ error: "Access denied by policy" });
+      expect(await deleteMeeting({ meetingId: m }, limited)).toEqual({ error: "Access denied by policy" });
+      expect(await meetingTitle(m)).toBe("Original");
+      // The same caller without the limit may.
+      expect(await updateMeeting({ meetingId: m, title: "by Cosmo" }, control)).toMatchObject({ updated: true });
+    });
+
     it("the control edits a meeting the other member created", async () => {
       const m = await meetingBy(otherId, null);
       expect(await updateMeeting({ meetingId: m, title: "by Cosmo" }, control)).toMatchObject({ updated: true });
@@ -284,5 +307,25 @@ describe("Cosmo's tools follow the app's routes for the same actor", () => {
     const sheet = await prisma.timesheet.findUniqueOrThrow({ where: { id: entry.timesheetId! } });
     expect(sheet.userId).toBe(control.userId);
     expect(sheet.periodStart.toISOString().slice(0, 10)).toBe("2026-11-30");
+  });
+
+  it("log_time files a date-time with an offset under the week of the day it stores", async () => {
+    // Sunday 23:30 at UTC-5 is Monday 04:30 UTC: the entry is stored on Monday
+    // 2026-11-30, so it belongs to the week starting that Monday, not the week before.
+    const out = (await logTime({ date: "2026-11-29T23:30:00-05:00", hours: 1 }, control)) as { id: string };
+    const entry = await prisma.timeEntry.findUniqueOrThrow({
+      where: { id: out.id },
+      select: { date: true, timesheet: { select: { periodStart: true } } },
+    });
+    expect(entry.date.toISOString().slice(0, 10)).toBe("2026-11-30");
+    expect(entry.timesheet!.periodStart.toISOString().slice(0, 10)).toBe("2026-11-30");
+  });
+
+  it("log_time refuses a date it can't read, and writes nothing", async () => {
+    const before = await prisma.timeEntry.count({ where: { orgId } });
+    expect(await logTime({ date: "next tuesday-ish", hours: 1 }, control)).toEqual({
+      error: "date must be a calendar date (YYYY-MM-DD) or an ISO date-time.",
+    });
+    expect(await prisma.timeEntry.count({ where: { orgId } })).toBe(before);
   });
 });

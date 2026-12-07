@@ -4,7 +4,7 @@ import { ComplianceFramework, ControlStatus } from "@prisma/client";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { assertPermission, loadAuthContext, type ToolContext } from "./_ctx";
-import { memberDisclosure, scopedRosterUserIds } from "@/lib/members/scoped-roster.server";
+import { memberDisclosure } from "@/lib/members/scoped-roster.server";
 import { escapeLike } from "@/lib/query/like";
 
 const querySchema = z.object({
@@ -98,7 +98,7 @@ export async function updateComplianceControl(
   return { updated: true, previousStatus: existing.status, ...updated };
 }
 
-/** People in the org (name, email, role) — so the AI can assign + notify. */
+/** People in the org (name, role, and email when the caller may read it) — so the AI can assign + notify. */
 const listMembersSchema = z.object({
   query: z.string().trim().max(100).optional(),
   limit: z.number().int().min(1).max(500).optional(),
@@ -108,19 +108,20 @@ const listMembersSchema = z.object({
  * Which org members this caller may list, as `list_org_members` decides it:
  * ORG_READ, then the roster GET /members returns this caller (the whole org for
  * a session, only the scoped projects' people for a project-scoped key).
- * Returns a where clause for `orgMember`, or the tool's refusal. Shared with
- * the assistant's page context (`lib/ai/page-context.ts`), so a person Cosmo
- * is told about is always one this tool would list.
+ * Returns a where clause for `orgMember` and whether emails may be shown (the
+ * members routes' `memberDisclosure`), or the tool's refusal. Shared with the
+ * assistant's page context (`lib/ai/page-context.ts`), so a person Cosmo is
+ * told about is always one this tool would list.
  */
 export async function readableOrgMembersWhere(
   ctx: ToolContext,
-): Promise<{ error: string } | { where: Prisma.OrgMemberWhereInput }> {
+): Promise<{ error: string } | { where: Prisma.OrgMemberWhereInput; emails: boolean }> {
   const denied = await assertPermission(ctx, Permission.ORG_READ);
   if (denied) return denied;
   const auth = await loadAuthContext(ctx);
   if (!auth) return { error: "Insufficient permissions" };
-  const roster = await scopedRosterUserIds(auth);
-  return { where: { orgId: ctx.orgId, ...(roster ? { userId: { in: roster } } : {}) } };
+  const { roster, emails } = await memberDisclosure(auth);
+  return { where: { orgId: ctx.orgId, ...(roster ? { userId: { in: roster } } : {}) }, emails };
 }
 
 export async function listOrgMembers(
@@ -136,11 +137,9 @@ export async function listOrgMembers(
   const { query, limit } = parsed.data;
   const readable = await readableOrgMembersWhere(ctx);
   if ("error" in readable) return readable;
-  const auth = await loadAuthContext(ctx);
-  if (!auth) return { error: "Insufficient permissions" };
   // The members routes' own rule for email addresses: shown, and searchable,
   // only for a caller who may read them.
-  const { emails } = await memberDisclosure(auth);
+  const { emails } = readable;
   // Looking someone up by name ("who is Sam?") matches the name, or the email
   // when the caller may read emails, case-insensitively, so the model need not
   // page the whole roster.

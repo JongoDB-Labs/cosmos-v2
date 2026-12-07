@@ -103,6 +103,7 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "Your account isn't linked to a Microsoft sign-in, so your Microsoft 365 mail, calendar and files can't be opened here. Sign in with Microsoft once to link it.",
   "attendees is required: the email addresses to invite",
   "channel is required (none provided and the Slack integration has no defaultChannel configured).",
+  "date must be a calendar date (YYYY-MM-DD) or an ISO date-time.",
   "endpoint is required (the provider-relative API path, e.g. '/v3/objects/contacts').",
   "endpoint must be a plain provider path starting with '/' (no '..', encoded dots or slashes, doubled slashes, a backslash, '#', '@', a scheme or control characters).",
   "eventId is required",
