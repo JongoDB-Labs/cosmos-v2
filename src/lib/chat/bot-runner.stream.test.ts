@@ -139,11 +139,12 @@ describe("runChatBot — no confirm-class tool reaches a bot", () => {
     }
   });
 
-  it("a READONLY bot is not offered the Nango read proxy", async () => {
+  it("a READONLY bot is offered the Nango read proxy but not the write proxy", async () => {
     runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
     await runChatBot({ bot: "answerer", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
     const names = (runAgentLoop.mock.calls[0][0].tools as { name: string }[]).map((t) => t.name);
-    expect(names).not.toContain("nango_proxy_read");
+    expect(names).toContain("nango_proxy_read");
+    expect(names).not.toContain("nango_proxy_write");
     expect(names).toContain("github_list_issues");
   });
 

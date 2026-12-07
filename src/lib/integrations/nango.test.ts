@@ -38,6 +38,8 @@ import {
   getConnection,
   getNangoToken,
   nangoProxy,
+  resolveOrgConnection,
+  RESOLVE_PAGE_LIMIT,
 } from "./nango";
 
 const ORG = "11111111-1111-1111-1111-111111111111";
@@ -184,5 +186,97 @@ describe("enabled: forwards org-scoped ids to the SDK; never logs the key", () =
     expect(await getNangoToken(ORG, "hubspot")).toBeNull();
     nangoInstance.getToken.mockRejectedValue(new Error("boom"));
     expect(await getNangoToken(ORG, "hubspot")).toBeNull();
+  });
+});
+
+describe("reads: an explicit connection id and the org's own connection", () => {
+  beforeEach(() => enable());
+
+  it("nangoProxy uses an explicit connectionId as is (no fallback to the derived id) and forwards no body or headers", async () => {
+    nangoInstance.proxy.mockResolvedValue({ status: 200, data: {} });
+    await nangoProxy(ORG, "hubspot-prod", {
+      method: "GET",
+      endpoint: "/crm/v3/objects/contacts",
+      params: { limit: "10" },
+      connectionId: "nango-generated-id",
+    });
+    expect(nangoInstance.proxy).toHaveBeenCalledWith({
+      method: "GET",
+      endpoint: "/crm/v3/objects/contacts",
+      providerConfigKey: "hubspot-prod",
+      connectionId: "nango-generated-id",
+      params: { limit: "10" },
+      data: undefined,
+      headers: undefined,
+    });
+  });
+
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: 1,
+    connection_id: "conn-a",
+    provider_config_key: "hubspot",
+    provider: "hubspot",
+    created: "2026-12-01T00:00:00.000Z",
+    end_user: { id: `${ORG}:hubspot` },
+    tags: {},
+    metadata: null,
+    errors: [],
+    ...over,
+  });
+
+  it("asks Nango for this org's end user and integration, metadata only", async () => {
+    nangoInstance.listConnections.mockResolvedValue({ connections: [row()] });
+    expect(await resolveOrgConnection(ORG, "hubspot")).toEqual({ connectionId: "conn-a", provider: "hubspot" });
+    expect(nangoInstance.listConnections).toHaveBeenCalledWith({ userId: `${ORG}:hubspot`, integrationId: "hubspot", limit: RESOLVE_PAGE_LIMIT });
+    expect(nangoInstance.getConnection).not.toHaveBeenCalled();
+    expect(nangoInstance.getToken).not.toHaveBeenCalled();
+  });
+
+  it("ignores rows that are not exactly this org's end user and integration, or are malformed", async () => {
+    nangoInstance.listConnections.mockResolvedValue({
+      connections: [
+        row({ connection_id: "other-org", end_user: { id: `${OTHER_ORG}:hubspot` } }),
+        row({ connection_id: "prefix", end_user: { id: `${ORG}:hubspot-x` } }),
+        row({ connection_id: "no-user", end_user: null }),
+        row({ connection_id: "other-key", provider_config_key: "salesforce" }),
+        row({ connection_id: "" }),
+        row({ connection_id: 5 }),
+        row({ provider: "" }),
+        row({ provider: undefined }),
+        null,
+        "x",
+      ],
+    });
+    expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
+  });
+
+  it("picks the newest of several matching rows", async () => {
+    nangoInstance.listConnections.mockResolvedValue({
+      connections: [
+        row({ connection_id: "old", created: "2026-11-01T00:00:00.000Z" }),
+        row({ connection_id: "new", created: "2026-12-05T00:00:00.000Z" }),
+        row({ connection_id: "mid", created: "2026-11-20T00:00:00.000Z" }),
+      ],
+    });
+    expect(await resolveOrgConnection(ORG, "hubspot")).toEqual({ connectionId: "new", provider: "hubspot" });
+  });
+
+  it("returns null on a full page, an unparseable date, an SDK error, a bad shape, or when disabled", async () => {
+    nangoInstance.listConnections.mockResolvedValue({ connections: Array.from({ length: RESOLVE_PAGE_LIMIT }, () => row()) });
+    expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
+
+    nangoInstance.listConnections.mockResolvedValue({ connections: [row(), row({ created: "not a date" })] });
+    expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
+
+    nangoInstance.listConnections.mockRejectedValue(new Error("400 unknown query key"));
+    expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
+
+    nangoInstance.listConnections.mockResolvedValue({ error: "x" });
+    expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
+
+    disable();
+    nangoInstance.listConnections.mockClear();
+    expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
+    expect(nangoInstance.listConnections).not.toHaveBeenCalled();
   });
 });

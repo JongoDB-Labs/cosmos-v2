@@ -14,10 +14,12 @@ const wrapper = vi.hoisted(() => ({
   listConnections: vi.fn(),
   getConnection: vi.fn(),
   nangoProxy: vi.fn(),
+  resolveOrgConnection: vi.fn(),
 }));
 vi.mock("@/lib/integrations/nango", () => wrapper);
 
-import { executeNangoTool, isSafeProxyEndpoint, NANGO_TOOL_NAMES } from "./nango";
+import { executeNangoRead, executeNangoTool, isSafeProxyEndpoint, NANGO_TOOL_NAMES } from "./nango";
+import type { ReadAllowlist } from "./nango-read-allowlist";
 
 const ORG = "org-1";
 const USER = "user-1";
@@ -37,6 +39,7 @@ describe("L3 — executor hard-refuses a gov (or class-absent) tenant BEFORE any
     expect(wrapper.listConnections).not.toHaveBeenCalled();
     expect(wrapper.getConnection).not.toHaveBeenCalled();
     expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+    expect(wrapper.resolveOrgConnection).not.toHaveBeenCalled();
     expect(wrapper.nangoEnabled).not.toHaveBeenCalled(); // refused before the enabled check too
   });
 
@@ -94,6 +97,9 @@ describe("commercial path — forwards org-scoped to the wrapper", () => {
     const res = (await executeNangoTool("nango_list_connections", {}, commCtx)) as { error?: string };
     expect(res.error).toMatch(/not configured/i);
     expect(wrapper.listConnections).not.toHaveBeenCalled();
+    const read = (await executeNangoTool("nango_proxy_read", { provider: "hubspot", endpoint: "/crm/v3/owners" }, commCtx)) as { error?: string };
+    expect(read.error).toMatch(/not configured/i);
+    expect(wrapper.resolveOrgConnection).not.toHaveBeenCalled();
   });
 
   it("unknown tool name → null (not a nango tool)", async () => {
@@ -150,9 +156,10 @@ describe("proxy split: read is GET-only and fails closed; write needs a write me
     expect(wrapper.nangoProxy).not.toHaveBeenCalled();
   });
 
-  it("nango_proxy_read refuses every provider until an endpoint allowlist exists", async () => {
-    const res = (await executeNangoTool("nango_proxy_read", { provider: "hubspot", endpoint: "/v3/objects/contacts" }, commCtx)) as { error?: string };
-    expect(res.error).toMatch(/not enabled yet/);
+  it("nango_proxy_read refuses a connected provider type that has no allowlist entry", async () => {
+    wrapper.resolveOrgConnection.mockResolvedValue({ connectionId: "c1", provider: "salesforce" });
+    const res = (await executeNangoTool("nango_proxy_read", { provider: "hubspot", endpoint: "/crm/v3/owners" }, commCtx)) as { error?: string };
+    expect(res.error).toBe("This endpoint is not on the approved read list for this provider.");
     expect(wrapper.nangoProxy).not.toHaveBeenCalled();
   });
 
@@ -219,5 +226,122 @@ describe("endpoint and provider stay inside /proxy/", () => {
     expect(isSafeProxyEndpoint("/v3/objects", "https://h.example/nango")).toBe(true);
     expect(isSafeProxyEndpoint("/v3/objects", "https://h.example")).toBe(true);
     expect(isSafeProxyEndpoint("/v3/objects", undefined)).toBe(false);
+  });
+});
+
+describe("nango_proxy_read: approved endpoints only, through the org's own connection", () => {
+  const commCtx = { orgId: ORG, userId: USER, tenantClass: "commercial" as const };
+  const OK_ARGS = { provider: "hubspot", endpoint: "/crm/v3/objects/contacts", params: { limit: 10, properties: ["email", "firstname"] } };
+  const read = async (over: Record<string, unknown> = {}) =>
+    (await executeNangoTool("nango_proxy_read", { ...OK_ARGS, ...over }, commCtx)) as { error?: string };
+
+  beforeEach(() => {
+    wrapper.resolveOrgConnection.mockResolvedValue({ connectionId: "nango-conn-1", provider: "hubspot" });
+    wrapper.nangoProxy.mockResolvedValue({ success: true, status: 200, data: { results: [] } });
+  });
+
+  it("a listed read goes out as a GET with rebuilt params and the resolved connection id only", async () => {
+    const res = await read({
+      headers: { "X-HTTP-Method-Override": "DELETE" },
+      data: { a: 1 },
+      orgId: "other-org",
+      connectionId: "evil",
+    });
+    expect(res).toEqual({ success: true, status: 200, data: { results: [] } });
+    expect(wrapper.resolveOrgConnection).toHaveBeenCalledWith(ORG, "hubspot");
+    expect(wrapper.nangoProxy).toHaveBeenCalledWith(ORG, "hubspot", {
+      method: "GET",
+      endpoint: "/crm/v3/objects/contacts",
+      params: { limit: "10", properties: "email,firstname" },
+      connectionId: "nango-conn-1",
+    });
+  });
+
+  it("the allowlist is keyed by the connection's provider type, not the integration id", async () => {
+    await read({ provider: "hubspot-prod" });
+    expect(wrapper.resolveOrgConnection).toHaveBeenCalledWith(ORG, "hubspot-prod");
+    expect(wrapper.nangoProxy).toHaveBeenCalledWith(ORG, "hubspot-prod", expect.objectContaining({ connectionId: "nango-conn-1" }));
+  });
+
+  it("no connection for the org → refused, no proxy call", async () => {
+    wrapper.resolveOrgConnection.mockResolvedValue(null);
+    expect((await read()).error).toBe("This organization has no connection for that provider.");
+    expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+  });
+
+  it("an endpoint that is not plain path segments is refused before any Nango call", async () => {
+    for (const endpoint of ["/crm/v3/owners?email=x", "/crm/v3/owners;x", "/crm/v3/%6fwners", "/crm/v3/owners/", "/crm/v3/./owners", "/crm/v3/owners+1"]) {
+      expect((await read({ endpoint, params: undefined })).error, endpoint).toBe(
+        "nango_proxy_read needs a plain path of letters, digits, '.', '_', '~' or '-' segments, with no query string or trailing '/'. Put query values in params.",
+      );
+    }
+    expect(wrapper.resolveOrgConnection).not.toHaveBeenCalled();
+    expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+  });
+
+  it("an endpoint no provider lists is refused before any Nango call", async () => {
+    for (const endpoint of ["/crm/v3/objects/contacts/batch/read", "/CRM/v3/owners", "/crm/v3/objects/notes", "/crm/v3/owners/1.json", "/crm/v3/objects/contacts/abc"]) {
+      expect((await read({ endpoint, params: undefined })).error, endpoint).toBe("This endpoint is not on the approved read list.");
+    }
+    expect(wrapper.resolveOrgConnection).not.toHaveBeenCalled();
+    expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+  });
+
+  it("an endpoint listed only for another provider type is refused after the lookup", async () => {
+    const list: ReadAllowlist = { a: [{ path: ["only-a"] }], b: [{ path: ["only-b"] }] };
+    wrapper.resolveOrgConnection.mockResolvedValue({ connectionId: "c", provider: "b" });
+    const res = (await executeNangoRead({ provider: "key", endpoint: "/only-a" }, commCtx, list)) as { error?: string };
+    expect(res.error).toBe("This endpoint is not on the approved read list for this provider.");
+    expect(wrapper.resolveOrgConnection).toHaveBeenCalledTimes(1);
+    expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+  });
+
+  it("params outside the endpoint's list or type are refused", async () => {
+    const UNKNOWN = "A query parameter is not allowed for this endpoint.";
+    const VALUE = "A query parameter value is not valid for this endpoint.";
+    const cases: [unknown, string][] = [
+      [{ email: "a@b.c" }, UNKNOWN],
+      [{ constructor: 1 }, UNKNOWN],
+      [{ toString: 1 }, UNKNOWN],
+      [JSON.parse('{"__proto__": 1}'), UNKNOWN],
+      [{ limit: 0 }, VALUE],
+      [{ limit: 101 }, VALUE],
+      [{ limit: 1.5 }, VALUE],
+      [{ limit: "1a" }, VALUE],
+      [{ limit: [1] }, VALUE],
+      [{ archived: "yes" }, VALUE],
+      [{ properties: Array.from({ length: 51 }, (_, i) => `p${i}`) }, VALUE],
+      [{ properties: ["a,b"] }, VALUE],
+      [{ properties: ["a%2Cb"] }, VALUE],
+      [{ properties: ["x".repeat(65)] }, VALUE],
+      [{ properties: "email,firstname" }, VALUE],
+      [{ properties: [] }, VALUE],
+      [{ after: "abc%2F" }, VALUE],
+      [{ after: "a,b" }, VALUE],
+      [{ after: "a+b" }, VALUE],
+      [{ after: { x: 1 } }, VALUE],
+      [["limit"], "params must be an object of query values."],
+      ["limit=10", "params must be an object of query values."],
+    ];
+    for (const [params, msg] of cases) {
+      expect((await read({ params })).error, JSON.stringify(params)).toBe(msg);
+    }
+    expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+  });
+
+  it("accepted param forms are rebuilt as strings", async () => {
+    await read({ params: { limit: "10", archived: "false", after: "NTI1Cg%3D%3D" } });
+    expect(wrapper.nangoProxy).toHaveBeenLastCalledWith(ORG, "hubspot", expect.objectContaining({ params: { limit: "10", archived: "false", after: "NTI1Cg==" } }));
+    await read({ params: { archived: true, after: "NTI1Cg==" } });
+    expect(wrapper.nangoProxy).toHaveBeenLastCalledWith(ORG, "hubspot", expect.objectContaining({ params: { archived: "true", after: "NTI1Cg==" } }));
+  });
+
+  it("a param naming the HTTP method is refused even when a rule lists it", async () => {
+    const list: ReadAllowlist = { hubspot: [{ path: ["x"], params: { _method: { kind: "token", max: 10 }, "X-Http-Method-Override": { kind: "token", max: 10 } } }] };
+    for (const key of ["_method", "X-Http-Method-Override"]) {
+      const res = (await executeNangoRead({ provider: "hubspot", endpoint: "/x", params: { [key]: "DELETE" } }, commCtx, list)) as { error?: string };
+      expect(res.error, key).toBe("params may not set the HTTP method.");
+    }
+    expect(wrapper.nangoProxy).not.toHaveBeenCalled();
   });
 });

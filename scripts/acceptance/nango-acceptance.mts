@@ -11,11 +11,19 @@
 //   2. the 4-layer gov-block (tool-list L1, dispatch L2, executor L3 — L4 is the HTTP
 //      route, proved separately by curl in the acceptance shell);
 //   3. the commercial path gets the tools + dispatch routes to the executor;
-//   4. a programmatic connection + proxy via an API_KEY provider IF feasible.
+//   4. the read path against a real connection, when one is given (step 6).
 // Exits NON-ZERO on any failure (no fake-green).
+//
+// ACTIVATION GATE: do not turn Nango on in a deployment until step 6 has passed for
+// each provider on the read allowlist (src/lib/ai/executors/nango-read-allowlist.ts).
+// Step 6 needs a real test account connected through the app's Connect flow:
+//   NANGO_ACCEPT_ORG_ID=<org uuid that connected it>  NANGO_ACCEPT_KEY=<integration id>
+//   NANGO_ACCEPT_OTHER_ORG_ID=<a second org uuid with NO connection under that key>
+// Without them step 6 reports SKIPPED, which does NOT satisfy the gate.
 
 import { listConnections, nangoEnabled } from "@/lib/integrations/nango";
 import { executeNangoTool } from "@/lib/ai/executors/nango";
+import { resolveOrgConnection } from "@/lib/integrations/nango";
 import { connectorToolDefs, connectorToolNames, executeConnectorTool } from "@/lib/ai/connectors/index";
 import { Permission } from "@/lib/rbac/permissions";
 import type { AuthContext } from "@/lib/rbac/check";
@@ -79,15 +87,37 @@ async function main() {
   check("commercial executeConnectorTool(nango_list_connections) reaches Nango (non-error)", commReached,
     commReached ? "ok" : JSON.stringify(commList));
 
-  // ── 6. Programmatic connection + proxy via an API_KEY provider (best effort) ───
-  // Creating a working connection needs a provider config (integration) created on
-  // the server first AND a real API key for the provider. We ATTEMPT it; if the
-  // provider/integration isn't configured, we DOCUMENT the limitation rather than
-  // fake a green (the wrapper-reaches-Nango + gov-block above are the hard proofs).
-  console.log("\n[6] Connection + proxy via an API_KEY provider (best-effort):");
-  console.log("    (Skipped-live: a working connection needs a provider-config + real provider creds —");
-  console.log("     out of scope for the sandbox; the wrapper REACHING Nango [step 1/5] + the gov-block");
-  console.log("     [steps 2-4] are the load-bearing proofs. See the acceptance notes.)");
+  // ── 6. Read path against a real connection (the activation gate) ──────────────
+  console.log("\n[6] Read path against a real connection (activation gate):");
+  const acceptOrg = process.env.NANGO_ACCEPT_ORG_ID;
+  const acceptKey = process.env.NANGO_ACCEPT_KEY;
+  const otherOrg = process.env.NANGO_ACCEPT_OTHER_ORG_ID;
+  if (!acceptOrg || !acceptKey || !otherOrg) {
+    console.log("    SKIPPED: set NANGO_ACCEPT_ORG_ID, NANGO_ACCEPT_KEY and NANGO_ACCEPT_OTHER_ORG_ID.");
+    console.log("    A skipped step 6 does not satisfy the activation gate.");
+  } else {
+    // The pinned server accepts the end-user / integration / limit filters and
+    // returns end_user on each row, so the org's own connection resolves.
+    const conn = await resolveOrgConnection(acceptOrg, acceptKey);
+    check("resolveOrgConnection finds the org's own Connect-flow connection", conn !== null, conn ? `provider type ${conn.provider}` : "no match");
+    // Another org never resolves this org's connection under the same key.
+    check("a second org resolves nothing under the same integration key", (await resolveOrgConnection(otherOrg, acceptKey)) === null);
+    // A listed read reaches the provider (record the status; a provider redirect,
+    // if any, shows up in the Nango server log for this request).
+    const res = (await executeNangoTool(
+      "nango_proxy_read",
+      { provider: acceptKey, endpoint: "/crm/v3/owners", params: { limit: 1 } },
+      { orgId: acceptOrg, userId: "acceptance", tenantClass: "commercial" },
+    )) as { success?: boolean; status?: number; error?: string };
+    check("a listed read returns a real response", res?.success === true, res?.error ?? `HTTP ${res?.status}`);
+    // An unlisted read is refused before reaching the provider.
+    const refused = (await executeNangoTool(
+      "nango_proxy_read",
+      { provider: acceptKey, endpoint: "/crm/v3/objects/contacts/batch/read" },
+      { orgId: acceptOrg, userId: "acceptance", tenantClass: "commercial" },
+    )) as { error?: string };
+    check("an unlisted read is refused", /approved read list/.test(refused?.error ?? ""), refused?.error ?? "");
+  }
 
   console.log(`\n=== RESULT: ${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`} ===\n`);
   process.exit(failures === 0 ? 0 : 1);
