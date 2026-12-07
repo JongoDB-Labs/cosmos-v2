@@ -60,7 +60,7 @@ export const nangoTools: ToolDefinition[] = [
         endpoint: {
           type: "string",
           description:
-            "The provider-relative API path, starting with '/', e.g. '/v3/objects/contacts' or '/crm/v3/owners'.",
+            "The provider-relative API path, starting with '/', e.g. '/crm/v3/objects/contacts' or '/crm/v3/owners'.",
         },
         params: {
           type: "object",
@@ -88,7 +88,7 @@ export const nangoTools: ToolDefinition[] = [
         endpoint: {
           type: "string",
           description:
-            "The provider-relative API path, starting with '/', e.g. '/v3/objects/contacts' or '/crm/v3/owners'.",
+            "The provider-relative API path, starting with '/', e.g. '/crm/v3/objects/contacts' or '/crm/v3/owners'.",
         },
         method: {
           type: "string",

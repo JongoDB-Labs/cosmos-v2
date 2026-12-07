@@ -46,7 +46,7 @@ const READONLY_EXPLICIT = new Set<string>([
 const READONLY_PREFIXES = ["query_", "list_", "get_", "search_", "read_"];
 
 function isReadOnlyTool(name: string): boolean {
-  // Otherwise a connector tool is classified by its descriptor's declared access
+  // A connector tool is classified by its descriptor's declared access
   // (an input-dependent one, like an HTTP proxy, counts as a write here).
   const access = connectorToolAccess(name);
   if (access !== undefined) return access === "read";

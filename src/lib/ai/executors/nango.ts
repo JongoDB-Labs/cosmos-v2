@@ -59,7 +59,7 @@ const PROVIDER_INVALID = {
   error: "provider must be a Nango integration id: letters, digits, '-' or '_' only.",
 } as const;
 const ENDPOINT_REQUIRED = {
-  error: "endpoint is required (the provider-relative API path, e.g. '/v3/objects/contacts').",
+  error: "endpoint is required (the provider-relative API path, e.g. '/crm/v3/objects/contacts').",
 } as const;
 const ENDPOINT_INVALID = {
   error: "endpoint must be a plain provider path starting with '/' (no '..', encoded dots or slashes, doubled slashes, a backslash, '#', '@', a scheme or control characters).",
@@ -150,6 +150,9 @@ export async function executeNangoRead(
   ctx: ConnectorToolContext,
   list: ReadAllowlist = NANGO_READ_ALLOWLIST,
 ): Promise<unknown> {
+  // Same L3 gate as executeNangoTool, since this entry is exported too.
+  if (ctx.tenantClass !== "commercial") return GOV_REFUSAL;
+  if (!nangoEnabled()) return NOT_CONFIGURED;
   const checked = checkProxyArgs(args);
   if ("error" in checked) return checked;
   if (!isStrictReadEndpoint(checked.endpoint)) return READ_ENDPOINT_FORMAT;

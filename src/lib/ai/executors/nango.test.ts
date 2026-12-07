@@ -316,6 +316,7 @@ describe("nango_proxy_read: approved endpoints only, through the org's own conne
       [{ properties: ["x".repeat(65)] }, VALUE],
       [{ properties: "email,firstname" }, VALUE],
       [{ properties: [] }, VALUE],
+      [{ after: "a".repeat(129) }, VALUE],
       [{ after: "abc%2F" }, VALUE],
       [{ after: "a,b" }, VALUE],
       [{ after: "a+b" }, VALUE],
@@ -332,6 +333,8 @@ describe("nango_proxy_read: approved endpoints only, through the org's own conne
   it("accepted param forms are rebuilt as strings", async () => {
     await read({ params: { limit: "10", archived: "false", after: "NTI1Cg%3D%3D" } });
     expect(wrapper.nangoProxy).toHaveBeenLastCalledWith(ORG, "hubspot", expect.objectContaining({ params: { limit: "10", archived: "false", after: "NTI1Cg==" } }));
+    await read({ params: { after: "a".repeat(128) } });
+    expect(wrapper.nangoProxy).toHaveBeenLastCalledWith(ORG, "hubspot", expect.objectContaining({ params: { after: "a".repeat(128) } }));
     await read({ params: { archived: true, after: "NTI1Cg==" } });
     expect(wrapper.nangoProxy).toHaveBeenLastCalledWith(ORG, "hubspot", expect.objectContaining({ params: { archived: "true", after: "NTI1Cg==" } }));
   });
@@ -343,5 +346,24 @@ describe("nango_proxy_read: approved endpoints only, through the org's own conne
       expect(res.error, key).toBe("params may not set the HTTP method.");
     }
     expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+  });
+});
+
+describe("executeNangoRead called directly keeps the executor's own gates", () => {
+  it("refuses a gov or class-absent ctx and a disabled Nango before any wrapper call", async () => {
+    const args = { provider: "hubspot", endpoint: "/crm/v3/owners" };
+    expect(((await executeNangoRead(args, { orgId: ORG, userId: USER, tenantClass: "gov" })) as { error?: string }).error).toMatch(/commercial-only/);
+    expect(((await executeNangoRead(args, { orgId: ORG, userId: USER })) as { error?: string }).error).toMatch(/commercial-only/);
+    wrapper.nangoEnabled.mockReturnValue(false);
+    expect(((await executeNangoRead(args, { orgId: ORG, userId: USER, tenantClass: "commercial" })) as { error?: string }).error).toMatch(/not configured/);
+    expect(wrapper.resolveOrgConnection).not.toHaveBeenCalled();
+    expect(wrapper.nangoProxy).not.toHaveBeenCalled();
+  });
+
+  it("always sends GET, whatever method the args carry", async () => {
+    wrapper.resolveOrgConnection.mockResolvedValue({ connectionId: "c1", provider: "hubspot" });
+    wrapper.nangoProxy.mockResolvedValue({ success: true, status: 200, data: {} });
+    await executeNangoRead({ provider: "hubspot", endpoint: "/crm/v3/owners", method: "DELETE" }, { orgId: ORG, userId: USER, tenantClass: "commercial" });
+    expect(wrapper.nangoProxy).toHaveBeenCalledWith(ORG, "hubspot", expect.objectContaining({ method: "GET" }));
   });
 });

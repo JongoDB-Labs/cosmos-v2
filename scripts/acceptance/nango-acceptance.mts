@@ -21,9 +21,8 @@
 //   NANGO_ACCEPT_OTHER_ORG_ID=<a second org uuid with NO connection under that key>
 // Without them step 6 reports SKIPPED, which does NOT satisfy the gate.
 
-import { listConnections, nangoEnabled } from "@/lib/integrations/nango";
+import { listConnections, nangoEnabled, resolveOrgConnection } from "@/lib/integrations/nango";
 import { executeNangoTool } from "@/lib/ai/executors/nango";
-import { resolveOrgConnection } from "@/lib/integrations/nango";
 import { connectorToolDefs, connectorToolNames, executeConnectorTool } from "@/lib/ai/connectors/index";
 import { Permission } from "@/lib/rbac/permissions";
 import type { AuthContext } from "@/lib/rbac/check";
@@ -33,6 +32,8 @@ const caller = (orgId: string, userId: string) =>
   ({ orgId, userId, orgRole: "MEMBER", permissions: Permission.CHAT_USE, basePermissions: Permission.CHAT_USE, abacRules: [] }) as unknown as AuthContext;
 
 let failures = 0;
+// Set when step 6 (the activation gate) did not run.
+let gateSkipped = false;
 function check(name: string, cond: boolean, detail = "") {
   const ok = cond ? "PASS" : "FAIL";
   if (!cond) failures++;
@@ -95,6 +96,7 @@ async function main() {
   if (!acceptOrg || !acceptKey || !otherOrg) {
     console.log("    SKIPPED: set NANGO_ACCEPT_ORG_ID, NANGO_ACCEPT_KEY and NANGO_ACCEPT_OTHER_ORG_ID.");
     console.log("    A skipped step 6 does not satisfy the activation gate.");
+    gateSkipped = true;
   } else {
     // The pinned server accepts the end-user / integration / limit filters and
     // returns end_user on each row, so the org's own connection resolves.
@@ -119,8 +121,17 @@ async function main() {
     check("an unlisted read is refused", /approved read list/.test(refused?.error ?? ""), refused?.error ?? "");
   }
 
-  console.log(`\n=== RESULT: ${failures === 0 ? "ALL CHECKS PASSED" : `${failures} CHECK(S) FAILED`} ===\n`);
-  process.exit(failures === 0 ? 0 : 1);
+  if (failures > 0) {
+    console.log(`\n=== RESULT: ${failures} CHECK(S) FAILED ===\n`);
+    process.exit(1);
+  }
+  if (gateSkipped) {
+    // Exit 2: the checks that ran passed, but the activation gate was not met.
+    console.log("\n=== RESULT: CHECKS PASSED, ACTIVATION GATE NOT MET (step 6 skipped) ===\n");
+    process.exit(2);
+  }
+  console.log("\n=== RESULT: ALL CHECKS PASSED, ACTIVATION GATE MET ===\n");
+  process.exit(0);
 }
 
 main().catch((e) => {

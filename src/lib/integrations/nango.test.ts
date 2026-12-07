@@ -268,8 +268,13 @@ describe("reads: an explicit connection id and the org's own connection", () => 
     nangoInstance.listConnections.mockResolvedValue({ connections: [row(), row({ created: "not a date" })] });
     expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
 
-    nangoInstance.listConnections.mockRejectedValue(new Error("400 unknown query key"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    nangoInstance.listConnections.mockRejectedValue({ response: { status: 400 }, config: { headers: { Authorization: "Bearer SECRET" } } });
     expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();
+    // Logged by status only; nothing from the error object.
+    expect(warn).toHaveBeenLastCalledWith("[nango] connection lookup failed (HTTP 400)");
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/SECRET/);
+    warn.mockRestore();
 
     nangoInstance.listConnections.mockResolvedValue({ error: "x" });
     expect(await resolveOrgConnection(ORG, "hubspot")).toBeNull();

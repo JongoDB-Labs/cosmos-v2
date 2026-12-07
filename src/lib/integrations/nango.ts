@@ -25,8 +25,10 @@
 // ── Org-scoped connection ids (multi-tenant isolation) ──────────────────────────
 // Every org identity we hand Nango is DERIVED from the org id (+ provider):
 // `<orgId>` or `<orgId>:<provider>`. One org can never name another org's
-// connection — the id is built here, not taken from the caller. This mirrors the
-// org-scoped sealed-credential rule in credentials.ts (no cross-tenant read).
+// connection — the id is built here, not taken from the model. This mirrors the
+// org-scoped sealed-credential rule in credentials.ts (no cross-tenant read). The one
+// exception is `nangoProxy`'s `connectionId`, which callers must take only from
+// `resolveOrgConnection` (already checked to be this org's).
 //
 // A connection made through the Connect flow carries that derived id as its END
 // USER id; Nango picks the connection id itself. `resolveOrgConnection` finds such a
@@ -197,12 +199,22 @@ export async function resolveOrgConnection(
       limit: RESOLVE_PAGE_LIMIT,
     });
     rows = (res as { connections?: unknown })?.connections;
-  } catch {
+  } catch (err) {
+    // Status only: the error object can carry request config.
+    const status =
+      (err as { response?: { status?: number } })?.response?.status ?? (err as { status?: number })?.status;
+    console.warn(`[nango] connection lookup failed${typeof status === "number" ? ` (HTTP ${status})` : ""}`);
     return null;
   }
-  if (!Array.isArray(rows)) return null;
+  if (!Array.isArray(rows)) {
+    console.warn("[nango] connection lookup returned no list");
+    return null;
+  }
   // A full page may hide rows; refuse rather than guess which one is newest.
-  if (rows.length >= RESOLVE_PAGE_LIMIT) return null;
+  if (rows.length >= RESOLVE_PAGE_LIMIT) {
+    console.warn("[nango] connection lookup hit the page limit");
+    return null;
+  }
 
   let best: { conn: OrgConnection; created: number } | null = null;
   for (const row of rows) {
@@ -214,7 +226,10 @@ export async function resolveOrgConnection(
     if (typeof r.connection_id !== "string" || r.connection_id.length === 0) continue;
     if (typeof r.provider !== "string" || r.provider.length === 0) continue;
     const created = typeof r.created === "string" ? Date.parse(r.created) : NaN;
-    if (!Number.isFinite(created)) return null;
+    if (!Number.isFinite(created)) {
+      console.warn("[nango] connection lookup found an unreadable date");
+      return null;
+    }
     if (!best || created > best.created) {
       best = { conn: { connectionId: r.connection_id, provider: r.provider }, created };
     }
@@ -250,8 +265,9 @@ export interface NangoProxyRequest {
  * graceful, secret-free `{ error }` when unconfigured / not connected / the upstream
  * API errors.
  *
- * The connection id is the ORG-SCOPED id — a call can only ever act as this org's
- * connection, never another org's.
+ * The connection id is the org-derived `<orgId>:<provider>`, or `req.connectionId`
+ * when given. Callers must take `req.connectionId` only from `resolveOrgConnection`,
+ * which has already checked that the connection is this org's.
  */
 export async function nangoProxy(
   orgId: string,
