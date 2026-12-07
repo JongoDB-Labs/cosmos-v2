@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.570.1",
+    date: "2026-12-07",
+    title: "The assistant follows the app's access rules",
+    highlights: [
+      {
+        kind: "fix",
+        text: "The assistant now follows the same access rules as the app for search, comments, contacts, meetings, OKRs and time entries.",
+      },
+    ],
+  },
+  {
     version: "2.570.0",
     date: "2026-12-04",
     title: "The assistant asks before acting in other apps",
