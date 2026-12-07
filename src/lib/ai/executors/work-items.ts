@@ -205,13 +205,14 @@ async function assertAssigneeInOrg(
  * auto-promoting stories to objectives).
  */
 async function resolveWorkItemTypeId(
+  orgId: string,
   projectId: string,
   typeOrId: string
 ): Promise<string | null> {
-  // Already a uuid?
+  // Already a uuid? Only this org's types or a shared one, never another org's.
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(typeOrId)) {
-    const exists = await prisma.workItemType.findUnique({
-      where: { id: typeOrId },
+    const exists = await prisma.workItemType.findFirst({
+      where: { id: typeOrId, OR: [{ orgId }, { orgId: null }] },
       select: { id: true },
     });
     if (exists) return exists.id;
@@ -305,12 +306,19 @@ export async function createWorkItem(
   let resolvedTypeId = data.workItemTypeId ?? null;
   if (!resolvedTypeId) {
     resolvedTypeId = await resolveWorkItemTypeId(
+      ctx.orgId,
       data.projectId,
       data.type ?? "task"
     );
     if (!resolvedTypeId) {
       return { error: `No work item type found for "${data.type ?? "task"}"` };
     }
+    // The resolved type goes through the create API's own check too.
+    const foreignType = await refsError(
+      { orgId: ctx.orgId, projectId: data.projectId },
+      { workItemType: resolvedTypeId },
+    );
+    if (foreignType) return { error: foreignType };
   }
 
   // Same rule as the create API (COSMOS-205): the model gets the reason back
@@ -834,7 +842,7 @@ export async function listWorkItems(
   }
 
   if (data.type) {
-    const typeId = await resolveWorkItemTypeId(data.projectId, data.type);
+    const typeId = await resolveWorkItemTypeId(ctx.orgId, data.projectId, data.type);
     if (typeId) where.workItemTypeId = typeId;
     // unresolved type → no results (don't 500)
     else return { count: 0, items: [] };

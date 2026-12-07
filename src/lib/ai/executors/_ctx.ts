@@ -5,6 +5,8 @@ import { requireProjectManage } from "@/lib/rbac/require-project-manage";
 import { ConflictError, ForbiddenError, NotFoundError, type AuthContext } from "@/lib/rbac/check";
 import { ProblemError } from "@/lib/openapi/problem";
 import type { OrgRole } from "@prisma/client";
+import { requireAccess } from "@/lib/abac/require-access";
+import type { ResourceAttributes } from "@/lib/abac/engine";
 
 /**
  * Context handed to every AI tool executor — the org and user the chat is
@@ -234,6 +236,29 @@ export async function assertProjectManage(
     return null;
   } catch {
     return { error: "You do not have permission to change this project" };
+  }
+}
+
+/**
+ * The route's own resource gate: `requireAccess(auth, action, resource)` with
+ * the row's attributes (owner, creator, project), so an access rule over the
+ * row binds on the assistant exactly as it does on the REST route. A refusal
+ * comes back in the route's words; anything else is rethrown.
+ */
+export async function assertAccess(
+  ctx: ToolContext,
+  action: PermissionKey,
+  resource: ResourceAttributes,
+): Promise<{ error: string } | null> {
+  const auth = await loadAuthContext(ctx);
+  if (!auth) return { error: "Insufficient permissions" };
+  try {
+    await requireAccess(auth, action, resource);
+    return null;
+  } catch (e) {
+    const refusal = serviceRefusal(e);
+    if (refusal) return refusal;
+    throw e;
   }
 }
 

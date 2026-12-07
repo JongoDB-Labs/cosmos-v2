@@ -4,7 +4,7 @@ import { ComplianceFramework, ControlStatus } from "@prisma/client";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { assertPermission, loadAuthContext, type ToolContext } from "./_ctx";
-import { scopedRosterUserIds } from "@/lib/members/scoped-roster.server";
+import { memberDisclosure, scopedRosterUserIds } from "@/lib/members/scoped-roster.server";
 import { escapeLike } from "@/lib/query/like";
 
 const querySchema = z.object({
@@ -136,14 +136,20 @@ export async function listOrgMembers(
   const { query, limit } = parsed.data;
   const readable = await readableOrgMembersWhere(ctx);
   if ("error" in readable) return readable;
-  // Looking someone up by name ("who is Sam?") matches the name or the email,
-  // case-insensitively, so the model need not page the whole roster.
+  const auth = await loadAuthContext(ctx);
+  if (!auth) return { error: "Insufficient permissions" };
+  // The members routes' own rule for email addresses: shown, and searchable,
+  // only for a caller who may read them.
+  const { emails } = await memberDisclosure(auth);
+  // Looking someone up by name ("who is Sam?") matches the name, or the email
+  // when the caller may read emails, case-insensitively, so the model need not
+  // page the whole roster.
   const match = query
     ? {
         user: {
           OR: [
             { displayName: { contains: escapeLike(query), mode: "insensitive" as const } },
-            { email: { contains: escapeLike(query), mode: "insensitive" as const } },
+            ...(emails ? [{ email: { contains: escapeLike(query), mode: "insensitive" as const } }] : []),
           ],
         },
       }
@@ -156,6 +162,11 @@ export async function listOrgMembers(
   });
   return {
     count: members.length,
-    members: members.map((m) => ({ userId: m.userId, name: m.user.displayName, email: m.user.email, role: m.role })),
+    members: members.map((m) => ({
+      userId: m.userId,
+      name: m.user.displayName,
+      ...(emails && { email: m.user.email }),
+      role: m.role,
+    })),
   };
 }

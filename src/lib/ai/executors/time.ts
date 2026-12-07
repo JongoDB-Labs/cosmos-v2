@@ -11,6 +11,7 @@ import {
 import { NOT_VOIDED } from "@/lib/time/not-voided";
 import { readableTimeUserIds, timeProjectCeiling, timeUserIdFilter } from "@/lib/time/scope";
 import { redactRates } from "@/lib/time/visibility";
+import { timesheetIdForEntry } from "@/lib/time/timesheet";
 import { refsError } from "@/lib/rbac/foreign-refs";
 
 const logTimeSchema = z.object({
@@ -64,10 +65,15 @@ export async function logTime(
   );
   if (foreignRow) return { error: foreignRow };
 
+  // The pay period the entry belongs to, as the time-entry API does, resolved
+  // before the insert so the entry is never unattached.
+  const timesheetId = await timesheetIdForEntry(ctx.orgId, ctx.userId, data.date);
+
   const entry = await prisma.timeEntry.create({
     data: {
       orgId: ctx.orgId,
       userId: ctx.userId,
+      timesheetId,
       date: new Date(data.date),
       hours: data.hours,
       rate: data.rate ?? null,

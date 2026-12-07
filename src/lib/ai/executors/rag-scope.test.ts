@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   memberOf: { value: [] as string[] },
   projects: { value: [] as { id: string; teamScopedAccess: boolean }[] },
   queries: [] as unknown[][],
+  listWheres: [] as [string, unknown][],
 }));
 vi.mock("@/lib/rag/embed", () => ({ embedText: async () => [0.1, 0.2], toVectorLiteral: () => "[0.1,0.2]" }));
 vi.mock("@/lib/db/client", () => ({
@@ -29,6 +30,8 @@ vi.mock("@/lib/db/client", () => ({
     orgMember: { findUnique: async () => ({ id: "om1", role: h.role.value }) },
     projectMember: { findMany: async () => h.memberOf.value.map((projectId) => ({ projectId })) },
     project: { findMany: async () => h.projects.value },
+    contract: { findMany: async (args: { where: unknown }) => { h.listWheres.push(["contract", args.where]); return [{ id: "c0000000-0000-4000-8000-000000000001" }]; } },
+    syncMeeting: { findMany: async (args: { where: unknown }) => { h.listWheres.push(["meeting", args.where]); return [{ id: "d0000000-0000-4000-8000-000000000001" }]; } },
     $queryRawUnsafe: async (...args: unknown[]) => { h.queries.push(args); return []; },
   },
 }));
@@ -49,6 +52,7 @@ const searched = () => (h.queries.length ? (h.queries[0][3] as string[]) : null)
 
 beforeEach(() => {
   h.queries.length = 0;
+  h.listWheres.length = 0;
   h.role.value = "MEMBER";
   h.memberOf.value = [];
   h.projects.value = [P1, P2, P3].map((id) => ({ id, teamScopedAccess: false }));
@@ -93,5 +97,56 @@ describe("assistant work-item search follows the caller's readable projects", ()
   it("without a caller context it refuses", async () => {
     expect(await search(undefined)).toHaveProperty("error");
     expect(searched()).toBeNull();
+  });
+});
+
+describe("each result type asks its own read action, as its REST list does", () => {
+  const ALL = Permission.ORG_READ | Permission.ITEM_READ | Permission.PROJECT_READ;
+  const searchAll = (a: AuthContext) =>
+    semanticSearch({ query: "deploy" }, { orgId: ORG, userId: ME, auth: a });
+  /** The tables the vector search ran against. */
+  const tables = () => h.queries.map((q) => /FROM "(\w+)"/.exec(q[0] as string)?.[1]);
+  const queryOn = (table: string) => h.queries.find((q) => (q[0] as string).includes(`FROM "${table}"`));
+
+  beforeEach(() => {
+    h.memberOf.value = [P1];
+  });
+
+  it("a member without NOTE_READ, CRM_READ or MEETING_READ gets none of those, org-level rows included", async () => {
+    await searchAll(auth({ permissions: ALL, basePermissions: ALL }));
+    expect(tables()).toEqual(["work_items"]);
+    expect(h.listWheres).toEqual([]);
+  });
+
+  it("with every bit, each type is searched", async () => {
+    const all = ALL | Permission.NOTE_READ | Permission.CRM_READ | Permission.MEETING_READ;
+    await searchAll(auth({ permissions: all, basePermissions: all }));
+    expect(tables().sort()).toEqual(["contracts", "notes", "sync_meetings", "work_items"]);
+  });
+
+  it("contracts and meetings are searched only within the ids their list helpers return", async () => {
+    const all = ALL | Permission.CRM_READ | Permission.MEETING_READ;
+    await searchAll(auth({ permissions: all, basePermissions: all }));
+    expect(queryOn("contracts")![4]).toEqual(["c0000000-0000-4000-8000-000000000001"]);
+    expect(queryOn("sync_meetings")![4]).toEqual(["d0000000-0000-4000-8000-000000000001"]);
+    // Org-level rows are in the list filter only when the action allows them.
+    expect(JSON.stringify(h.listWheres.find(([k]) => k === "meeting")![1])).toContain('"projectId":null');
+  });
+
+  it("a rule denying MEETING_READ drops meetings, org-level ones included", async () => {
+    const all = ALL | Permission.MEETING_READ;
+    await searchAll(auth({
+      permissions: all, basePermissions: all,
+      abacRules: [{ effect: "deny", actions: ["MEETING_READ"], conditions: [] }],
+    } as Partial<AuthContext>));
+    const where = h.listWheres.find(([k]) => k === "meeting");
+    expect(where).toBeDefined();
+    expect(JSON.stringify(where![1])).not.toContain('"projectId":null');
+    expect(JSON.stringify(where![1])).toContain('"in":[]');
+  });
+
+  it("archived work items are left out", async () => {
+    await searchAll(auth());
+    expect(queryOn("work_items")![0]).toMatch(/"archived_at" IS NULL/);
   });
 });
