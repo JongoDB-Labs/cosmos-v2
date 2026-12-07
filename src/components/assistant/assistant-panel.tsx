@@ -135,6 +135,9 @@ const TEXT_ATTACHMENT_EXTS = [
   ".html", ".js", ".ts", ".py", ".sh", ".sql", ".log",
 ];
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB total
+/** Reads of a proposal's state before its chip gives up (the first, then retries 2 s, 4 s, 8 s apart). */
+const CONFIRM_STATE_TRIES = 4;
+const CONFIRM_STATE_RETRY_MS = 2_000;
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -856,11 +859,27 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
   // Each preview's state, read from the server for the open conversation and
   // merged by id. A result for a conversation the user has left is dropped.
   const [confirmViews, setConfirmViews] = useState<Record<string, ConfirmationViewDto>>({});
+  // Proposals whose state couldn't be read after every retry: their chip asks
+  // for a typed reply instead of waiting forever.
+  const [confirmLoadFailed, setConfirmLoadFailed] = useState<ReadonlySet<string>>(() => new Set());
+  // Ids already requested for the open conversation, and pending retries.
+  // A failed read is retried on a timer, a bounded number of times, never
+  // again just because the panel re-rendered.
+  const confirmRequestedRef = useRef<Set<string>>(new Set());
+  const confirmRetryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const activeIdRef = useRef<string | null>(null);
   useEffect(() => {
     activeIdRef.current = activeId;
+    const requested = confirmRequestedRef.current;
+    const timers = confirmRetryTimersRef.current;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setConfirmViews({});
+    setConfirmLoadFailed(new Set());
+    return () => {
+      requested.clear();
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    };
   }, [activeId]);
 
   const refreshConfirmations = useCallback(
@@ -877,7 +896,9 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
           /* the chip keeps its last known state */
         }
       }
-      if (activeIdRef.current !== conversationId) return views;
+      // Nothing came back (the request failed): leave the state as it is, so
+      // nothing re-renders and asks again.
+      if (activeIdRef.current !== conversationId || views.length === 0) return views;
       setConfirmViews((prev) => {
         const next = { ...prev };
         for (const v of views) next[v.id] = v;
@@ -900,11 +921,41 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
     }
     return ids;
   }, [messages]);
+  // Read the state of proposals not yet requested. A read that brings nothing
+  // back for some ids is retried for those ids after 2 s, 4 s and 8 s; after
+  // that their chip says the state couldn't be loaded.
+  const loadConfirmations = useCallback(
+    (conversationId: string, ids: string[]) => {
+      const timers = confirmRetryTimersRef.current;
+      const attempt = (batch: string[], n: number) => {
+        void refreshConfirmations(conversationId, batch).then((views) => {
+          if (activeIdRef.current !== conversationId) return;
+          const got = new Set(views.map((v) => v.id));
+          const failed = batch.filter((id) => !got.has(id));
+          if (failed.length === 0) return;
+          if (n >= CONFIRM_STATE_TRIES) {
+            setConfirmLoadFailed((prev) => new Set([...prev, ...failed]));
+            return;
+          }
+          const t = setTimeout(() => {
+            timers.delete(t);
+            if (activeIdRef.current === conversationId) attempt(failed, n + 1);
+          }, CONFIRM_STATE_RETRY_MS * 2 ** (n - 1));
+          timers.add(t);
+        });
+      };
+      attempt(ids, 1);
+    },
+    [refreshConfirmations],
+  );
   useEffect(() => {
     if (!activeId) return;
-    const missing = proposalIds.filter((id) => !confirmViews[id]);
-    if (missing.length) void refreshConfirmations(activeId, missing);
-  }, [activeId, proposalIds, confirmViews, refreshConfirmations]);
+    const requested = confirmRequestedRef.current;
+    const missing = proposalIds.filter((id) => !confirmViews[id] && !requested.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) requested.add(id);
+    loadConfirmations(activeId, missing);
+  }, [activeId, proposalIds, confirmViews, loadConfirmations]);
 
   /** After a click: read the state until it settles (2 s apart, at most 60 s). */
   const pollConfirmation = useCallback(
@@ -974,8 +1025,8 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
   );
 
   const proposalActions = useMemo<ProposalActions>(
-    () => ({ views: confirmViews, onConfirm: confirmProposal, onCancel: cancelProposal, disabled: sending }),
-    [confirmViews, confirmProposal, cancelProposal, sending],
+    () => ({ views: confirmViews, loadFailed: confirmLoadFailed, onConfirm: confirmProposal, onCancel: cancelProposal, disabled: sending }),
+    [confirmViews, confirmLoadFailed, confirmProposal, cancelProposal, sending],
   );
 
   // Opened with a question already in hand (the product tour). Reuses the voice

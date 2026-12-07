@@ -51,11 +51,11 @@ const RELEASES: Release[] = [
   {
     version: "2.571.0",
     date: "2026-12-07",
-    title: "Confirm or cancel the assistant's proposals with a button",
+    title: "Confirm or cancel many of the assistant's proposals with a button",
     highlights: [
       {
         kind: "feature",
-        text: "When the assistant proposes an action, you can now confirm or cancel it with a button on the proposal. The proposal shows exactly what will happen, read from what was proposed, not from the assistant's description.",
+        text: "Many actions the assistant proposes now have Confirm and Cancel buttons. The proposal shows exactly what will happen, read from what was proposed, not from the assistant's description. Actions whose full effect can't be shown on the proposal still wait for you to reply yes or no.",
       },
       {
         kind: "improvement",

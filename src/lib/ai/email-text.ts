@@ -18,6 +18,19 @@ function decodeEntities(s: string): string {
 }
 
 /**
+ * Apply one removal until nothing changes, so a removal can't join the pieces
+ * around it into a new match (`<scr<script>…</script>ipt>`).
+ */
+function removeAll(s: string, re: RegExp): string {
+  let prev: string;
+  do {
+    prev = s;
+    s = s.replace(re, "");
+  } while (s !== prev);
+  return s;
+}
+
+/**
  * A Gmail signature (HTML) as plain text: line and block tags become line
  * breaks, a link becomes "text (url)" when its text isn't the url, images and
  * every other tag are dropped, entities are decoded, and runs of blank lines
@@ -25,10 +38,10 @@ function decodeEntities(s: string): string {
  */
 export function htmlToPlainText(html: string): string {
   let s = html.replace(/\r\n?/g, "\n");
-  s = s.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
+  s = removeAll(s, /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi);
   s = s.replace(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a\s*>/gi, (_m, d, q, u, inner: string) => {
     const href = decodeEntities(String(d ?? q ?? u ?? "")).trim();
-    const text = decodeEntities(inner.replace(/<[^>]*>/g, "")).trim();
+    const text = decodeEntities(removeAll(inner, /<[^>]*>/g)).trim();
     if (!href) return text;
     if (!text) return href;
     const bare = href.replace(/^mailto:/i, "");
@@ -37,7 +50,7 @@ export function htmlToPlainText(html: string): string {
   s = s.replace(/<br\s*\/?>/gi, "\n");
   // A block boundary is one line break, however many tags meet there.
   s = s.replace(/<\/?(p|div|li|tr|h[1-6]|table|ul|ol|blockquote)\b[^>]*>/gi, "\u0000");
-  s = s.replace(/<[^>]*>/g, "");
+  s = removeAll(s, /<[^>]*>/g);
   s = s.replace(/\s*\u0000[\s\u0000]*/g, (m) => (m.includes("\n") && m.split("\n").length > 2 ? "\n\n" : "\n"));
   s = decodeEntities(s);
   s = s

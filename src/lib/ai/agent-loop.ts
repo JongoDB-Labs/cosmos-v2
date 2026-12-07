@@ -70,7 +70,7 @@ export interface AgentToolCall {
 
 /** The fixed replies of a run a Confirm click started: never copied from the result. */
 export const CLICK_DONE_REPLY = "Done.";
-export const CLICK_NOT_DONE_REPLY = "Not done — see the details.";
+export const CLICK_NOT_DONE_REPLY = "Not done.";
 
 /** A refusal or failure, as the chip reads it (`{ error }`); anything else is done, a no-op included. */
 function isRefusal(result: unknown): boolean {

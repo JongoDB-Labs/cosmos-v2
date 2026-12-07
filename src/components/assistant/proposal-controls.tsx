@@ -13,6 +13,8 @@ import {
 /** What the panel gives every proposal chip: each preview's state, and the two buttons' actions. */
 export interface ProposalActions {
   views: Readonly<Record<string, ConfirmationViewDto>>;
+  /** Proposals whose state couldn't be read: their chip asks for a typed reply. */
+  loadFailed?: ReadonlySet<string>;
   onConfirm: (confirmationId: string, toolName: string) => void;
   onCancel: (confirmationId: string, toolName: string) => void;
   /** A message is being sent: the buttons wait. */
@@ -43,7 +45,9 @@ export function ProposalControls({ proposal, toolName }: { proposal: ToolCallPro
   if (!view) {
     return (
       <span data-testid="proposal-controls" className="basis-full text-muted-foreground">
-        Loading…
+        {actions.loadFailed?.has(proposal.confirmationId)
+          ? "Couldn't load this proposal. Reply yes to confirm, or no to cancel."
+          : "Loading…"}
       </span>
     );
   }

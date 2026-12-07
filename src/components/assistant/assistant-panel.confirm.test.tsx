@@ -121,4 +121,67 @@ describe("AssistantPanel — proposal buttons", () => {
     await waitFor(() => expect(screen.getByTestId("proposal-state").textContent).toBe("Confirmed"), { timeout: 5_000 });
     await waitFor(() => expect(messageLoads).toBeGreaterThan(loadsBefore));
   });
+
+  it.each([
+    ["a 500", () => json({ error: "down" }, 500)],
+    ["a network error", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ] as const)("a failed state read (%s) is not retried on every render: a few spaced retries, then a typed-reply fallback", async (_l, fail) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    on(/\/assistant\/conversations$/, () => json([conv("c1", "First")]));
+    on(/\/c1\/messages$/, () => json([proposalMessage("c1", "p1")]));
+    on(/\/c1\/confirmations\?ids=p1$/, fail);
+    const reads = () => calls.filter((c) => c.url.includes("/c1/confirmations?ids=")).length;
+    render(<AssistantPanel orgId="o1" />);
+    fireEvent.click(await screen.findByText("First"));
+    await waitFor(() => expect(reads()).toBe(1));
+    // Renders keep coming (the panel is live), but no new read before the retry is due.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_500);
+    });
+    expect(reads()).toBe(1);
+    expect(screen.getByTestId("proposal-controls").textContent).toBe("Loading…");
+    // Retries at 2 s, 4 s and 8 s, then none.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(reads()).toBe(4);
+    expect(screen.getByTestId("proposal-controls").textContent).toBe("Couldn't load this proposal. Reply yes to confirm, or no to cancel.");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(reads()).toBe(4);
+  });
+
+  it("a read that fails once and then succeeds shows the buttons", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let n = 0;
+    on(/\/assistant\/conversations$/, () => json([conv("c1", "First")]));
+    on(/\/c1\/messages$/, () => json([proposalMessage("c1", "p1")]));
+    on(/\/c1\/confirmations\?ids=p1$/, () => (n++ === 0 ? json({}, 503) : json([view("p1", "pending")])));
+    render(<AssistantPanel orgId="o1" />);
+    fireEvent.click(await screen.findByText("First"));
+    await waitFor(() => expect(n).toBe(1));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_500);
+    });
+    expect(await screen.findByRole("button", { name: "Confirm delete note" })).toBeTruthy();
+    expect(n).toBe(2);
+  });
+
+  it("a reply that leaves a proposal out is not re-asked on every state change", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    on(/\/assistant\/conversations$/, () => json([conv("c1", "First")]));
+    on(/\/c1\/messages$/, () => json([proposalMessage("c1", "p1"), proposalMessage("c1", "p2")]));
+    // Only p2 comes back, every time.
+    on(/\/c1\/confirmations\?ids=/, () => json([view("p2", "pending")]));
+    const asksFor = (id: string) => calls.filter((c) => /\/c1\/confirmations\?ids=/.test(c.url) && c.url.split("ids=")[1].split(",").includes(id)).length;
+    render(<AssistantPanel orgId="o1" />);
+    fireEvent.click(await screen.findByText("First"));
+    await screen.findByRole("button", { name: "Confirm delete note" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(asksFor("p1")).toBe(4);
+    expect(asksFor("p2")).toBe(1);
+  });
 });

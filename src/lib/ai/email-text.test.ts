@@ -15,6 +15,17 @@ describe("htmlToPlainText", () => {
   ])("%s", (_l, html, text) => {
     expect(htmlToPlainText(html)).toBe(text);
   });
+
+  it.each([
+    ["a script split by another script", "<scr<script></script>ipt>alert(1)</script>Hi", "Hi"],
+    ["a tag split by another tag", "<scr<script>ipt>Hi", "ipt>Hi"],
+    ["a style split by another style", "<sty<style></style>le>p{}</style>Hi", "Hi"],
+    ["a link's text with a split tag", '<a href="https://x.example"><b<i>>site</a>', ">site (https://x.example)"],
+  ])("nested markup leaves no tag behind: %s", (_l, html, text) => {
+    const out = htmlToPlainText(html);
+    expect(out).toBe(text);
+    expect(out).not.toMatch(/<[a-z/]/i);
+  });
 });
 
 describe("emailText", () => {

@@ -239,6 +239,19 @@ describe("Confirm: the click makes exactly the previewed change, with no model t
     expect((await row(p.id)).approvedMessageId).toBeNull();
   });
 
+  it("another member of the org, using the owner's own conversation id: Cancel and Confirm are both 404", async () => {
+    const id = await note("owner's conversation");
+    const conv = await conversation();
+    const p = await preview(conv, { name: "delete_note", input: { noteId: id } });
+    expect((await clickCancel(conv, p.id, member)).status).toBe(404);
+    expect((await clickConfirm(conv, p.id, { actor: member })).status).toBe(404);
+    const r = await row(p.id);
+    expect(r.cancelledAt).toBeNull();
+    expect(r.approvedMessageId).toBeNull();
+    expect(await noteExists(id)).toBe(true);
+    expect(await decisionMessages(conv)).toHaveLength(0);
+  });
+
   it("an API key can't click", async () => {
     const id = await note("key");
     const conv = await conversation();
@@ -402,6 +415,8 @@ describe("the clicked run keeps every check, and ends refused when it can't make
     expect(r.usedAt).toBeNull();
     expect(r.refusedAt).not.toBeNull();
     expect((await lastAssistant(conv))?.content).toBe(CLICK_NOT_DONE_REPLY);
+    // Plain: the chat shows nothing more to point at.
+    expect(CLICK_NOT_DONE_REPLY).toBe("Not done.");
     expect(h.logEgressDecision).toHaveBeenCalledWith(expect.objectContaining({ decidedBy: "agentpolicy", toolName: "delete_note" }));
     expect((await states(conv, [p.id])).body[0].state).toBe("refused");
   });
@@ -428,6 +443,19 @@ describe("the clicked run keeps every check, and ends refused when it can't make
     expect((await row(p.id)).refusedAt).not.toBeNull();
     const calls = (await lastAssistant(conv))?.toolCalls as { result: { error?: string } }[];
     expect(calls[0].result.error).toMatch(/can't be confirmed with a button/);
+  });
+
+  it("a preview whose arguments carry a withheld-value handle gets no buttons; the same call without one does", async () => {
+    const id = await note("handle-preview");
+    const conv = await conversation();
+    const channel = (await confirmationChannel({ orgId, userId: ownerId, conversationId: conv }))!;
+    const gate = (args: Record<string, unknown>) =>
+      confirmationGate({ channel, orgId, userId: ownerId, toolName: "delete_note", args, execInput: { noteId: id }, ctx: owner, targets: ["noteId"] });
+    const withHandle = await gate({ noteId: "h:aaaaaaaaaaaaaaaaaaaaaaaa" });
+    expect(withHandle.kind === "notice" && withHandle.created?.clickable).toBe(false);
+    expect((await row((withHandle as { created: { confirmationId: string } }).created.confirmationId)).clickable).toBe(false);
+    const plain = await gate({ noteId: id });
+    expect(plain.kind === "notice" && plain.created?.clickable).toBe(true);
   });
 
   it("an error before the claim leaves the row refused, not reserved", async () => {

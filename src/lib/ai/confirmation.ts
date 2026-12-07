@@ -8,6 +8,7 @@ import { bindEmail, isBoundEmail } from "./executors/google";
 import type { ToolContext } from "./executors/_ctx";
 import { CONFIRMATION_TOKEN_ARG, isClickConfirmable } from "./confirm-class";
 import { canonical, sha256 } from "./confirmation-hash";
+import { containsHandle } from "./egress/handles";
 import type { ToolDefinition } from "./tools";
 
 /**
@@ -346,7 +347,9 @@ async function issuePreview(g: GateInput, args: Record<string, unknown>, execArg
     afterMessageId: after.id,
     boundHash: bound ? sha256(canonical(bound)) : "",
   };
-  const clickable = isClickConfirmable(g.toolName, args);
+  // A call with a withheld-value handle in it is refused by the click run, so
+  // it never gets buttons: the chip asks for a typed reply instead.
+  const clickable = isClickConfirmable(g.toolName, args) && !containsHandle(args);
   await prisma.assistantConfirmation.create({
     data: {
       id: nonce,
