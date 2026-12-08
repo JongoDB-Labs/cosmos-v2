@@ -908,23 +908,18 @@ async function queryIntervals(input: Record<string, unknown>, ctx: ToolContext) 
   // readable set, and an absent one scopes to that set instead of to the org.
   const auth = await loadAuthContext(ctx);
   if (!auth) return { error: "Insufficient permissions" };
-  const readable = await getReadableProjectIds(auth);
+  const readable = await getReadableProjectIds(auth, "SPRINT_READ");
 
   const where: Prisma.IntervalWhereInput = { orgId: ctx.orgId };
   if (isUuid(input.projectId)) {
-    // The FULL gate on the named path, not a membership test against `readable`.
-    // `getReadableProjectIds` folds ABAC *ITEM_READ* denies; `assertProjectRead(…,
-    // "SPRINT_READ")` runs `requireAccess` for SPRINT_READ itself. Narrowing the named path
-    // to the readable set instead would have dropped the SPRINT_READ policy evaluation —
-    // loosening the one path that was already correct while closing the one that was not.
+    // The FULL gate on the named path: `assertProjectRead(…, "SPRINT_READ")` runs
+    // `requireAccess` for SPRINT_READ on that project.
     const outOfScope = await assertProjectRead(ctx, input.projectId, "SPRINT_READ");
     if (outOfScope) return outOfScope;
     where.projectId = input.projectId;
   } else {
-    // An EMPTY readable set must mean nothing, never "no filter". This set is the best
-    // available bound for an unnamed read — note it folds ITEM_READ denies rather than
-    // SPRINT_READ ones, so an org with a SPRINT_READ-only deny policy is narrowed by team
-    // scope and key scope here but not by that rule; naming the project gets the full gate.
+    // An EMPTY readable set must mean nothing, never "no filter". The set is asked
+    // about SPRINT_READ, so a rule denying a project's sprints drops that project here too.
     where.projectId = { in: readable };
   }
   if (input.status) where.status = input.status as "PLANNED" | "ACTIVE" | "COMPLETED";
@@ -1028,7 +1023,13 @@ async function generateIntervalBrief(input: Record<string, unknown>, ctx: ToolCo
   const briefScope = await assertProjectRead(ctx, interval.projectId, "SPRINT_READ");
   if (briefScope) return { error: "No active interval found" };
 
-  const items = await prisma.workItem.findMany({ where: { orgId: ctx.orgId, projectId, intervalId: interval.id } });
+  // Item titles are work-item data: they need ITEM_READ on that project too.
+  // Without it the brief still gives the counts, but no titles.
+  const mayReadItems = !(await assertProjectRead(ctx, interval.projectId, "ITEM_READ"));
+
+  const items = await prisma.workItem.findMany({
+    where: { orgId: ctx.orgId, projectId: interval.projectId, intervalId: interval.id },
+  });
   const totalPoints = items.reduce((s, i) => s + (i.storyPoints ?? 1), 0);
   const completedItems = items.filter((i) => i.completedAt);
   const completedPoints = completedItems.reduce((s, i) => s + (i.storyPoints ?? 1), 0);
@@ -1046,7 +1047,8 @@ async function generateIntervalBrief(input: Record<string, unknown>, ctx: ToolCo
     interval: { id: interval.id, name: interval.name, number: interval.number, goal: interval.goal },
     dates: { start: interval.startDate, end: interval.endDate, percentTimeElapsed },
     progress: { totalItems: items.length, completedItems: completedItems.length, totalPoints, completedPoints, percentComplete },
-    overdueItems: blockedOrOverdue.map((i) => ({ id: i.id, title: i.title, dueDate: i.dueDate })),
+    overdueItems: mayReadItems ? blockedOrOverdue.map((i) => ({ id: i.id, title: i.title, dueDate: i.dueDate })) : [],
+    ...(!mayReadItems && { overdueCount: blockedOrOverdue.length }),
     onTrack: percentComplete >= percentTimeElapsed,
   };
 }
