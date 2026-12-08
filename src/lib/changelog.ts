@@ -49,8 +49,8 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.571.0",
-    date: "2026-12-07",
+    version: "2.572.0",
+    date: "2026-12-08",
     title: "Confirm or cancel many of the assistant's proposals with a button",
     highlights: [
       {
@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
       {
         kind: "improvement",
         text: "Emails the assistant sends for you are now plain text, exactly as shown before you confirm, including your signature.",
+      },
+    ],
+  },
+  {
+    version: "2.570.1",
+    date: "2026-12-07",
+    title: "The assistant follows the app's access rules",
+    highlights: [
+      {
+        kind: "fix",
+        text: "The assistant now follows the same access rules as the app for search, comments, contacts, meetings, OKRs and time entries.",
       },
     ],
   },

@@ -8,6 +8,7 @@ import {
   loadAuthContext,
   type ToolContext,
 } from "./_ctx";
+import { readableCommentsWhere } from "@/lib/work-items/read.server";
 
 const addCommentSchema = z.object({
   workItemId: z.string().uuid(),
@@ -103,8 +104,10 @@ export async function listComments(
   const outOfScope = await assertProjectRead(ctx, item.projectId, "COMMENT_READ");
   if (outOfScope) return { error: "Work item not found" };
 
+  // The work-item route's own filter: public, not deleted or hidden, and
+  // marked no higher than the org's ceiling covers.
   const comments = await prisma.comment.findMany({
-    where: { workItemId: parsed.data.workItemId, orgId: ctx.orgId },
+    where: { workItemId: parsed.data.workItemId, orgId: ctx.orgId, ...(await readableCommentsWhere(ctx.orgId)) },
     orderBy: { createdAt: "asc" },
     select: {
       id: true,
@@ -136,19 +139,22 @@ export async function deleteComment(
   });
   if (!existing) return { error: "Comment not found" };
 
+  // Work-item comments only. Comments on feedback, documents and project
+  // registers have their own delete rules (soft delete, reply counts, document
+  // rights) that live in their routes; deleting one here would skip them.
+  if (!existing.workItemId) {
+    return { error: "This tool deletes work-item comments only. Delete this comment from the page it is on." };
+  }
+
   // A comment inherits its scope from the ticket it hangs off. Without this a
   // non-member could DELETE discussion on a project closed to them.
-  // `workItemId` is NULLABLE — a comment not attached to a ticket has no
-  // project to inherit scope from, and the org check is all there is.
-  if (existing.workItemId) {
-    const parentItem = await prisma.workItem.findFirst({
-      where: { id: existing.workItemId, orgId: ctx.orgId },
-      select: { projectId: true },
-    });
-    if (!parentItem) return { error: "Comment not found" };
-    const outOfScope = await assertProjectRead(ctx, parentItem.projectId, "COMMENT_CREATE");
-    if (outOfScope) return { error: "Comment not found" };
-  }
+  const parentItem = await prisma.workItem.findFirst({
+    where: { id: existing.workItemId, orgId: ctx.orgId },
+    select: { projectId: true },
+  });
+  if (!parentItem) return { error: "Comment not found" };
+  const outOfScope = await assertProjectRead(ctx, parentItem.projectId, "COMMENT_CREATE");
+  if (outOfScope) return { error: "Comment not found" };
 
   if (existing.authorId !== ctx.userId) {
     const actor = await loadAuthContext(ctx);

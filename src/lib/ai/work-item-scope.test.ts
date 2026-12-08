@@ -20,6 +20,8 @@ const { prisma, loadEffectivePermissions, getReadableProjectIds, requireProjectR
       workItem: { findMany: vi.fn(), findFirst: vi.fn() },
       comment: { findMany: vi.fn() },
       interval: { findMany: vi.fn() },
+      // The comment filter reads the org's tenant class (a commercial org here).
+      organization: { findUnique: vi.fn(async () => ({ tenantClass: "COMMERCIAL" })) },
     },
     loadEffectivePermissions: vi.fn(),
     getReadableProjectIds: vi.fn(),
