@@ -37,8 +37,8 @@ export const nangoConnector: ConnectorDescriptor = {
   access: {
     nango_list_connections: "read",
     nango_get_connection: "read",
-    // GET only (the executor refuses any other method). Chat bots with a READONLY
-    // scope still don't get it (chat/tool-filter.ts): some provider GETs change data.
+    // GET only, and only to reviewed read-only endpoints
+    // (executors/nango-read-allowlist.ts), so READONLY chat bots get it too.
     nango_proxy_read: "read",
     // Confirm-class: the user says yes before anything changes.
     nango_proxy_write: "write",

@@ -320,8 +320,8 @@ export function executeConnectorTool(
 
   // ── PERMISSION gate (the caller's own AuthContext) ───────────────────────────
   // Reading through a connector needs CHAT_USE, the right to use the assistant's
-  // tools at all. A write (send, post, create, update, delete; the Nango proxy
-  // unless GET/HEAD) needs CHAT_USE and a person: never an API key. A bot's tool
+  // tools at all. A write (send, post, create, update, delete; the Nango write
+  // proxy) needs CHAT_USE and a person: never an API key. A bot's tool
   // scope already removed writes from what it was offered (gate above). No usable
   // auth, or auth for someone else, refuses everything (fail closed). The model
   // gets a plain refusal (not a thrown error), and the refusal is audited.

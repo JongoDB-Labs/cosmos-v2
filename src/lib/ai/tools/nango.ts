@@ -13,7 +13,8 @@ import type { ToolDefinition } from "../tools";
  * They appear in a COMMERCIAL tenant's tool list only.
  *
  * `nango_proxy_write` (confirm-class) reaches any provider the org has connected;
- * `nango_proxy_read` (GET) reaches only endpoints on a per-provider allowlist.
+ * `nango_proxy_read` (GET) reaches only reviewed endpoints on a per-provider
+ * allowlist (`executors/nango-read-allowlist.ts`), through the org's own connection.
  * `nango_list_connections` / `nango_get_connection` report what the org has
  * connected so the assistant can degrade gracefully ("not connected").
  */
@@ -47,7 +48,7 @@ export const nangoTools: ToolDefinition[] = [
   {
     name: "nango_proxy_read",
     description:
-      "Read from a connected SaaS provider THROUGH Nango on behalf of this organization (GET only; nothing changes). Nango injects the org's stored credentials server-side (you never handle the token). Use the provider's own REST endpoints and parameters. Returns the upstream response body. Only providers with an approved endpoint list can be read.",
+      "Read from a connected SaaS provider THROUGH Nango on behalf of this organization (GET only; nothing changes). Nango injects the org's stored credentials server-side (you never handle the token). Only approved read-only endpoints of a provider the organization has connected can be called; anything else is refused. Put query values in params, not in the endpoint. Returns the upstream response body.",
     input_schema: {
       type: "object",
       properties: {
@@ -59,12 +60,12 @@ export const nangoTools: ToolDefinition[] = [
         endpoint: {
           type: "string",
           description:
-            "The provider-relative API path, starting with '/', e.g. '/v3/objects/contacts' or '/crm/v3/owners'.",
+            "The provider-relative API path, starting with '/', e.g. '/crm/v3/objects/contacts' or '/crm/v3/owners'.",
         },
         params: {
           type: "object",
           description:
-            "Optional query parameters as a flat object of string/number values (e.g. { limit: 10 }).",
+            "Optional query parameters as a flat object (e.g. { limit: 10, archived: false, properties: [\"email\", \"firstname\"] }). Numbers, true/false, and arrays of names where a list is expected. Paging cursors are passed as given.",
         },
       },
       required: ["provider", "endpoint"],
@@ -87,7 +88,7 @@ export const nangoTools: ToolDefinition[] = [
         endpoint: {
           type: "string",
           description:
-            "The provider-relative API path, starting with '/', e.g. '/v3/objects/contacts' or '/crm/v3/owners'.",
+            "The provider-relative API path, starting with '/', e.g. '/crm/v3/objects/contacts' or '/crm/v3/owners'.",
         },
         method: {
           type: "string",
