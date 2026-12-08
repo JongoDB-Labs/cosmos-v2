@@ -40,6 +40,12 @@ export interface ToolContext {
    * only a link that appears here.
    */
   userTexts?: readonly string[];
+  /**
+   * What a confirmed preview bound for this call (an email's final text and
+   * thread), set by the confirmation step from the stored preview, never from
+   * the model's arguments. Only `send_email` reads it.
+   */
+  confirmedBound?: unknown;
 }
 
 /**

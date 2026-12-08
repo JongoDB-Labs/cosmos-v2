@@ -2,7 +2,8 @@
 
 import { Hourglass, Loader2, Wrench, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { proposalDetails, toolCallOutcome, type ToolCallLike } from "@/lib/assistant/tool-status";
+import { proposalDetails, proposalOf, toolCallOutcome, type ToolCallLike } from "@/lib/assistant/tool-status";
+import { ProposalControls } from "./proposal-controls";
 
 // Friendly badges for known tools; falls back to `Running ${name}` for
 // anything not listed. Keep verbs in the present-progressive — these labels
@@ -96,7 +97,10 @@ export function ToolCallChip({ tc }: { tc: ToolCallLike }) {
   const Icon = outcome === "running" ? Loader2 : outcome === "proposed" ? Hourglass : outcome === "refused" ? X : Wrench;
   // A proposed outside action shows its key arguments as sent (the address, the
   // recipients), so the user judges the real call, not the model's account of it.
-  const details = proposalDetails(tc);
+  const proposal = outcome === "proposed" ? proposalOf(tc) : null;
+  // A clickable preview's details come from the stored row (ProposalControls);
+  // any other keeps the model-visible preview's key fields.
+  const details = proposal?.clickable ? [] : proposalDetails(tc);
   return (
     <span
       data-testid="tool-call-chip"
@@ -122,6 +126,7 @@ export function ToolCallChip({ tc }: { tc: ToolCallLike }) {
           ))}
         </span>
       )}
+      {proposal && <ProposalControls proposal={proposal} toolName={tc.name ?? "tool"} />}
     </span>
   );
 }

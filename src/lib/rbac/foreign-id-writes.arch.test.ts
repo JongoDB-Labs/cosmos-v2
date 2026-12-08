@@ -170,6 +170,9 @@ const INLINE: Record<string, Record<string, string>> = {
     parentMessageId: "createUserMessage (lib/chat/messages.ts) requires the parent in the same channel",
   },
   [`${API}chat/channels/[channelId]/pins/route.ts`]: { messageId: "inline: looked up as { id, channelId } in this org's channel" },
+  [`${API}assistant/conversations/[conversationId]/messages/route.ts`]: {
+    confirmationId: "decideConfirmation (lib/ai/confirmation.ts) locks it as { id, orgId, userId, conversationId }: another org's, user's or conversation's preview is a 404",
+  },
   [`${API}compliance/controls/route.ts`]: { controlId: "a control's code in a compliance framework, not a row id" },
   [`${API}cql/predicate/route.ts`]: { contextProjectId: CQL_CONTEXT },
   [`${API}cql/validate/route.ts`]: { contextProjectId: CQL_CONTEXT },

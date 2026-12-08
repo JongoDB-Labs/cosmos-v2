@@ -15,7 +15,9 @@ import { useBrand } from "@/components/providers/brand-provider";
 import { detectMentionQuery, insertMentionToken } from "@/lib/mentions/input";
 import { useDrawers } from "@/components/drawers/drawer-provider";
 import type { ResolvedEntity } from "@/lib/mentions/refs";
-import { finalizeToolCalls } from "@/lib/assistant/tool-status";
+import { finalizeToolCalls, proposalOf, type ConfirmationViewDto } from "@/lib/assistant/tool-status";
+import { ProposalActionsContext, type ProposalActions } from "./proposal-controls";
+import { decisionReceipt } from "@/lib/ai/confirmation-decision";
 import { ToolCallChip, labelForTool } from "./tool-call-chip";
 import {
   artifactsFromToolCalls,
@@ -73,6 +75,8 @@ interface LiveToolCall {
   arguments: Record<string, unknown>;
   result: unknown | null;
   status: "running" | "done";
+  /** Set by the server when this call stored a preview the buttons can answer. */
+  proposal?: unknown;
 }
 
 interface AssistantMessage {
@@ -131,6 +135,9 @@ const TEXT_ATTACHMENT_EXTS = [
   ".html", ".js", ".ts", ".py", ".sh", ".sql", ".log",
 ];
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB total
+/** Reads of a proposal's state before its chip gives up (the first, then retries 2 s, 4 s, 8 s apart). */
+const CONFIRM_STATE_TRIES = 4;
+const CONFIRM_STATE_RETRY_MS = 2_000;
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -514,61 +521,19 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
     };
   }, [orgId]);
 
-  const sendMessage = useCallback(async () => {
-    if ((!input.trim() && attachments.length === 0) || sending) return;
-
-    let currentActiveId = activeId;
-
-    if (!currentActiveId) {
-      try {
-        const res = await fetch(
-          `/api/v1/orgs/${orgId}/assistant/conversations`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            // Create with the default title; the server auto-titles from the first
-            // exchange and streams a `title` event back (Anthropic Claude Chat UX).
-            body: JSON.stringify({ title: "New conversation" }),
-          }
-        );
-        if (res.ok) {
-          const convo = await res.json();
-          currentActiveId = convo.id;
-          setConversations((prev) => [convo, ...prev]);
-          setActiveId(convo.id);
-        } else {
-          // Don't silently swallow — the input is preserved, but tell the user
-          // why nothing happened so they can retry.
-          notifyError(
-            await fetchErrorOf(res),
-            "Couldn't start a conversation. Please try again.",
-          );
-          return;
-        }
-      } catch (err) {
-        notifyError(err, "Couldn't start a conversation. Please try again.");
-        return;
-      }
-    }
-
-    // Build the payload content with attachment text prepended. The user
-    // bubble still shows the typed message verbatim — only the model sees
-    // the file bodies inline.
-    const trimmedInput = input.trim();
-    const attachmentBlock = attachments
-      .map((a) => `[File: ${a.name}]\n${a.content}`)
-      .join("\n\n");
-    const payloadContent = attachments.length > 0
-      ? `${attachmentBlock}${trimmedInput ? `\n\n${trimmedInput}` : ""}`
-      : trimmedInput;
-
-    // The displayed user message: input plus paperclip chips for context.
-    const displayContent = attachments.length > 0
-      ? `${trimmedInput}${trimmedInput ? "\n\n" : ""}${attachments
-          .map((a) => `[File: ${a.name}]`)
-          .join("\n")}`
-      : trimmedInput;
-
+  /**
+   * Send one request that starts a run (a typed message, or a Confirm click)
+   * and stream its reply into the conversation: the user's bubble, then the
+   * assistant's, with tool chips as they arrive.
+   */
+  const streamTurn = useCallback(async (
+    currentActiveId: string,
+    displayContent: string,
+    payload: Record<string, unknown>,
+    withContext: boolean,
+  ): Promise<boolean> => {
+    // Whether the server's `done` arrived (the reply is stored and shown).
+    let finished = false;
     const userMessage: AssistantMessage = {
       id: `temp-${Date.now()}`,
       conversationId: currentActiveId!,
@@ -594,9 +559,6 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
     // and the reply, regardless of where you'd scrolled.
     stickToBottomRef.current = true;
     setMessages((prev) => [...prev, userMessage, streamingMessage]);
-    setInput("");
-    setAttachments([]);
-    setAttachmentError(null);
     setSending(true);
     // Start the "Thinking…" indicator immediately; the first text/tool event
     // will replace it.
@@ -609,7 +571,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
     // and the pathname at the moment of sending. Ids only; the server checks
     // every one. Undefined when the user turned page context off.
     const pageStore = usePageContextStore.getState();
-    const context = contextForSend(pageStore, window.location.pathname);
+    const context = withContext ? contextForSend(pageStore, window.location.pathname) : undefined;
     if (context) pageStore.recordSent(context);
 
     try {
@@ -621,7 +583,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
             "Content-Type": "application/json",
             Accept: "text/event-stream",
           },
-          body: JSON.stringify({ content: payloadContent, model, ...(context && { context }) }),
+          body: JSON.stringify({ ...payload, ...(context && { context }) }),
           signal: controller.signal,
         }
       );
@@ -643,7 +605,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
           );
           return [...filtered, userMessage, ...newMsgs];
         });
-        return;
+        return true;
       }
 
       const reader = res.body.getReader();
@@ -680,6 +642,8 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                 message?: string;
                 title?: string;
                 accepted?: AcceptedContext;
+                proposal?: unknown;
+                userMessageId?: string;
               };
               if (evt.type === "text" && evt.text) {
                 accumulated += evt.text;
@@ -717,6 +681,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                 if (tc) {
                   tc.result = evt.result;
                   tc.status = "done";
+                  if (evt.proposal) tc.proposal = evt.proposal;
                 }
                 // Clear status — if more tools follow, the next start event
                 // will set a new one.
@@ -729,6 +694,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                   ),
                 );
               } else if (evt.type === "done") {
+                finished = true;
                 setStreamingStatus(null);
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -825,7 +791,243 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
         ),
       );
     }
-  }, [input, sending, activeId, orgId, attachments, model]);
+    return finished;
+  }, [orgId]);
+
+  const sendMessage = useCallback(async () => {
+    if ((!input.trim() && attachments.length === 0) || sending) return;
+
+    let currentActiveId = activeId;
+
+    if (!currentActiveId) {
+      try {
+        const res = await fetch(
+          `/api/v1/orgs/${orgId}/assistant/conversations`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            // Create with the default title; the server auto-titles from the first
+            // exchange and streams a `title` event back (Anthropic Claude Chat UX).
+            body: JSON.stringify({ title: "New conversation" }),
+          }
+        );
+        if (res.ok) {
+          const convo = await res.json();
+          currentActiveId = convo.id;
+          setConversations((prev) => [convo, ...prev]);
+          setActiveId(convo.id);
+        } else {
+          // Don't silently swallow — the input is preserved, but tell the user
+          // why nothing happened so they can retry.
+          notifyError(
+            await fetchErrorOf(res),
+            "Couldn't start a conversation. Please try again.",
+          );
+          return;
+        }
+      } catch (err) {
+        notifyError(err, "Couldn't start a conversation. Please try again.");
+        return;
+      }
+    }
+
+    // Build the payload content with attachment text prepended. The user
+    // bubble still shows the typed message verbatim — only the model sees
+    // the file bodies inline.
+    const trimmedInput = input.trim();
+    const attachmentBlock = attachments
+      .map((a) => `[File: ${a.name}]\n${a.content}`)
+      .join("\n\n");
+    const payloadContent = attachments.length > 0
+      ? `${attachmentBlock}${trimmedInput ? `\n\n${trimmedInput}` : ""}`
+      : trimmedInput;
+
+    // The displayed user message: input plus paperclip chips for context.
+    const displayContent = attachments.length > 0
+      ? `${trimmedInput}${trimmedInput ? "\n\n" : ""}${attachments
+          .map((a) => `[File: ${a.name}]`)
+          .join("\n")}`
+      : trimmedInput;
+
+    setInput("");
+    setAttachments([]);
+    setAttachmentError(null);
+    await streamTurn(currentActiveId!, displayContent, { content: payloadContent, model }, true);
+  }, [input, sending, activeId, orgId, attachments, model, streamTurn]);
+
+  // ── Confirm / Cancel on proposal chips ─────────────────────────────────
+  // Each preview's state, read from the server for the open conversation and
+  // merged by id. A result for a conversation the user has left is dropped.
+  const [confirmViews, setConfirmViews] = useState<Record<string, ConfirmationViewDto>>({});
+  // Proposals whose state couldn't be read after every retry: their chip asks
+  // for a typed reply instead of waiting forever.
+  const [confirmLoadFailed, setConfirmLoadFailed] = useState<ReadonlySet<string>>(() => new Set());
+  // Ids already requested for the open conversation, and pending retries.
+  // A failed read is retried on a timer, a bounded number of times, never
+  // again just because the panel re-rendered.
+  const confirmRequestedRef = useRef<Set<string>>(new Set());
+  const confirmRetryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const activeIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeIdRef.current = activeId;
+    const requested = confirmRequestedRef.current;
+    const timers = confirmRetryTimersRef.current;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setConfirmViews({});
+    setConfirmLoadFailed(new Set());
+    return () => {
+      requested.clear();
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    };
+  }, [activeId]);
+
+  const refreshConfirmations = useCallback(
+    async (conversationId: string, ids: string[]): Promise<ConfirmationViewDto[]> => {
+      if (ids.length === 0) return [];
+      const views: ConfirmationViewDto[] = [];
+      for (let i = 0; i < ids.length; i += 50) {
+        try {
+          const res = await fetch(
+            `/api/v1/orgs/${orgId}/assistant/conversations/${conversationId}/confirmations?ids=${ids.slice(i, i + 50).join(",")}`,
+          );
+          if (res.ok) views.push(...((await res.json()) as ConfirmationViewDto[]));
+        } catch {
+          /* the chip keeps its last known state */
+        }
+      }
+      // Nothing came back (the request failed): leave the state as it is, so
+      // nothing re-renders and asks again.
+      if (activeIdRef.current !== conversationId || views.length === 0) return views;
+      setConfirmViews((prev) => {
+        const next = { ...prev };
+        for (const v of views) next[v.id] = v;
+        return next;
+      });
+      return views;
+    },
+    [orgId],
+  );
+
+  // Proposals in the open conversation that have no state yet.
+  const proposalIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const m of messages) {
+      if (!Array.isArray(m.toolCalls)) continue;
+      for (const tc of m.toolCalls as Record<string, unknown>[]) {
+        const p = proposalOf(tc);
+        if (p?.clickable) ids.push(p.confirmationId);
+      }
+    }
+    return ids;
+  }, [messages]);
+  // Read the state of proposals not yet requested. A read that brings nothing
+  // back for some ids is retried for those ids after 2 s, 4 s and 8 s; after
+  // that their chip says the state couldn't be loaded.
+  const loadConfirmations = useCallback(
+    (conversationId: string, ids: string[]) => {
+      const timers = confirmRetryTimersRef.current;
+      const attempt = (batch: string[], n: number) => {
+        void refreshConfirmations(conversationId, batch).then((views) => {
+          if (activeIdRef.current !== conversationId) return;
+          const got = new Set(views.map((v) => v.id));
+          const failed = batch.filter((id) => !got.has(id));
+          if (failed.length === 0) return;
+          if (n >= CONFIRM_STATE_TRIES) {
+            setConfirmLoadFailed((prev) => new Set([...prev, ...failed]));
+            return;
+          }
+          const t = setTimeout(() => {
+            timers.delete(t);
+            if (activeIdRef.current === conversationId) attempt(failed, n + 1);
+          }, CONFIRM_STATE_RETRY_MS * 2 ** (n - 1));
+          timers.add(t);
+        });
+      };
+      attempt(ids, 1);
+    },
+    [refreshConfirmations],
+  );
+  useEffect(() => {
+    if (!activeId) return;
+    const requested = confirmRequestedRef.current;
+    const missing = proposalIds.filter((id) => !confirmViews[id] && !requested.has(id));
+    if (missing.length === 0) return;
+    for (const id of missing) requested.add(id);
+    loadConfirmations(activeId, missing);
+  }, [activeId, proposalIds, confirmViews, loadConfirmations]);
+
+  /** After a click: read the state until it settles (2 s apart, at most 60 s). */
+  const pollConfirmation = useCallback(
+    async (conversationId: string, id: string) => {
+      const deadline = Date.now() + 60_000;
+      while (Date.now() < deadline && activeIdRef.current === conversationId) {
+        const [view] = await refreshConfirmations(conversationId, [id]);
+        if (view && view.state !== "pending" && view.state !== "approved") return;
+        await new Promise((r) => setTimeout(r, 2_000));
+      }
+      if (activeIdRef.current !== conversationId) return;
+      setConfirmViews((prev) => {
+        const v = prev[id];
+        return v && (v.state === "pending" || v.state === "approved") ? { ...prev, [id]: { ...v, state: "gone" } } : prev;
+      });
+      notifyError(null, "Couldn't tell whether that change was made. Check the latest message.");
+    },
+    [refreshConfirmations],
+  );
+
+  const confirmProposal = useCallback(
+    async (id: string, toolName: string) => {
+      const conversationId = activeIdRef.current;
+      if (!conversationId || sending) return;
+      setConfirmViews((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], state: "approved" } } : prev));
+      const finished = await streamTurn(conversationId, decisionReceipt("confirm", toolName), { confirmationId: id, decision: "confirm" }, false);
+      // Never assume it went through: read what the server recorded.
+      await pollConfirmation(conversationId, id);
+      // The stream broke before the reply arrived: show the receipt and result as stored.
+      if (!finished && activeIdRef.current === conversationId) await fetchMessages(conversationId);
+    },
+    [sending, streamTurn, pollConfirmation, fetchMessages],
+  );
+
+  const cancelProposal = useCallback(
+    async (id: string, toolName: string) => {
+      const conversationId = activeIdRef.current;
+      if (!conversationId || sending) return;
+      try {
+        const res = await fetch(
+          `/api/v1/orgs/${orgId}/assistant/conversations/${conversationId}/confirmations/${id}/cancel`,
+          { method: "POST" },
+        );
+        if (!res.ok) {
+          notifyError(await fetchErrorOf(res), "Couldn't cancel that.");
+        } else if (activeIdRef.current === conversationId) {
+          const out = (await res.json()) as { messageId: string; content: string };
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: out.messageId,
+              conversationId,
+              role: "USER",
+              content: out.content ?? decisionReceipt("cancel", toolName),
+              toolCalls: [],
+              toolCallId: null,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+        }
+      } catch (err) {
+        notifyError(err, "Couldn't cancel that.");
+      }
+      await refreshConfirmations(conversationId, [id]);
+    },
+    [orgId, sending, refreshConfirmations],
+  );
+
+  const proposalActions = useMemo<ProposalActions>(
+    () => ({ views: confirmViews, loadFailed: confirmLoadFailed, onConfirm: confirmProposal, onCancel: cancelProposal, disabled: sending }),
+    [confirmViews, confirmLoadFailed, confirmProposal, cancelProposal, sending],
+  );
 
   // Opened with a question already in hand (the product tour). Reuses the voice
   // path's tick guard rather than sending straight from the seed: seeding sets
@@ -1263,6 +1465,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
               </p>
             </div>
           ) : (
+            <ProposalActionsContext.Provider value={proposalActions}>
             <div className="flex flex-col gap-3 max-w-3xl mx-auto">
               {messages.map((msg) => {
                 const isLastStreaming =
@@ -1283,6 +1486,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
               })}
               <div ref={messagesEndRef} />
             </div>
+            </ProposalActionsContext.Provider>
           )}
         </div>
 

@@ -54,6 +54,8 @@ export type { TenantClass };
 export interface ConnectorToolContext {
   orgId: string;
   userId: string;
+  /** What a confirmed preview bound (see `ToolContext.confirmedBound`); passed to the executor as is. */
+  confirmedBound?: unknown;
   /**
    * The CALLER's AuthContext (session or API key). `executeConnectorTool` requires
    * it (in its signature, and at runtime: missing, malformed, or for another

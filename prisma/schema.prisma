@@ -3629,6 +3629,8 @@ model AssistantMessage {
   content        String               @default("")
   toolCalls      Json                 @default("[]") @map("tool_calls")
   toolCallId     String?              @map("tool_call_id")
+  /// "decision" for the message a Confirm or Cancel button writes; null for a typed one.
+  kind           String?
   createdAt      DateTime             @default(now()) @map("created_at")
 
   conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -3661,6 +3663,17 @@ model AssistantConfirmation {
   kid            String
   expiresAt      DateTime  @map("expires_at")
   usedAt         DateTime? @map("used_at")
+  /// The preview may be answered with the Confirm / Cancel buttons (its whole effect is shown).
+  clickable         Boolean   @default(false)
+  /// What the preview resolved and the user saw, that the executor uses as is (the final email text).
+  bound             Json?
+  boundHash         String?   @map("bound_hash")
+  /// The Confirm click's message: only the run it started may spend the row.
+  approvedMessageId String?   @map("approved_message_id") @db.Uuid
+  approvedAt        DateTime? @map("approved_at")
+  cancelledAt       DateTime? @map("cancelled_at")
+  /// A Confirm whose run stopped before the change was made.
+  refusedAt         DateTime? @map("refused_at")
   createdAt      DateTime  @default(now()) @map("created_at")
 
   org          Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)

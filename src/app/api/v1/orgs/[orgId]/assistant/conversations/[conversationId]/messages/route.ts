@@ -16,6 +16,8 @@ import {
 import { logAudit } from "@/lib/audit";
 import { checkRateLimit } from "@/lib/rate-limit/guard";
 import { runAgentLoop, type AgentToolCall } from "@/lib/ai/agent-loop";
+import { decideConfirmation, DECISION_MESSAGE_KIND } from "@/lib/ai/confirmation";
+import { decisionConflict, decisionReceipt } from "@/lib/ai/confirmation-decision";
 import { buildAssistantSystemPrompt } from "@/lib/ai/assistant-prompt";
 import {
   parsePageContext,
@@ -27,12 +29,23 @@ import {
   DEFAULT_CONVERSATION_TITLE,
 } from "@/lib/ai/conversation-title";
 
-const sendMessageSchema = z.object({
-  content: z.string().min(1),
-  // Optional per-request model override (e.g. "sonnet" | "opus" | "haiku").
-  // Falls back to the server-wide default (env COSMOS_AI_MODEL) when absent.
-  model: z.string().min(1).max(64).optional(),
-});
+const sendMessageSchema = z
+  .object({
+    content: z.string().min(1).optional(),
+    // Optional per-request model override (e.g. "sonnet" | "opus" | "haiku").
+    // Falls back to the server-wide default (env COSMOS_AI_MODEL) when absent.
+    model: z.string().min(1).max(64).optional(),
+    // The chip's Confirm button: the preview it answers. Exactly one of
+    // `content` (a typed message) or this.
+    confirmationId: z.string().uuid().optional(),
+    decision: z.literal("confirm").optional(),
+  })
+  .refine((d) => (d.content !== undefined) !== (d.confirmationId !== undefined), {
+    message: "Send either content or a confirmationId, not both",
+  })
+  .refine((d) => (d.confirmationId === undefined) === (d.decision === undefined), {
+    message: "A confirmationId needs decision \"confirm\"",
+  });
 
 type RouteParams = {
   params: Promise<{ orgId: string; conversationId: string }>;
@@ -50,7 +63,7 @@ const ALLOWED_MODELS = new Set(["sonnet", "opus", "haiku"]);
 type PersistedToolCall = AgentToolCall;
 
 function renderHistoryForPrompt(
-  messages: { role: string; content: string }[]
+  messages: { role: string; content: string; kind?: string | null }[]
 ): string {
   // Render prior conversation as plain text. The model call is stateless
   // (runModelTurn is one request/response per turn, no session persistence) —
@@ -59,7 +72,9 @@ function renderHistoryForPrompt(
   return messages
     .map((m) => {
       const tag =
-        m.role === "USER" || m.role === "user"
+        m.kind === DECISION_MESSAGE_KIND
+          ? "User clicked"
+          : m.role === "USER" || m.role === "user"
           ? "User"
           : m.role === "ASSISTANT" || m.role === "assistant"
           ? "Assistant"
@@ -124,6 +139,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     const body = await readJsonBody(request);
     const data = sendMessageSchema.parse(body);
+    // A Confirm click is the user's own browser session only: never an API key.
+    if (data.confirmationId && ctx.isApiKey) {
+      return Response.json({ error: "Confirming with a button needs a signed-in session." }, { status: 403 });
+    }
     // What the user has open, parsed on its own and leniently: it rides on
     // every message, so a bad part is dropped rather than failing the send.
     // Untrusted — the agent loop checks every id before using it.
@@ -138,23 +157,54 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         ? data.model
         : AI_MODEL_DEFAULT;
 
-    await prisma.assistantMessage.create({
-      data: {
+    // The USER message that starts this run: the one typed, or the one a
+    // Confirm click writes (with the row's reservation, in one transaction).
+    let runMessage: { id: string; createdAt: Date };
+    if (data.confirmationId) {
+      const decided = await decideConfirmation({
+        orgId,
+        userId: ctx.userId,
         conversationId,
-        role: "USER",
-        content: data.content,
-      },
-    });
+        confirmationId: data.confirmationId,
+        decision: "confirm",
+        receipt: (toolName) => decisionReceipt("confirm", toolName),
+        ipAddress: getIpAddress(request),
+      });
+      if (!decided.ok) {
+        return decided.status === 404
+          ? Response.json({ error: "Not found" }, { status: 404 })
+          : Response.json({ error: decisionConflict(decided.state), state: decided.state }, { status: 409 });
+      }
+      runMessage = (await prisma.assistantMessage.findUniqueOrThrow({
+        where: { id: decided.messageId },
+        select: { id: true, createdAt: true },
+      }));
+    } else {
+      runMessage = await prisma.assistantMessage.create({
+        data: {
+          conversationId,
+          role: "USER",
+          content: data.content!,
+        },
+        select: { id: true, createdAt: true },
+      });
+    }
 
+    // History up to and including this run's message: a message another
+    // request writes meanwhile is not shown as the user's latest turn.
     const history = await prisma.assistantMessage.findMany({
-      where: { conversationId },
-      orderBy: { createdAt: "asc" },
+      where: {
+        conversationId,
+        OR: [{ createdAt: { lt: runMessage.createdAt } }, { id: runMessage.id }],
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       take: 50,
     });
 
     const transcriptHistory = history.map((m) => ({
       role: m.role,
       content: m.content,
+      kind: m.kind,
     }));
     // The latest user message is already persisted above, so it's included in
     // the transcript. Serialize the whole thing into the loop's initial prompt.
@@ -190,7 +240,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       // The user's own messages (never assistant text): fetch_url opens only a link
       // that appears in these. This turn's message is added explicitly, since the
       // history read above stops at the conversation's first 50 rows.
-      userTexts: [...history.filter((m) => m.role === "USER").map((m) => m.content), data.content],
+      userTexts: data.confirmationId
+        ? []
+        : [...history.filter((m) => m.role === "USER" && m.kind !== DECISION_MESSAGE_KIND).map((m) => m.content), data.content!],
       systemPrompt,
       ipAddress: getIpAddress(request),
       model,
@@ -199,8 +251,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       // Auto-title inputs: the conversation's current title (still the default
       // ⇒ never titled) and THIS turn's user message (the first, when default).
       priorTitle: conversation.title,
-      userContent: data.content,
-      pageContext,
+      userContent: data.content ?? "",
+      pageContext: data.confirmationId ? undefined : pageContext,
+      runMessageId: runMessage.id,
+      ...(data.confirmationId && { forcedConfirmationId: data.confirmationId }),
     };
 
     if (wantsStream) {
@@ -235,6 +289,10 @@ interface IterationCtx {
   userContent: string;
   /** What the client says the user has open. Unchecked here; see page-context.ts. */
   pageContext: PageContextInput | undefined;
+  /** The USER message that started this run. */
+  runMessageId: string;
+  /** Set when a Confirm click started this run: the preview it confirmed. No model turn, no title. */
+  forcedConfirmationId?: string;
 }
 
 /**
@@ -248,6 +306,8 @@ async function maybeGenerateTitle(
   ctx: IterationCtx,
   assistantText: string,
 ): Promise<string | null> {
+  // A button's run has no exchange to title, and must make no model call.
+  if (ctx.forcedConfirmationId) return null;
   if (ctx.priorTitle !== DEFAULT_CONVERSATION_TITLE) return null;
   const title = await generateConversationTitle({
     orgId: ctx.orgId,
@@ -280,6 +340,8 @@ async function runBlocking(ctx: IterationCtx): Promise<Response> {
     model: ctx.model,
     pageContext: ctx.pageContext,
     ...(ctx.pageContext && { onPageContext: (a: PageContextAccepted) => { contextAccepted = a; } }),
+    runMessageId: ctx.runMessageId,
+    ...(ctx.forcedConfirmationId && { forcedConfirmationId: ctx.forcedConfirmationId }),
   });
 
   // The transcript, not the final turn alone, so a blocking client stores the
@@ -327,6 +389,8 @@ function runStreaming(ctx: IterationCtx): Response {
           userTexts: ctx.userTexts,
           model: ctx.model,
           pageContext: ctx.pageContext,
+          runMessageId: ctx.runMessageId,
+          ...(ctx.forcedConfirmationId && { forcedConfirmationId: ctx.forcedConfirmationId }),
           // What of the page context was kept, before any text: the panel marks the
           // parts it could not use. Same event for missing and not-allowed.
           ...(ctx.pageContext && { onPageContext: (accepted: PageContextAccepted) => send({ type: "context", accepted }) }),
@@ -349,7 +413,7 @@ function runStreaming(ctx: IterationCtx): Response {
             name: tc.name,
             arguments: tc.arguments,
           });
-          send({ type: "tool_call_result", id: tc.id, result: tc.result });
+          send({ type: "tool_call_result", id: tc.id, result: tc.result, ...(tc.proposal && { proposal: tc.proposal }) });
         }
 
         // The transcript is what onDelta built up, so normally it is exactly
@@ -372,6 +436,8 @@ function runStreaming(ctx: IterationCtx): Response {
           messageId: assistantMsg.id,
           content: result.transcript,
           toolCalls: result.toolCalls,
+          // The USER message that started this run (a Confirm click's receipt).
+          userMessageId: ctx.runMessageId,
         });
 
         // Auto-title AFTER `done` so the message renders immediately; the title

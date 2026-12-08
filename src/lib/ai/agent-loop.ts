@@ -8,8 +8,9 @@ import { checkAgentPolicy } from "./policy/enforce";
 import { narrowAuthToPolicyProjects } from "./policy/project-scope";
 import { projectRoster } from "./project-roster";
 import { pageContextBlock, NOTHING_ACCEPTED, type PageContextInput, type PageContextAccepted } from "./page-context";
-import { isConfirmClass } from "./confirm-class";
-import { confirmationChannel, confirmationGate, pendingConfirmationsBlock, withConfirmationArg, withoutToken } from "./confirmation";
+import { isClickConfirmable, isConfirmClass } from "./confirm-class";
+import { confirmationChannel, confirmationGate, pendingConfirmationsBlock, refuseApproved, withConfirmationArg, withoutToken, type CreatedPreview } from "./confirmation";
+import { prisma } from "@/lib/db/client";
 import { runModelTurn, toModelTools, projectForModel, projectResult, entityTypeForTool, augmentWithHandles, resolveHandlesDeep, containsHandle, sha256Hex, logEgressDecision, type ModelMessage } from "./egress";
 import type { TenantClass } from "./egress";
 import { conservativeCeiling, effectiveCeiling, maxByRank, rankOf } from "@/lib/classification/effective";
@@ -59,6 +60,21 @@ export interface AgentToolCall {
   name: string;
   arguments: Record<string, unknown>;
   result: unknown;
+  /**
+   * Set only by the confirmation step, when this call stored a new preview: the
+   * row the chip's Confirm / Cancel buttons act on. Never taken from a result,
+   * so a tool's output shaped like a preview gets no buttons.
+   */
+  proposal?: CreatedPreview;
+}
+
+/** The fixed replies of a run a Confirm click started: never copied from the result. */
+export const CLICK_DONE_REPLY = "Done.";
+export const CLICK_NOT_DONE_REPLY = "Not done.";
+
+/** A refusal or failure, as the chip reads it (`{ error }`); anything else is done, a no-op included. */
+function isRefusal(result: unknown): boolean {
+  return result !== null && typeof result === "object" && !Array.isArray(result) && typeof (result as { error?: unknown }).error === "string";
 }
 
 export interface AgentLoopResult {
@@ -119,9 +135,35 @@ export interface RunAgentLoopOptions {
   pageContext?: PageContextInput;
   /** Told once, before the first model turn, what of `pageContext` was kept. */
   onPageContext?: (accepted: PageContextAccepted) => void;
+  /**
+   * The USER message that started this run, as the route created it. The
+   * confirmation step uses it as this run's message, so a concurrent request's
+   * message is never taken for this one's.
+   */
+  runMessageId?: string;
+  /**
+   * The preview a Confirm click reserved for this run (with `runMessageId`, the
+   * click's message). The run makes exactly that stored call, through every
+   * check a model's call goes through, and stops: no model turn.
+   */
+  forcedConfirmationId?: string;
 }
 
 export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoopResult> {
+  const forced = { claimed: false };
+  try {
+    return await runLoop(opts, forced);
+  } finally {
+    // A Confirm click whose run ended without making the change (a refusal
+    // before the claim, or an error anywhere): close the row, never leave it
+    // reserved.
+    if (opts.forcedConfirmationId && !forced.claimed && opts.runMessageId) {
+      await refuseApproved(opts.forcedConfirmationId, opts.runMessageId).catch(() => undefined);
+    }
+  }
+}
+
+async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }): Promise<AgentLoopResult> {
   // ── D5 gov-block, LAYER 1 (the model never SEES a commercial-only tool) ────────
   // The base catalog (`cosmosTools`) has every connector tool baked in at module
   // load (the full, tenant-agnostic snapshot). Rebuild a TENANT-FILTERED list:
@@ -189,8 +231,16 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
   // needs this user's own assistant conversation to ask in. A run without one (a
   // chat bot, a meeting summary) is not offered these tools at all; a run with
   // one is offered them with the optional token argument described.
+  const forcedId = opts.forcedConfirmationId;
+  if (forcedId && !opts.runMessageId) throw new Error("a forced confirmation needs its run message");
   const channel = tenantTools.some(isConfirmClass)
-    ? await confirmationChannel({ orgId: opts.orgId, userId: opts.userId, conversationId: opts.conversationId })
+    ? await confirmationChannel({
+        orgId: opts.orgId,
+        userId: opts.userId,
+        conversationId: opts.conversationId,
+        runMessageId: opts.runMessageId,
+        forcedConfirmationId: forcedId,
+      })
     : null;
   const offeredTools = channel
     ? tenantTools.map((t) => (isConfirmClass(t) ? withConfirmationArg(t) : t))
@@ -228,7 +278,8 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
   // project-roster.ts. Best-effort: a roster that cannot be built must not fail the run.
   let systemPrompt = opts.systemPrompt;
   let rosterIds: string[] = [];
-  try {
+  // A run a Confirm click started has no model turn: nothing to tell it.
+  if (!forcedId) try {
     const roster = await projectRoster({
       auth: scopedAuth,
       orgId: opts.orgId,
@@ -246,7 +297,7 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
   // with `scopedAuth` (never `opts.auth`), the offered tools and the agent policy, through
   // the same functions the read tools call. The project is kept only if the roster above
   // printed it. Best-effort: a failure leaves the block out and never fails the run.
-  if (opts.pageContext || opts.onPageContext) {
+  if (!forcedId && (opts.pageContext || opts.onPageContext)) {
     let accepted: PageContextAccepted = NOTHING_ACCEPTED;
     try {
       const page = await pageContextBlock({
@@ -270,7 +321,7 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
   // The previews still waiting for this user's answer, with their tokens: the
   // history the model gets is text only, so the token would otherwise be lost
   // between the run that showed the preview and the one the user's yes starts.
-  if (channel) {
+  if (channel && !forcedId) {
     try {
       const pending = await pendingConfirmationsBlock({ channel, orgId: opts.orgId, userId: opts.userId });
       if (pending) systemPrompt = `${systemPrompt}\n\n${pending}`;
@@ -279,12 +330,32 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
     }
   }
 
+  // The one call of a run a Confirm click started, built from the stored
+  // preview: its tool and the model's own arguments as previewed.
+  let forcedUse: { id: string; name: string; input: Record<string, unknown> } | null = null;
+  if (forcedId) {
+    const row = channel
+      ? await prisma.assistantConfirmation.findFirst({
+          where: { id: forcedId, orgId: opts.orgId, userId: opts.userId, conversationId: opts.conversationId },
+          select: { toolName: true, args: true },
+        })
+      : null;
+    if (!row || !row.args || typeof row.args !== "object" || Array.isArray(row.args)) {
+      const refused = { error: "That proposal can't be confirmed any more. Nothing was changed." };
+      toolCalls.push({ id: `confirm-${forcedId}`, name: row?.toolName ?? "unknown", arguments: {}, result: refused });
+      return { text: CLICK_NOT_DONE_REPLY, transcript: CLICK_NOT_DONE_REPLY, toolCalls };
+    }
+    forcedUse = { id: `confirm-${forcedId}`, name: row.toolName, input: row.args as Record<string, unknown> };
+  }
+
   for (let turn = 0; turn < max; turn++) {
     const ctx = { orgId: opts.orgId, userId: opts.userId, conversationId: opts.conversationId, turn, tenantClass: opts.tenantClass, mode: "enforced" as const };
     // Restarting the text each turn made a tool turn's preamble swallow the
     // start of the final answer downstream; separate the turns instead.
     let separator = streamed ? "\n\n" : "";
-    const reply = await runModelTurn({
+    const reply = forcedUse
+      ? { text: "", toolUses: [forcedUse], stopReason: "tool_use" as const }
+      : await runModelTurn({
       ctx,
       system: systemPrompt,
       messages,
@@ -334,6 +405,16 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
         const notOffered = { error: `tool "${u.name}" is not available in this conversation` };
         toolResultBlocks.push({ type: "tool_result" as const, tool_use_id: u.id, content: JSON.stringify(notOffered) });
         toolCalls.push({ id: u.id, name: u.name, arguments: u.input, result: notOffered });
+        continue;
+      }
+      // ── THE CLICKED CALL (a run a Confirm click started) ─────────────────────
+      // Only a confirm-class, click-eligible call with no withheld-value handle
+      // in it; refused here otherwise, before anything is resolved or run.
+      const isForced = forcedUse !== null && u.id === forcedUse.id;
+      if (isForced && (!confirmClass.has(u.name) || !isClickConfirmable(u.name, u.input) || containsHandle(u.input))) {
+        const notClickable = { error: "That change can't be confirmed with a button. Nothing was changed. Ask for it again and reply to its preview." };
+        toolResultBlocks.push({ type: "tool_result" as const, tool_use_id: u.id, content: JSON.stringify(notClickable) });
+        toolCalls.push({ id: u.id, name: u.name, arguments: u.input, result: notClickable });
         continue;
       }
       // ── NO HANDLES OUT OF COSMOS ─────────────────────────────────────────────
@@ -488,12 +569,14 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
       // runs the call only once the user has answered in a later message, with
       // the same arguments and the same resolved targets (confirmation.ts).
       let gateOutput: Record<string, unknown> | undefined;
+      let confirmedBound: unknown;
       if (channel && confirmClass.has(u.name)) {
         const gate = await confirmationGate({
           channel, orgId: opts.orgId, userId: opts.userId, toolName: u.name, args: u.input, execInput,
           ctx: { orgId: opts.orgId, userId: opts.userId, auth: scopedAuth },
           targets: confirmTargets.get(u.name),
           singleAction: singleAction.has(u.name),
+          ...(isForced && { forcedRowId: forcedId }),
         });
         if (gate.kind === "notice") {
           // Written by the confirmation step from the model's own arguments, ids and
@@ -505,11 +588,24 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
             tenantClass: opts.tenantClass, mode: "enforced",
           });
           toolResultBlocks.push({ type: "tool_result" as const, tool_use_id: u.id, content: JSON.stringify(gate.forModel) });
-          toolCalls.push({ id: u.id, name: u.name, arguments: withoutToken(u.input), result: gate.forUser });
+          toolCalls.push({
+            id: u.id, name: u.name, arguments: withoutToken(u.input), result: gate.forUser,
+            ...(gate.created && { proposal: gate.created }),
+          });
           continue;
         }
         if (gate.kind === "result") gateOutput = gate.output;
-        else execInput = gate.execInput;
+        else {
+          execInput = gate.execInput;
+          confirmedBound = gate.bound;
+          if (isForced) forced.claimed = true;
+        }
+      } else if (isForced) {
+        // Never reached: a forced call is confirm-class and the run has a channel. Fail closed.
+        const noGate = { error: "That change can't be confirmed here. Nothing was changed." };
+        toolResultBlocks.push({ type: "tool_result" as const, tool_use_id: u.id, content: JSON.stringify(noGate) });
+        toolCalls.push({ id: u.id, name: u.name, arguments: u.input, result: noGate });
+        continue;
       }
       // Thread the tenant class + conversation id so the connector dispatch layer
       // (L2) can hard-refuse a commercial-only tool for a gov tenant and AUDIT it.
@@ -526,6 +622,8 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
         conversationId: opts.conversationId,
         // Defense in depth: dispatch refuses a tool whose connector this org disabled.
         enabled: enabledFilter,
+        // What the confirmed preview bound (an email's final text), from the row.
+        ...(confirmedBound !== undefined && { confirmedBound }),
       });
       // C1 FIX: fold the resolved handles' mint-time ceiling into the result's
       // effective gate ceiling (max-by-rank). Resolving a CUI-minted handle forces
@@ -619,6 +717,15 @@ export async function runAgentLoop(opts: RunAgentLoopOptions): Promise<AgentLoop
       toolCalls.push({ id: u.id, name: u.name, arguments: confirmClass.has(u.name) ? withoutToken(u.input) : u.input, result: output });
     }
     messages.push({ role: "user", content: toolResultBlocks });
+    // A run a Confirm click started stops after its one call, with a fixed
+    // reply: no model turn reads the result, and no text of it reaches the
+    // conversation's history.
+    if (forcedUse) {
+      const last = toolCalls.at(-1);
+      finalText = forced.claimed && last && !isRefusal(last.result) ? CLICK_DONE_REPLY : CLICK_NOT_DONE_REPLY;
+      turnTexts.push(finalText);
+      break;
+    }
   }
 
   if (!finalText) {

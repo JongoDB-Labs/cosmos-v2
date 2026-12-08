@@ -4,7 +4,7 @@
 // fails here.
 import { describe, it, expect } from "vitest";
 import { cosmosTools } from "../tools";
-import { isConfirmClass, nameIsConfirmClass } from "../confirm-class";
+import { CLICK_CONFIRM_IF_NAMED, CLICK_CONFIRM_TOOLS, TYPED_CONFIRM_ONLY_TOOLS, isClickConfirmable, isConfirmClass, nameIsConfirmClass } from "../confirm-class";
 
 /** Today's confirm-class tools. Listed so a tag can't silently fall off one either. */
 const EXPECTED = [
@@ -71,5 +71,35 @@ describe("confirm-class tools are tagged in the registry", () => {
     expect(isConfirmClass({ name: "wipe_canvas", confirm: true })).toBe(true);
     expect(isConfirmClass({ name: "wipe_canvas" })).toBe(false);
     expect(isConfirmClass({ name: "delete_canvas" })).toBe(true);
+  });
+});
+
+describe("which previews the Confirm / Cancel buttons may answer", () => {
+  it("every confirm-class tool is decided: in exactly one of the button list, the named-destination list, or the typed-only list", () => {
+    const confirm = cosmosTools.filter(isConfirmClass).map((t) => t.name).sort();
+    const lists = [[...CLICK_CONFIRM_TOOLS], Object.keys(CLICK_CONFIRM_IF_NAMED), [...TYPED_CONFIRM_ONLY_TOOLS]];
+    const all = lists.flat();
+    expect(new Set(all).size).toBe(all.length);
+    expect([...all].sort()).toEqual(confirm);
+  });
+
+  it.each([
+    ["slack_post_message", { channel: "C1", text: "hi" }, true],
+    ["slack_post_message", { channel: "", text: "hi" }, false],
+    ["slack_post_message", { channel: 123, text: "hi" }, false],
+    ["slack_post_message", { text: "hi" }, false],
+    ["jira_create_issue", { projectKey: "OPS", summary: "s" }, true],
+    ["jira_create_issue", { projectKey: "", summary: "s" }, false],
+    ["jira_create_issue", { summary: "s" }, false],
+    ["delete_note", { noteId: "n" }, true],
+    ["send_email", { to: "a@b.c" }, true],
+    ["delete_work_item", { itemId: "i" }, false],
+    ["delete_calendar_event", { eventId: "e" }, false],
+    ["delete_meeting", { meetingId: "m" }, false],
+    ["fetch_found_url", { url: "https://x" }, false],
+    ["share_saved_view", { viewId: "v", visibility: "ORG" }, false],
+    ["a_plugin_tool", { id: "x" }, false],
+  ] as const)("%s %j → %s", (name, args, expected) => {
+    expect(isClickConfirmable(name, args as Record<string, unknown>)).toBe(expected);
   });
 });

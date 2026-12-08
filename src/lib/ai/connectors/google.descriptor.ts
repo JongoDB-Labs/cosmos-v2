@@ -21,7 +21,7 @@ export const googleConnector: ConnectorDescriptor = {
   // resolves every google tool name (returns null only for a non-google name,
   // which the registry never passes here).
   execute: (name, input, ctx) =>
-    executeGoogleTool(name, input, { userId: ctx.userId, orgId: ctx.orgId }),
+    executeGoogleTool(name, input, { userId: ctx.userId, orgId: ctx.orgId, confirmedBound: ctx.confirmedBound }),
   // No structural entity mapping ⇒ full withhold for gov. (Unchanged from the
   // pre-registry projection.ts, which intentionally omitted every google_* tool.)
   access: {

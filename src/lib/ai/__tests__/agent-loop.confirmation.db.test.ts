@@ -180,7 +180,7 @@ describe("a confirm-class call without a token", () => {
     expect(preview.targetIds).toEqual([...ids].sort());
     expect(preview.targetCount).toBe(2);
     expect(preview.change).toEqual({ ids, priority: "LOW" });
-    expect(preview.confirmationToken).toMatch(/^cf1\./);
+    expect(preview.confirmationToken).toMatch(/^cf2\./);
     // The token is the model's to carry; the UI trail of the call doesn't keep it.
     expect(JSON.stringify(res.toolCalls[0].result)).not.toContain(preview.confirmationToken!);
     expect((res.toolCalls[0].result as Result).status).toBe("confirmation_required");
@@ -340,7 +340,7 @@ describe("a change of access needs the user's yes", () => {
     const conv = await conversation();
     const first = await run(conv, [[call()]]);
     expect(first.results[0].status).toBe("confirmation_required");
-    expect(first.results[0].confirmationToken).toMatch(/^cf1\./);
+    expect(first.results[0].confirmationToken).toMatch(/^cf2\./);
     expect(await written()).toBe(false);
 
     await say(conv, "yes");
@@ -455,7 +455,7 @@ describe("letting more people see something needs the user's yes", () => {
     const conv = await conversation();
     const first = await run(conv, [[call()]]);
     expect(first.results[0].status).toBe("confirmation_required");
-    expect(first.results[0].confirmationToken).toMatch(/^cf1\./);
+    expect(first.results[0].confirmationToken).toMatch(/^cf2\./);
     expect(await written()).toBe(false);
 
     await say(conv, "yes");
