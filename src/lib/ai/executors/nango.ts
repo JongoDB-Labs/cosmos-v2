@@ -3,7 +3,8 @@
 // Nango connector EXECUTOR — the COMMERCIAL-ONLY unified-API path. It routes the
 // agent's Nango tool calls through the in-boundary Nango client wrapper
 // (src/lib/integrations/nango.ts), ORG-SCOPED (every call acts only as the caller's
-// org connection — the connection id is derived from orgId, never the caller).
+// org connection — derived from orgId, never taken from the caller; reads resolve
+// the org's connection by its server-set end user id).
 //
 // ── D5 GOV-BLOCK, LAYER 3 (the executor's own hard gate) ────────────────────────
 // This is the LAST in-code layer before the broker. Even though a gov tenant's model
@@ -26,8 +27,18 @@ import {
   listConnections,
   getConnection,
   nangoProxy,
+  resolveOrgConnection,
   type NangoMethod,
 } from "@/lib/integrations/nango";
+import {
+  NANGO_READ_ALLOWLIST,
+  checkReadParams,
+  isStrictReadEndpoint,
+  matchRule,
+  matchesAnyProvider,
+  rulesFor,
+  type ReadAllowlist,
+} from "./nango-read-allowlist";
 import type { ConnectorToolContext } from "../connectors/types";
 
 type ToolArgs = Record<string, unknown>;
@@ -48,7 +59,7 @@ const PROVIDER_INVALID = {
   error: "provider must be a Nango integration id: letters, digits, '-' or '_' only.",
 } as const;
 const ENDPOINT_REQUIRED = {
-  error: "endpoint is required (the provider-relative API path, e.g. '/v3/objects/contacts').",
+  error: "endpoint is required (the provider-relative API path, e.g. '/crm/v3/objects/contacts').",
 } as const;
 const ENDPOINT_INVALID = {
   error: "endpoint must be a plain provider path starting with '/' (no '..', encoded dots or slashes, doubled slashes, a backslash, '#', '@', a scheme or control characters).",
@@ -59,8 +70,36 @@ const READ_METHOD_ONLY = {
 const WRITE_METHOD_ONLY = {
   error: "nango_proxy_write needs a method of POST, PUT, PATCH or DELETE. Use nango_proxy_read to read.",
 } as const;
-const READ_NOT_ALLOWED = {
-  error: "Reading this provider through Nango is not enabled yet: no endpoint allowlist exists for it.",
+const READ_ENDPOINT_FORMAT = {
+  error: "nango_proxy_read needs a plain path of letters, digits, '.', '_', '~' or '-' segments, with no query string or trailing '/'. Put query values in params.",
+} as const;
+const READ_NOT_LISTED = {
+  error: "This endpoint is not on the approved read list.",
+} as const;
+const READ_NOT_LISTED_FOR_PROVIDER = {
+  error: "This endpoint is not on the approved read list for this provider.",
+} as const;
+const READ_NO_CONNECTION = {
+  error: "This organization has no connection for that provider.",
+} as const;
+const READ_PARAMS_SHAPE = {
+  error: "params must be an object of query values.",
+} as const;
+const READ_PARAM_METHOD = {
+  error: "params may not set the HTTP method.",
+} as const;
+const READ_PARAM_UNKNOWN = {
+  error: "A query parameter is not allowed for this endpoint.",
+} as const;
+const READ_PARAM_VALUE = {
+  error: "A query parameter value is not valid for this endpoint.",
+} as const;
+
+const PARAM_REFUSALS = {
+  shape: READ_PARAMS_SHAPE,
+  override: READ_PARAM_METHOD,
+  unknown: READ_PARAM_UNKNOWN,
+  value: READ_PARAM_VALUE,
 } as const;
 
 /** Coerce an arg to a non-empty string, or undefined. */
@@ -99,15 +138,45 @@ export function isSafeProxyEndpoint(endpoint: string, host: string | undefined):
 }
 
 /**
- * Per-provider endpoint allowlist for nango_proxy_read. Empty on purpose: some
- * provider APIs change data on a GET, so reads stay refused until a provider's
- * read-only endpoints are listed here.
+ * nango_proxy_read after the method check. Path checks run before any Nango call;
+ * then the org's own connection is resolved (metadata only) and the endpoint and
+ * params are checked against that connection's provider type. Only a GET with the
+ * rebuilt params and the resolved connection id reaches the broker; the model's
+ * headers, body, org or connection id are never forwarded. `list` is injectable for
+ * tests only.
  */
-export const NANGO_READ_ALLOWLIST: Readonly<Record<string, readonly RegExp[]>> = {};
+export async function executeNangoRead(
+  args: ToolArgs,
+  ctx: ConnectorToolContext,
+  list: ReadAllowlist = NANGO_READ_ALLOWLIST,
+): Promise<unknown> {
+  // Same L3 gate as executeNangoTool, since this entry is exported too.
+  if (ctx.tenantClass !== "commercial") return GOV_REFUSAL;
+  if (!nangoEnabled()) return NOT_CONFIGURED;
+  const checked = checkProxyArgs(args);
+  if ("error" in checked) return checked;
+  if (!isStrictReadEndpoint(checked.endpoint)) return READ_ENDPOINT_FORMAT;
+  if (!matchesAnyProvider(list, checked.endpoint)) return READ_NOT_LISTED;
 
-function readAllowed(provider: string, endpoint: string): boolean {
-  const rules = Object.hasOwn(NANGO_READ_ALLOWLIST, provider) ? NANGO_READ_ALLOWLIST[provider] : undefined;
-  return Boolean(rules?.some((re) => re.test(endpoint)));
+  // The time between this lookup and the proxy call is accepted: changing which
+  // provider an integration key points to, or rebinding a connection, needs the
+  // Nango secret key or dashboard. A connection deleted in between makes the proxy fail.
+  const conn = await resolveOrgConnection(ctx.orgId, checked.provider);
+  if (!conn) return READ_NO_CONNECTION;
+
+  const rules = rulesFor(list, conn.provider);
+  const rule = rules ? matchRule(rules, checked.endpoint) : undefined;
+  if (!rule) return READ_NOT_LISTED_FOR_PROVIDER;
+
+  const params = checkReadParams(rule, args.params);
+  if (!params.ok) return PARAM_REFUSALS[params.reason];
+
+  return nangoProxy(ctx.orgId, checked.provider, {
+    method: "GET",
+    endpoint: checked.endpoint,
+    params: params.params,
+    connectionId: conn.connectionId,
+  });
 }
 
 /** Fields of a Nango connection that are safe to hand to the model. Never credentials. */
@@ -185,14 +254,7 @@ export async function executeNangoTool(
     case "nango_proxy_read": {
       const m = typeof args.method === "string" ? args.method.toUpperCase() : "GET";
       if (m !== "GET") return READ_METHOD_ONLY;
-      const checked = checkProxyArgs(args);
-      if ("error" in checked) return checked;
-      if (!readAllowed(checked.provider, checked.endpoint)) return READ_NOT_ALLOWED;
-      return nangoProxy(ctx.orgId, checked.provider, {
-        method: "GET",
-        endpoint: checked.endpoint,
-        params: params(args.params),
-      });
+      return executeNangoRead(args, ctx);
     }
 
     case "nango_proxy_write": {
