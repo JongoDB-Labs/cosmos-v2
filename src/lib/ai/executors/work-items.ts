@@ -34,7 +34,7 @@ import { teamFilter } from "./teams";
 import { calendarDateInput, toCalendarNoonUTC } from "../date-input";
 import { allocateTicketNumber, allocateSortOrder } from "@/lib/work-items/allocate";
 import { intervalRequirementError } from "@/lib/work-items/interval-required.server";
-import { refsError } from "@/lib/rbac/foreign-refs";
+import { foreignRef, refsError } from "@/lib/rbac/foreign-refs";
 import { escapeLike } from "@/lib/query/like";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────
@@ -205,16 +205,14 @@ async function assertAssigneeInOrg(
  * auto-promoting stories to objectives).
  */
 async function resolveWorkItemTypeId(
+  orgId: string,
   projectId: string,
   typeOrId: string
 ): Promise<string | null> {
-  // Already a uuid?
+  // Already a uuid? Only this org's types or a shared one (the create API's
+  // own reference rule), never another org's.
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(typeOrId)) {
-    const exists = await prisma.workItemType.findUnique({
-      where: { id: typeOrId },
-      select: { id: true },
-    });
-    if (exists) return exists.id;
+    if (!(await foreignRef(prisma, { orgId }, { workItemType: typeOrId }))) return typeOrId;
   }
 
   const normalized = typeOrId.trim().toLowerCase();
@@ -305,6 +303,7 @@ export async function createWorkItem(
   let resolvedTypeId = data.workItemTypeId ?? null;
   if (!resolvedTypeId) {
     resolvedTypeId = await resolveWorkItemTypeId(
+      ctx.orgId,
       data.projectId,
       data.type ?? "task"
     );
@@ -834,7 +833,7 @@ export async function listWorkItems(
   }
 
   if (data.type) {
-    const typeId = await resolveWorkItemTypeId(data.projectId, data.type);
+    const typeId = await resolveWorkItemTypeId(ctx.orgId, data.projectId, data.type);
     if (typeId) where.workItemTypeId = typeId;
     // unresolved type → no results (don't 500)
     else return { count: 0, items: [] };

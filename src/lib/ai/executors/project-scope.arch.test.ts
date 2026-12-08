@@ -472,14 +472,18 @@ describe("agent tools cannot read past project scoping", () => {
     // Asserting on the query text is cruder than a behavioural test, and that
     // is a real limit: it proves the filter is PRESENT, not that it is correct.
     // It earns its place by failing if someone deletes it.
+    // The meetings and contracts queries run within the ids their own list
+    // helper returns, so the list's rule (project, team, key scope, policies)
+    // is the search's rule.
     const rag = code("rag.ts");
-    const meetings = rag.slice(rag.indexOf('FROM "sync_meetings"'));
-
-    expect(rag).toContain('FROM "sync_meetings"');
-    expect(
-      meetings.slice(0, 400),
-      "the meetings vector query must filter on project_id",
-    ).toMatch(/project_id/);
+    for (const [table, helper] of [["sync_meetings", "readableMeetingsWhere"], ["contracts", "readableContractsWhere"]]) {
+      const query = rag.slice(rag.indexOf(`FROM "${table}"`));
+      expect(rag).toContain(`FROM "${table}"`);
+      expect(rag, `${table} must be filtered by ${helper}`).toContain(`where: await ${helper}(auth)`);
+      expect(query.slice(0, 400), `the ${table} vector query must stay within the readable ids`).toMatch(
+        /"id" = ANY\(\$4::uuid\[\]\)/,
+      );
+    }
   });
 
   it("covers the registers that were actually leaking", () => {

@@ -60,9 +60,8 @@ export async function listObjectives(input: Record<string, unknown>, ctx: ToolCo
   // Named path: gate it (folds the OKR_READ ABAC rule for that project).
   // Omission path: scope to the actor's readable projects, the same shape `listFeedback`,
   // `listMeetings` and `queryWorkItems` use. `getReadableProjectIds` is AuthContext-based,
-  // so a project-scoped API key's ceiling and an agent policy's allowlist both bind here;
-  // note it folds ABAC ITEM_READ denies rather than OKR_READ ones, which is the same
-  // asymmetry its siblings carry — it narrows by team scope and key scope either way.
+  // so a project-scoped API key's ceiling and an agent policy's allowlist both bind here,
+  // and asked about OKR_READ so a rule denying a project's OKRs drops that project.
   let readable: string[] | null = null;
   if (projectId) {
     const outOfScope = await assertProjectRead(ctx, projectId, "OKR_READ");
@@ -70,7 +69,7 @@ export async function listObjectives(input: Record<string, unknown>, ctx: ToolCo
   } else {
     const auth = await loadAuthContext(ctx);
     if (!auth) return { error: "Insufficient permissions" };
-    readable = await getReadableProjectIds(auth);
+    readable = await getReadableProjectIds(auth, "OKR_READ");
     // An EMPTY readable set means NOTHING, never "no filter" — the inversion that makes
     // the most restricted actor the least restricted one.
     if (readable.length === 0) return { count: 0, objectives: [] };

@@ -50,12 +50,23 @@ export interface Release {
 const RELEASES: Release[] = [
   {
     version: "2.571.0",
-    date: "2026-12-07",
+    date: "2026-12-08",
     title: "The assistant can read approved HubSpot records",
     highlights: [
       {
         kind: "feature",
         text: "Once the integration engine is turned on for your organization and HubSpot is connected, the assistant can read approved HubSpot records such as contacts, companies, deals, tickets and owners. Read-only chat bots can use it too. Until then, nothing changes.",
+      },
+    ],
+  },
+  {
+    version: "2.570.1",
+    date: "2026-12-07",
+    title: "The assistant follows the app's access rules",
+    highlights: [
+      {
+        kind: "fix",
+        text: "The assistant now follows the same access rules as the app for search, comments, contacts, meetings, OKRs and time entries.",
       },
     ],
   },

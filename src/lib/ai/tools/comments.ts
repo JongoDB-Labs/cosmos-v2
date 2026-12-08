@@ -28,7 +28,7 @@ export const commentTools: ToolDefinition[] = [
     name: "delete_comment",
     confirm: true,
     confirmTargets: ["commentId"],
-    description: "Delete a comment. Only the author or org admin/owner.",
+    description: "Delete a comment on a work item. Only the author or org admin/owner. Comments on other pages (feedback, documents, registers) are deleted from that page, not here.",
     input_schema: {
       type: "object",
       properties: {

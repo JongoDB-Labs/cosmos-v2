@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db/client";
 import { z } from "zod";
 import { Permission } from "@/lib/rbac/permissions";
 import { crmStageSchema, DEFAULT_CRM_STAGE } from "@/lib/crm/stages";
-import { assertPermission, type ToolContext } from "./_ctx";
+import { assertAccess, assertPermission, type ToolContext } from "./_ctx";
 import { refsError } from "@/lib/rbac/foreign-refs";
 
 /**
@@ -91,9 +91,13 @@ export async function updateCrmContact(input: Record<string, unknown>, ctx: Tool
 
   const existing = await prisma.crmContact.findFirst({
     where: { id: data.contactId, orgId: ctx.orgId },
-    select: { id: true },
+    select: { id: true, ownerId: true },
   });
   if (!existing) return { error: "Contact not found" };
+  // The route's own gate: CRM_UPDATE with the contact's owner, so a rule over
+  // who owns the contact binds here too.
+  const refused = await assertAccess(ctx, "CRM_UPDATE", { ownerId: existing.ownerId });
+  if (refused) return refused;
 
   const updated = await prisma.crmContact.update({
     where: { id: existing.id },

@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db/client";
 import { MeetingType, MeetingStatus, type Prisma } from "@prisma/client";
 import { z } from "zod";
 import { Permission } from "@/lib/rbac/permissions";
-import { assertPermission, assertProjectRead, loadAuthContext, type ToolContext } from "./_ctx";
+import { assertAccess, assertPermission, assertProjectRead, assertProjectVisible, loadAuthContext, type ToolContext } from "./_ctx";
 import { canReadMeeting, readableMeetingsWhere } from "@/lib/meetings/meeting-reader";
 import { SYNCED_MEETING_FIELDS, syncMeetingSoon } from "@/lib/integrations/microsoft/calendar-sync.server";
 import { createSyncMeeting, meetingRefusalMessage } from "@/lib/meetings/create-meeting.server";
@@ -150,18 +150,24 @@ export async function updateMeeting(input: Record<string, unknown>, ctx: ToolCon
 
   const existing = await prisma.syncMeeting.findFirst({
     where: { id: data.meetingId, orgId: ctx.orgId },
-    select: { id: true, projectId: true },
+    select: { id: true, projectId: true, createdById: true },
   });
   // A meeting the caller can't read answers as a missing one (the one
-  // meeting-read rule, as REST's by-id doors). Then the write's own gate, for
-  // a meeting under a project. Same message either way, so a refusal never
-  // confirms the row is real.
+  // meeting-read rule, as REST's by-id doors). Same message for a hidden project,
+  // so a refusal never confirms the row is real.
   const auth = await loadAuthContext(ctx);
   if (!existing || !auth || !(await canReadMeeting(auth, existing.projectId))) return { error: "Meeting not found" };
   if (existing.projectId) {
-    const outOfScope = await assertProjectRead(ctx, existing.projectId, "MEETING_UPDATE");
-    if (outOfScope) return { error: "Meeting not found" };
+    const hidden = await assertProjectVisible(ctx, existing.projectId);
+    if (hidden) return { error: "Meeting not found" };
   }
+  // The route's own gate, with or without a project: the action with the
+  // meeting's creator and project, so a rule over either binds here too.
+  const refused = await assertAccess(ctx, "MEETING_UPDATE", {
+    createdById: existing.createdById,
+    projectId: existing.projectId,
+  });
+  if (refused) return refused;
 
   const updated = await prisma.syncMeeting.update({
     where: { id: existing.id },
@@ -191,18 +197,24 @@ export async function deleteMeeting(input: Record<string, unknown>, ctx: ToolCon
 
   const existing = await prisma.syncMeeting.findFirst({
     where: { id: parsed.data.meetingId, orgId: ctx.orgId },
-    select: { id: true, projectId: true },
+    select: { id: true, projectId: true, createdById: true },
   });
   // A meeting the caller can't read answers as a missing one (the one
-  // meeting-read rule, as REST's by-id doors). Then the write's own gate, for
-  // a meeting under a project. Same message either way, so a refusal never
-  // confirms the row is real.
+  // meeting-read rule, as REST's by-id doors). Same message for a hidden project,
+  // so a refusal never confirms the row is real.
   const auth = await loadAuthContext(ctx);
   if (!existing || !auth || !(await canReadMeeting(auth, existing.projectId))) return { error: "Meeting not found" };
   if (existing.projectId) {
-    const outOfScope = await assertProjectRead(ctx, existing.projectId, "MEETING_DELETE");
-    if (outOfScope) return { error: "Meeting not found" };
+    const hidden = await assertProjectVisible(ctx, existing.projectId);
+    if (hidden) return { error: "Meeting not found" };
   }
+  // The route's own gate, with or without a project: the action with the
+  // meeting's creator and project, so a rule over either binds here too.
+  const refused = await assertAccess(ctx, "MEETING_DELETE", {
+    createdById: existing.createdById,
+    projectId: existing.projectId,
+  });
+  if (refused) return refused;
 
   await prisma.syncMeeting.delete({ where: { id: existing.id } });
   // The links outlive the meeting, so this removes everyone's Outlook copy (and its Teams meeting).
