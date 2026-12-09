@@ -14,7 +14,7 @@ import { SIDEBAR_NAV } from "@/components/layouts/nav-config";
 import { visibleTopbarNav } from "@/components/layouts/topbar-nav";
 import { SETTINGS_NAV_GROUPS, canViewSettings } from "@/lib/rbac/settings-access";
 import { canViewPage } from "@/lib/nav/page-access";
-import { RolePermissions, hasPermission } from "@/lib/rbac/permissions";
+import { Permission, RolePermissions, hasPermission } from "@/lib/rbac/permissions";
 import { PluginRegistry, PLUGIN_API_VERSION } from "@/lib/plugins/registry";
 
 const ROLES = ["OWNER", "ADMIN", "MEMBER", "VIEWER", "GUEST", "BILLING_ADMIN"] as const;
@@ -57,6 +57,27 @@ const sidebarLeafHrefs = SIDEBAR_NAV.flatMap((e) =>
 );
 const settingsHrefs = SETTINGS_NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href));
 
+// Pages no menu links to, with each page's own gate (the check the page itself
+// runs, or for the two time pages, the permission every API they load needs).
+const INSIDE_PAGES: Record<string, { label: string; gate: (p: bigint) => boolean }> = {
+  "/work-items/labels": {
+    label: "Work Items › Labels",
+    gate: (p) => hasPermission(p, Permission.ITEM_READ),
+  },
+  "/analytics/reports": {
+    label: "Analytics › Reports",
+    gate: (p) => canViewPage(p, "/analytics"),
+  },
+  "/time-tracking/past": {
+    label: "Time Tracking › Past timesheets",
+    gate: (p) => hasPermission(p, Permission.TIME_READ),
+  },
+  "/time-tracking/time-off": {
+    label: "Time Tracking › Time off",
+    gate: (p) => hasPermission(p, Permission.TIME_READ),
+  },
+};
+
 describe("paletteDestinations", () => {
   it.each(ROLES)("offers %s only pages the role may open", (role) => {
     const permissions = RolePermissions[role];
@@ -69,10 +90,37 @@ describe("paletteDestinations", () => {
         expect(topbar.has(d.drawer), d.label).toBe(true);
       } else if (sidebarLeafHrefs.includes(d.href)) {
         expect(canViewPage(permissions, d.href), d.label).toBe(true);
+      } else if (d.href in INSIDE_PAGES) {
+        expect(INSIDE_PAGES[d.href].gate(permissions), d.label).toBe(true);
       } else if (d.href !== "/feedback") {
         expect(topbar.has(d.href), d.label).toBe(true);
       }
     }
+  });
+
+  it.each(ROLES)("offers %s each page linked from inside another page iff the page's gate passes", (role) => {
+    const permissions = RolePermissions[role];
+    const l = labels(role);
+    for (const { label, gate } of Object.values(INSIDE_PAGES)) {
+      expect(l.includes(label), `${role}: ${label}`).toBe(gate(permissions));
+    }
+  });
+
+  it("matches the role table for pages linked from inside another page", () => {
+    const inside = (role: Role) => labels(role).filter((x) => Object.values(INSIDE_PAGES).some((p) => p.label === x));
+    expect(inside("GUEST")).toEqual(["Work Items › Labels"]);
+    expect(inside("BILLING_ADMIN")).toEqual(["Time Tracking › Past timesheets", "Time Tracking › Time off"]);
+    expect(inside("MEMBER")).toHaveLength(4);
+  });
+
+  it("hides a page linked from inside another page when its parent's module is off or section hidden", () => {
+    const off = labels("OWNER", { enabledModules: ["projects"] });
+    for (const { label } of Object.values(INSIDE_PAGES)) expect(off, label).not.toContain(label);
+
+    const hidden = labels("OWNER", { navLayout: { hidden: ["time-tracking"] } });
+    expect(hidden).not.toContain("Time Tracking › Past timesheets");
+    expect(hidden).not.toContain("Time Tracking › Time off");
+    expect(hidden).toContain("Work Items › Labels");
   });
 
   it("gives a member API Keys but not Finance", () => {
@@ -146,7 +194,11 @@ describe("rankPageMatches", () => {
   });
 
   it("matches a word start, not the same letters inside a word", () => {
-    expect(ranked("tim")).toEqual(["Time Tracking"]);
+    expect(ranked("tim")).toEqual([
+      "Time Tracking",
+      "Time Tracking › Past timesheets",
+      "Time Tracking › Time off",
+    ]);
   });
 
   it("matches several words, each at a word start, in any order", () => {
@@ -177,6 +229,13 @@ describe("rankPageMatches", () => {
     expect(ranked("settings")[0]).toBe("Settings");
   });
 
+  it("puts a page linked from inside another page first for its own name", () => {
+    expect(ranked("labels")[0]).toBe("Work Items › Labels");
+    expect(ranked("reports")[0]).toBe("Analytics › Reports");
+    expect(ranked("past timesheets")[0]).toBe("Time Tracking › Past timesheets");
+    expect(ranked("time off")[0]).toBe("Time Tracking › Time off");
+  });
+
   it("ranks by the page's own name inside a group", () => {
     // The name after the last "›" counts as the page's name.
     expect(ranked("webhooks", fixture("Webhooks Log", "Settings › Webhooks"))).toEqual([
@@ -195,7 +254,11 @@ describe("rankPageMatches", () => {
   });
 
   it("ignores case and extra spaces, and matches nothing for an empty query", () => {
-    expect(ranked("  TIME   tracking ")).toEqual(["Time Tracking"]);
+    expect(ranked("  TIME   tracking ")).toEqual([
+      "Time Tracking",
+      "Time Tracking › Past timesheets",
+      "Time Tracking › Time off",
+    ]);
     expect(ranked("   ")).toEqual([]);
   });
 });

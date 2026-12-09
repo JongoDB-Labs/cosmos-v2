@@ -113,4 +113,69 @@ test.describe("journey — command palette", () => {
     expect(path).not.toBe(`/${ORG}/projects`);
     expect(path).toMatch(new RegExp(`^/${ORG}/projects/TEST(/|$)`));
   });
+
+  test("reaches Labels, Reports, Past timesheets and Time off by name", async ({
+    page,
+    signInAs,
+  }) => {
+    test.setTimeout(120_000);
+    // bob is a MEMBER in the seed: ITEM_READ, ANALYTICS_READ and TIME_READ.
+    await signInAs("bob@test.local");
+    await page.goto(`/${ORG}`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("main", { timeout: 20_000 });
+
+    // The data calls each page makes on load, matched by exact path and query.
+    const call = (tail: string, query: (q: URLSearchParams) => boolean) => (r: { url(): string; request(): { method(): string } }) => {
+      const u = new URL(r.url());
+      return r.request().method() === "GET" && u.pathname.endsWith(tail) && query(u.searchParams);
+    };
+    const pages = [
+      {
+        text: "labels",
+        option: /Work Items › Labels/,
+        path: "/work-items/labels",
+        heading: "Labels",
+        // No project picked: the org-wide list, no query.
+        calls: [call("/labels", (q) => q.size === 0)],
+      },
+      { text: "reports", option: /Analytics › Reports/, path: "/analytics/reports", heading: "Reports", calls: [] },
+      {
+        text: "past timesheets",
+        option: /Time Tracking › Past timesheets/,
+        path: "/time-tracking/past",
+        heading: "Past timesheets",
+        calls: [call("/timesheets/periods", (q) => q.has("year"))],
+      },
+      {
+        text: "time off",
+        option: /Time Tracking › Time off/,
+        path: "/time-tracking/time-off",
+        heading: "Time off",
+        calls: [
+          call("/time-off", (q) => !q.has("scope")),
+          call("/time-off/summary", (q) => q.has("year")),
+        ],
+      },
+    ];
+
+    for (const p of pages) {
+      await page.getByRole("button", { name: /search/i }).first().click();
+      const input = page.getByPlaceholder(/Search everything/i);
+      await expect(input).toBeVisible({ timeout: 10_000 });
+      await input.fill(p.text);
+      // The exact page row, so a search hit with the same word can't stand in.
+      const option = page.getByRole("option", { name: p.option });
+      await expect(option, p.text).toBeVisible({ timeout: 10_000 });
+
+      const responses = p.calls.map((m) => page.waitForResponse(m, { timeout: 30_000 }));
+      await option.click();
+      await expect(page).toHaveURL(new RegExp(`/${ORG}${p.path}$`), { timeout: 20_000 });
+      await expect(page.getByRole("heading", { name: p.heading, exact: true })).toBeVisible({
+        timeout: 20_000,
+      });
+      for (const r of await Promise.all(responses)) expect(r.status(), r.url()).toBe(200);
+      await expect(page.getByText(/No access to/)).toHaveCount(0);
+      await expect(page.getByText(/Couldn't load/)).toHaveCount(0);
+    }
+  });
 });

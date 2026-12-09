@@ -1,4 +1,11 @@
-import { MessageSquarePlus, type LucideIcon } from "lucide-react";
+import {
+  CalendarOff,
+  FileBarChart,
+  History,
+  MessageSquarePlus,
+  Tag,
+  type LucideIcon,
+} from "lucide-react";
 import type { DrawerTool } from "@/components/drawers/drawer-provider";
 import {
   visibleSidebarNav,
@@ -22,10 +29,30 @@ export type PaletteDestination = {
 } & ({ href: string; drawer?: undefined } | { href?: undefined; drawer: DrawerTool });
 
 /**
+ * Pages no menu links to, only a button inside another page, keyed by the id
+ * of that page's sidebar entry. Each one is offered exactly when its parent
+ * is, so it follows the parent's permission, module switch and hidden-section
+ * setting. That permission is the page's own gate: Labels checks ITEM_READ,
+ * Reports ANALYTICS_READ (as Work Items and Analytics do). Past timesheets and
+ * Time off check nothing themselves, but every API they load needs TIME_READ,
+ * the same rule the palette already uses for Time Tracking.
+ */
+const PAGES_INSIDE: Record<string, { label: string; href: string; icon: LucideIcon }[]> = {
+  issues: [{ label: "Labels", href: "/work-items/labels", icon: Tag }],
+  analytics: [{ label: "Reports", href: "/analytics/reports", icon: FileBarChart }],
+  "time-tracking": [
+    { label: "Past timesheets", href: "/time-tracking/past", icon: History },
+    { label: "Time off", href: "/time-tracking/time-off", icon: CalendarOff },
+  ],
+};
+
+/**
  * Every page the palette offers, built from the same lists and filters the
  * sidebar, the topbar and the Settings menu use. A page appears here exactly
- * when the person would see it in one of those menus, so the palette can't
- * fall behind them or offer a page that only shows a no-access screen.
+ * when the person would see it in one of those menus, plus a few pages linked
+ * only from inside another page (`PAGES_INSIDE`), which appear exactly when
+ * that page does. So the palette can't fall behind the menus or offer a page
+ * that only shows a no-access screen.
  *
  * Without a current org (/admin, /onboarding) there is nothing to jump to, and
  * the permissions there are only a VIEWER fallback, so the list is empty.
@@ -52,6 +79,15 @@ export function paletteDestinations({
         icon: entry.icon,
         href: entry.href,
       });
+      for (const page of PAGES_INSIDE[entry.id] ?? []) {
+        out.push({
+          key: `goto:${page.href}`,
+          label: `${entry.label} › ${page.label}`,
+          group: "goto",
+          icon: page.icon,
+          href: page.href,
+        });
+      }
     } else {
       for (const leaf of entry.children) {
         out.push({
