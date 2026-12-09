@@ -9,6 +9,7 @@ import { teamProjectError } from "@/lib/teams/item-team.server";
 import { applyWorkItemChange } from "@/lib/work-items/apply-change.server";
 import { runAfterCommit } from "@/lib/work-items/after-commit";
 import { loadWorkItemDetail } from "@/lib/work-items/read.server";
+import { avatarSrcs, withAssigneeAvatars } from "@/lib/users/avatar-srcs.server";
 import { scopeItemLinks } from "@/lib/work-items/linked-scope.server";
 import { parseRequest, respond } from "@/lib/openapi/respond";
 import { problem, ProblemError } from "@/lib/openapi/problem";
@@ -120,7 +121,8 @@ export async function updateItem(request: NextRequest, ctx: AuthContext, ids: It
 
   await runAfterCommit(effects, { ipAddress: getIpAddress(request) });
   const [scoped] = await scopeItemLinks(ctx, orgId, projectId, [item]);
-  return scoped;
+  // After the transaction: the avatar lookup uses the global client.
+  return withAssigneeAvatars(scoped, await avatarSrcs(ctx, orgId, scoped.assignees.map((a) => a.user)));
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteParams) {

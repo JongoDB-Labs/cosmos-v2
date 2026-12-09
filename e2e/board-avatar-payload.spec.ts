@@ -10,7 +10,9 @@ import { noisePngDataUri } from "../src/lib/users/__tests__/noise-png";
  *
  * The list now carries a URL to the avatar endpoint. This checks both halves
  * in a real browser: the list stays small, and the card's avatar still
- * decodes (not just a 200).
+ * decodes (not just a 200). The Issues list gets the same check: its rows
+ * named the same person on every row, inline, until it went through the same
+ * helper.
  *
  * Seeding (why a beforeAll DB insert): ~500 items is too many to create
  * through the UI. Its own project and person, stamped per run, so the seeded
@@ -107,6 +109,37 @@ test.describe("board load — assignee avatars are not inlined", () => {
     expect(body.length, "the list must not carry the avatar once per row").toBeLessThan(1_000_000);
 
     // The avatar actually decoded in the browser, not just answered 200.
+    const img = page.locator(`img[src*="/users/${userId}/avatar"]`).first();
+    await expect(img).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth), { timeout: 15_000 })
+      .toBe(64);
+  });
+});
+
+test.describe("Issues list — assignee avatars are not inlined", () => {
+  test("the search response carries a URL and the row avatar still renders", async ({ page, signInAs }) => {
+    test.setTimeout(120_000);
+    await signInAs(EMAIL);
+
+    // Every item in this project is assigned to the seeded person.
+    const cql = `project = ${KEY}`;
+    const searchResponse = page.waitForResponse(
+      (r) => /\/api\/v1\/orgs\/[^/]+\/work-items\/search\?/.test(r.url()) && r.url().includes("cql=") && r.request().method() === "GET",
+      { timeout: 60_000 },
+    );
+    await page.goto(`/${ORG}/work-items?cql=${encodeURIComponent(cql)}`, { waitUntil: "domcontentloaded" });
+    const res = await searchResponse;
+    const body = await res.body();
+    console.log(`[perf] issues-avatars: search=${body.length}B`);
+
+    expect(res.status()).toBe(200);
+    const { data } = JSON.parse(body.toString()) as { data: Array<{ assignee: { id: string; avatarUrl: string | null } | null }> };
+    expect(data.length).toBeGreaterThan(0);
+    expect(data[0].assignee?.avatarUrl).toMatch(new RegExp(`^/api/v1/orgs/[^/]+/users/${userId}/avatar\\?v=[0-9a-f]+$`));
+    expect(body.toString()).not.toContain("data:image");
+
+    // The assignee cell's avatar decoded in the browser, not just answered 200.
     const img = page.locator(`img[src*="/users/${userId}/avatar"]`).first();
     await expect(img).toBeVisible({ timeout: 30_000 });
     await expect

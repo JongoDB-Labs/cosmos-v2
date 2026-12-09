@@ -11,6 +11,7 @@ import { publishToOrg } from "@/lib/realtime/broker";
 import { MergeError, mergeWorkItems } from "@/lib/work-items/merge.server";
 import { requireProjectVisible } from "@/lib/rbac/require-project-read";
 import { scopeItemLinks } from "@/lib/work-items/linked-scope.server";
+import { avatarSrcs, withAssigneeAvatars } from "@/lib/users/avatar-srcs.server";
 
 type RouteParams = {
   params: Promise<{ orgId: string; projectId: string; itemId: string }>;
@@ -91,7 +92,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // As GET answers: a sub-item in a project the caller can't open reads as
     // none (an older, unchecked write may have parented one under either item).
     const [merged, into] = await scopeItemLinks(ctx, orgId, projectId, rows);
-    return respond(mergeWorkItem, 200, { merged, into, moved: result.moved });
+    // A URL the browser fetches once, not the stored `data:` image.
+    const avatars = await avatarSrcs(ctx, orgId, [merged, into].flatMap((i) => i.assignees.map((a) => a.user)));
+    return respond(mergeWorkItem, 200, {
+      merged: withAssigneeAvatars(merged, avatars),
+      into: withAssigneeAvatars(into, avatars),
+      moved: result.moved,
+    });
   } catch (error) {
     return handleApiError(error, request);
   }

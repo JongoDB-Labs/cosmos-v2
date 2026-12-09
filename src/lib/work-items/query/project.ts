@@ -9,6 +9,8 @@
  */
 import { prisma } from "@/lib/db/client";
 import type { Prisma, Priority } from "@prisma/client";
+import type { AuthContext } from "@/lib/rbac/check";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 import { buildWorkItemWhere, buildOrderBy } from "./build-where";
 import type { WorkItemFilter, WorkItemSort } from "./filter";
 
@@ -265,4 +267,27 @@ export async function fetchIssueRows(
   });
 
   return data;
+}
+
+/**
+ * The rows with each person's stored `data:` avatar (`assignee`, `assignees`,
+ * `reporter`) swapped for a URL to the avatar endpoint, where this caller can
+ * fetch it (`avatarSrcs`). Avatars inlined on every row were most of the Issues
+ * payload, and base64 does not compress.
+ *
+ * NOT inside `fetchIssueRows`: that runs in the CQL executor's transaction, once
+ * per 5,000-row export chunk, and the lookup must not hold a second connection
+ * there. The routes that send rows to a browser call this on the result; CSV
+ * export, the assistant, Teams and subscriptions never render an avatar.
+ */
+export async function withIssueAvatars(ctx: AuthContext, orgId: string, rows: IssueRow[]): Promise<IssueRow[]> {
+  const people = rows.flatMap((r) => [...(r.assignee ? [r.assignee] : []), ...r.assignees, ...(r.reporter ? [r.reporter] : [])]);
+  const avatars = await avatarSrcs(ctx, orgId, people);
+  if (avatars.size === 0) return rows;
+  return rows.map((r) => ({
+    ...r,
+    assignee: r.assignee && withAvatar(r.assignee, avatars),
+    assignees: r.assignees.map((a) => withAvatar(a, avatars)),
+    reporter: r.reporter && withAvatar(r.reporter, avatars),
+  }));
 }

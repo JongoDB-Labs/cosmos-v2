@@ -175,6 +175,19 @@ export const Interval = z.object({
 
 export const IntervalWithCount = Interval.extend({ _count: Count("workItems") }).meta({ id: "IntervalSummary" });
 
+/**
+ * A person's avatar as a response gives it. Shared so every field states the
+ * same rule (`src/lib/users/avatar-srcs.server.ts`).
+ */
+export const AvatarUrl = z.string().nullable().describe(
+  "The person's avatar: `null`; an absolute http(s) URL; a path such as "
+  + "`/api/v1/orgs/{orgId}/users/{userId}/avatar?v=…`, to resolve against the Cosmos "
+  + "origin (scheme and host) and fetch with the `read` scope, sending Cosmos "
+  + "credentials only to that origin; or, in some cases, a `data:` image (an "
+  + "unsupported format, a person who is not a member of this org, or a caller "
+  + "that cannot fetch the URL).",
+);
+
 /** Who someone is, as other records show them. `email` reaches signed-in browser sessions only. */
 export const UserSummary = z.object({
   id: Uuid,

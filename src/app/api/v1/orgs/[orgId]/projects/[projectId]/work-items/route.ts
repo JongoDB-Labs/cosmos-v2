@@ -16,7 +16,7 @@ import { teamProjectError } from "@/lib/teams/item-team.server";
 import { intervalRequirementError } from "@/lib/work-items/interval-required.server";
 import { assertRefsInScope } from "@/lib/rbac/foreign-refs";
 import { scopeItemLinks } from "@/lib/work-items/linked-scope.server";
-import { avatarSrcs } from "@/lib/users/avatar-srcs.server";
+import { avatarSrcs, withAssigneeAvatars } from "@/lib/users/avatar-srcs.server";
 import {
   allocateTicketNumber,
   allocateSortOrder,
@@ -105,14 +105,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // row, a few users' images were most of a 16 MB board payload, and base64
     // does not compress. Point at the avatar endpoint instead, which the
     // browser fetches once per user and caches.
-    const avatars = await avatarSrcs(orgId, items.flatMap((i) => i.assignees.map((a) => a.user)));
-    const withAvatars = items.map((i) => ({
-      ...i,
-      assignees: i.assignees.map((a) => ({
-        ...a,
-        user: { ...a.user, avatarUrl: avatars.get(a.user.id) ?? a.user.avatarUrl },
-      })),
-    }));
+    const avatars = await avatarSrcs(ctx, orgId, items.flatMap((i) => i.assignees.map((a) => a.user)));
+    const withAvatars = items.map((i) => withAssigneeAvatars(i, avatars));
 
     // A parent or child linked across orgs or into a hidden project before
     // writes were checked reads as no link.
@@ -328,7 +322,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       );
     })().catch(() => {});
 
-    return respond(createWorkItem, 201, item);
+    // After the transaction: the avatar lookup uses the global client, and
+    // never throws, so the committed create always answers 201.
+    const avatars = await avatarSrcs(ctx, orgId, item.assignees.map((a) => a.user));
+    return respond(createWorkItem, 201, withAssigneeAvatars(item, avatars));
   } catch (error) {
     return handleApiError(error, request);
   }

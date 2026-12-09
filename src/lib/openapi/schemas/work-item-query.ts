@@ -1,6 +1,6 @@
 import { z } from "zod";
 import * as E from "./enums.generated";
-import { IsoDateTime, NullableDateTime, Uuid } from "./common";
+import { AvatarUrl, IsoDateTime, NullableDateTime, Uuid } from "./common";
 
 /**
  * The org-wide work-item search: its filter body, the rows it returns and the
@@ -75,7 +75,7 @@ export const WorkItemQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
 }).meta({ id: "WorkItemQuery" });
 
-const Person = z.object({ id: Uuid, displayName: z.string(), avatarUrl: z.string().nullable() });
+const Person = z.object({ id: Uuid, displayName: z.string(), avatarUrl: AvatarUrl });
 
 /** One search result. */
 export const WorkItemSearchRow = z.object({

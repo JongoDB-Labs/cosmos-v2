@@ -16,6 +16,7 @@ import { savedFilterQuery } from "@/lib/query/saved-filters.server";
 import { cqlErrorResponse, cqlTooLong } from "@/lib/query/route.server";
 import { checkRateLimit } from "@/lib/rate-limit/guard";
 import { scheduleParity } from "@/lib/query/parity.server";
+import { withIssueAvatars } from "@/lib/work-items/query/project";
 import { searchWorkItems, searchWorkItemsByFilter } from "./route.contract";
 import type { Prisma } from "@prisma/client";
 import type { AuthContext } from "@/lib/rbac/check";
@@ -125,7 +126,9 @@ export async function searchByParams(
         ...(Number.isNaN(pageSize) ? {} : { pageSize }),
         tz: sp.get("tz") ?? undefined,
       });
-      return { data: r.data, total: r.total, totalCapped: r.totalCapped, cql: r.cql, diagnostics: r.diagnostics };
+      // After the query's transaction: avatars as URLs the browser caches.
+      const data = await withIssueAvatars(ctx, orgId, r.data);
+      return { data, total: r.total, totalCapped: r.totalCapped, cql: r.cql, diagnostics: r.diagnostics };
     } catch (e) {
       return cqlErrorResponse(e);
     }
@@ -168,7 +171,8 @@ export async function searchByParams(
     pageSize,
   });
   scheduleParity(ctx, { filter, sort, page, pageSize }, result, cqlOn);
-  return result;
+  // A copy: the parity check above compares the rows as the query returned them.
+  return { ...result, data: await withIssueAvatars(ctx, orgId, result.data) };
 }
 
 export async function POST(request: NextRequest, { params }: RouteParams) {
@@ -197,7 +201,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       pageSize,
     });
     scheduleParity(ctx, { filter, sort, page, pageSize }, result, cqlEnabled(org.settings));
-    return respond(searchWorkItemsByFilter, 200, result);
+    // A copy: the parity check above compares the rows as the query returned them.
+    return respond(searchWorkItemsByFilter, 200, { ...result, data: await withIssueAvatars(ctx, orgId, result.data) });
   } catch (error) {
     return handleApiError(error);
   }

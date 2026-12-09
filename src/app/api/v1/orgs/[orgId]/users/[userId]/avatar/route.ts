@@ -4,11 +4,17 @@ import { handleApiError } from "@/lib/api-helpers";
 import { prisma, prismaUnfiltered } from "@/lib/db/client";
 import { scopedRosterUserIds } from "@/lib/members/scoped-roster.server";
 import { orgContext } from "@/lib/openapi/org-context";
-import { decodeAvatarDataUri } from "@/lib/users/avatar-url.server";
+import { avatarVersion, decodeAvatarDataUri } from "@/lib/users/avatar-url.server";
 
 import { getUserAvatar } from "./route.contract";
 
 type RouteParams = { params: Promise<{ orgId: string; userId: string }> };
+
+/**
+ * Every 404 is `no-store`: the avatar may be restored (a member re-added, a
+ * picture uploaded), and a cached 404 would keep showing initials after that.
+ */
+const notFound = () => new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
 
 /**
  * Serve one user's avatar as image bytes.
@@ -18,7 +24,7 @@ type RouteParams = { params: Promise<{ orgId: string; userId: string }> };
  * not compress. `avatarSrc()` points `avatarUrl` here instead, so the bytes
  * travel once and the browser reuses them wherever that user appears.
  */
-export async function GET(_request: NextRequest, { params }: RouteParams) {
+export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
     const { orgId, userId } = await params;
 
@@ -35,7 +41,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     // out. Without this, the list would hide a colleague while this served
     // their face. Null means no narrowing: a session, or an org-wide key.
     const roster = await scopedRosterUserIds(ctx);
-    if (roster && !roster.includes(userId)) return new Response("Not found", { status: 404 });
+    if (roster && !roster.includes(userId)) return notFound();
 
     // The SUBJECT must belong to this org too. Without this, the orgId in the
     // path would gate only the caller, and a member of any org could read any
@@ -49,14 +55,22 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       where: { orgId_userId: { orgId, userId } },
       select: { userId: true },
     });
-    if (!member) return new Response("Not found", { status: 404 });
+    if (!member) return notFound();
 
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { avatarUrl: true } });
     // Only `data:` avatars are served from here. An absolute http(s) avatar is
     // handed to the browser unchanged by `avatarSrc()`, so it never asks us for
     // one — and redirecting to a stored value would make this an open redirect.
-    const decoded = user?.avatarUrl ? decodeAvatarDataUri(user.avatarUrl) : null;
-    if (!decoded) return new Response("Not found", { status: 404 });
+    const stored = user?.avatarUrl ?? null;
+    const decoded = stored ? decodeAvatarDataUri(stored) : null;
+    if (!stored || !decoded) return notFound();
+
+    // Immutable only when the URL names THESE bytes. A stale payload can ask
+    // for an old `?v` after the picture changed; caching the new bytes under
+    // that old URL for a year would show the wrong picture if the user later
+    // switched back. Missing or old `v`: same bytes, revalidated every time.
+    // A repeated `v` counts by its first value (`searchParams.get`).
+    const current = new URL(request.url).searchParams.get("v") === avatarVersion(stored);
 
     return new Response(decoded.bytes, {
       headers: {
@@ -66,10 +80,10 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
         // decoder allowlists raster images, and this stops a browser from
         // sniffing its way to any other conclusion.
         "x-content-type-options": "nosniff",
-        // Immutable is safe because `avatarSrc()` versions the URL by a hash of
-        // the content, so the bytes behind a given URL never change. Private
-        // because an avatar is visible to this org, not to shared caches.
-        "cache-control": "private, max-age=31536000, immutable",
+        // Immutable only for the matching `?v`: `avatarSrc()` versions the URL
+        // by a hash of the content, so the bytes behind it never change.
+        // Private because an avatar is visible to this org, not to shared caches.
+        "cache-control": current ? "private, max-age=31536000, immutable" : "private, no-cache",
       },
     });
   } catch (error) {

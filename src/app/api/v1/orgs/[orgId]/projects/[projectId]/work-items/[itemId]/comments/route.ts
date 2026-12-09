@@ -11,6 +11,7 @@ import { parseMentions } from "@/lib/chat/mentions";
 import { syncReferences } from "@/lib/mentions/references";
 import { z } from "zod";
 import { loadWorkItemComments } from "@/lib/work-items/read.server";
+import { avatarSrcs } from "@/lib/users/avatar-srcs.server";
 import { parseRequest, respond } from "@/lib/openapi/respond";
 import { problem, ProblemError } from "@/lib/openapi/problem";
 import { orgContext } from "@/lib/openapi/org-context";
@@ -202,12 +203,14 @@ export async function createComment(
   // The per-actor CRUD flags are always true for the author.
   const author = await prisma.user.findUnique({
     where: { id: ctx.userId },
-    select: { displayName: true, avatarUrl: true },
+    select: { id: true, displayName: true, avatarUrl: true },
   });
+  // A URL the browser fetches once, not the stored `data:` image.
+  const avatars = await avatarSrcs(ctx, orgId, author ? [author] : []);
   return {
     ...comment,
     authorName: author?.displayName ?? null,
-    authorAvatarUrl: author?.avatarUrl ?? null,
+    authorAvatarUrl: (author && avatars.get(author.id)) ?? author?.avatarUrl ?? null,
     canEdit: true,
     canDelete: true,
   };

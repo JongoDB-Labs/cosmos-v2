@@ -7,6 +7,7 @@ import { problem } from "@/lib/openapi/problem";
 import { orgContext } from "@/lib/openapi/org-context";
 import { getWorkItemFacets } from "./route.contract";
 import { scopedRosterUserIds } from "@/lib/members/scoped-roster.server";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 import { getReadableProjectIds } from "@/lib/work-items/query";
 import { getManagedProjectIds } from "@/lib/rbac/scope";
 import { groupStatusesByProject } from "@/lib/work-items/status-facets";
@@ -105,6 +106,11 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       }
     }
 
+    // A URL the browser fetches once, not the stored `data:` image. The roster
+    // is the one this route already narrowed the members by.
+    const memberUsers = members.flatMap((m) => (m.user ? [m.user] : []));
+    const avatars = await avatarSrcs(ctx, orgId, memberUsers, { roster });
+
     const labelSet = new Set<string>();
     for (const row of tagRows) {
       for (const t of row.tags) if (t) labelSet.add(t);
@@ -121,13 +127,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       statuses: [...statusByKey.values()],
       // Per-project lane options for scoped inline status editing (COSMOS-30).
       statusesByProject: groupStatusesByProject(columns),
-      members: members
-        .filter((m) => m.user)
-        .map((m) => ({
-          id: m.user!.id,
-          displayName: m.user!.displayName,
-          avatarUrl: m.user!.avatarUrl,
-        })),
+      members: memberUsers.map((u) => withAvatar({ id: u.id, displayName: u.displayName, avatarUrl: u.avatarUrl }, avatars)),
       labels: [...labelSet].sort((a, b) => a.localeCompare(b)),
       intervals,
       managedProjectIds: [...managedProjectIds],

@@ -5,6 +5,7 @@ import { hasPermission, Permission } from "@/lib/rbac/permissions";
 import { success, handleApiError } from "@/lib/api-helpers";
 import { getReadableProjectIds, runWorkItemQuery } from "@/lib/work-items/query";
 import { escapeLike } from "@/lib/query/like";
+import { withIssueAvatars } from "@/lib/work-items/query/project";
 
 type RouteParams = { params: Promise<{ orgId: string; itemId: string }> };
 
@@ -78,7 +79,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       page: 1,
       pageSize: 1,
     });
-    const row = result.data[0];
+    const [row] = await withIssueAvatars(ctx, org.id, result.data);
     if (!row) return new Response("Not found", { status: 404 });
     return success(row);
   } catch (error) {

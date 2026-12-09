@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "@/lib/rbac/check";
 import { prisma, prismaUnfiltered } from "@/lib/db/client";
 import { Permission } from "@/lib/rbac/permissions";
+import { avatarVersion } from "@/lib/users/avatar-url.server";
 
 const h = vi.hoisted(() => ({ ctx: null as unknown }));
 vi.mock("@/lib/auth/session", () => ({ getAuthContext: async () => h.ctx, getCurrentUser: async () => null }));
@@ -35,8 +36,14 @@ const mkUser = async (name: string, avatarUrl: string | null) =>
 const caller = (userId: string, orgId: string): AuthContext => ({
   userId, orgId, orgRole: "MEMBER", abacRules: [], basePermissions: 0n, permissions: 0n,
 });
+/** A 404 is never cached: a restored member or avatar must show at once. */
+const expectUncachedNotFound = async (res: Response) => {
+  expect(res.status).toBe(404);
+  expect(res.headers.get("cache-control")).toBe("no-store");
+};
 const at = (orgId: string, userId: string) => ({ params: Promise.resolve({ orgId, userId }) });
-const req = () => new Request("http://localhost/x") as never;
+const req = (v: string | null = avatarVersion(PNG)) =>
+  new Request(`http://localhost/x${v === null ? "" : `?v=${v}`}`) as never;
 
 beforeAll(async () => {
   orgA = (await prisma.organization.create({ data: { name: `av-a ${stamp}`, slug: `av-a-${stamp}` } })).id;
@@ -82,6 +89,28 @@ describe("avatar endpoint", () => {
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("PNG-BYTES");
   });
 
+  // A stale payload can carry an old `?v`. Caching today's bytes immutably
+  // under that URL would show the wrong picture if the user switched back.
+  it.each([
+    ["an old", "0123456789ab"],
+    ["a missing", null],
+  ])("answers %s `v` with the same bytes, revalidated (no-cache)", async (_label, v) => {
+    h.ctx = caller(withAvatar, orgA);
+    const res = await GET(req(v), at(orgA, withAvatar));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-cache");
+    expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("PNG-BYTES");
+  });
+
+  it("counts a repeated `v` by its first value", async () => {
+    h.ctx = caller(withAvatar, orgA);
+    const good = avatarVersion(PNG);
+    const first = await GET(new Request(`http://localhost/x?v=${good}&v=old`) as never, at(orgA, withAvatar));
+    expect(first.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    const second = await GET(new Request(`http://localhost/x?v=old&v=${good}`) as never, at(orgA, withAvatar));
+    expect(second.headers.get("cache-control")).toBe("private, no-cache");
+  });
+
   it("refuses a caller with no session for this org", async () => {
     h.ctx = null;
     expect((await GET(req(), at(orgA, withAvatar))).status).toBe(401);
@@ -89,7 +118,7 @@ describe("avatar endpoint", () => {
 
   it("will not serve a user who belongs to a DIFFERENT org, even to a valid caller", async () => {
     h.ctx = caller(withAvatar, orgA);
-    expect((await GET(req(), at(orgA, outsider))).status).toBe(404);
+    await expectUncachedNotFound(await GET(req(), at(orgA, outsider)));
     // ...and the same subject does resolve through the org they are in.
     h.ctx = caller(outsider, orgB);
     expect((await GET(req(), at(orgB, outsider))).status).toBe(200);
@@ -104,12 +133,12 @@ describe("avatar endpoint", () => {
 
   it("404s a member with no avatar", async () => {
     h.ctx = caller(withAvatar, orgA);
-    expect((await GET(req(), at(orgA, noAvatar))).status).toBe(404);
+    await expectUncachedNotFound(await GET(req(), at(orgA, noAvatar)));
   });
 
   it("refuses an svg avatar rather than serve script from our own origin", async () => {
     h.ctx = caller(withAvatar, orgA);
-    expect((await GET(req(), at(orgA, svgAvatar))).status).toBe(404);
+    await expectUncachedNotFound(await GET(req(), at(orgA, svgAvatar)));
   });
 
   // The contract declares `scopes: ["read"]`. That is only worth declaring if
@@ -140,7 +169,7 @@ describe("avatar endpoint", () => {
     // on the key's project: visible
     expect((await GET(req(), at(orgA, withAvatar))).status).toBe(200);
     // in the org but outside the key's projects: not disclosed
-    expect((await GET(req(), at(orgA, offProject))).status).toBe(404);
+    await expectUncachedNotFound(await GET(req(), at(orgA, offProject)));
   });
 
   it("404s an org that does not exist", async () => {

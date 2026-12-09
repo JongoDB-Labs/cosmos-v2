@@ -27,9 +27,11 @@ export const getUserAvatar = defineRoute({
   operationId: "getUserAvatar",
   summary: "Fetch a user's avatar image",
   description:
-    "Answers the stored avatar as image bytes, cacheable immutably because the "
-    + "URL carries a hash of the content. 404 when the user has no avatar, is "
-    + "not a member of this org, or stored one this endpoint will not serve.",
+    "Answers the stored avatar as image bytes. Cached immutably only when the "
+    + "`v` query parameter matches a hash of the current content; a missing or "
+    + "old `v` gets the same bytes with `no-cache`. 404 (never cached) when the "
+    + "user has no avatar, is not a member of this org, or stored one this "
+    + "endpoint will not serve.",
   tags: ["Members"],
   stability: "internal",
   scopes: ["read"],
