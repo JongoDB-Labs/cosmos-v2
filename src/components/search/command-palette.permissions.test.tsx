@@ -238,7 +238,7 @@ describe("CommandPalette reaches every page the person may open", () => {
   });
 });
 
-describe("CommandPalette reaches pages linked only from inside another page", () => {
+describe("CommandPalette reaches pages no menu links to", () => {
   it.each([
     ["labels", "Work Items › Labels", "/acme/work-items/labels"],
     ["reports", "Analytics › Reports", "/acme/analytics/reports"],

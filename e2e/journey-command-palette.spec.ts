@@ -127,7 +127,12 @@ test.describe("journey — command palette", () => {
     // The data calls each page makes on load, matched by exact path and query.
     const call = (tail: string, query: (q: URLSearchParams) => boolean) => (r: { url(): string; request(): { method(): string } }) => {
       const u = new URL(r.url());
-      return r.request().method() === "GET" && u.pathname.endsWith(tail) && query(u.searchParams);
+      return (
+        r.request().method() === "GET" &&
+        u.pathname.startsWith("/api/v1/") &&
+        u.pathname.endsWith(tail) &&
+        query(u.searchParams)
+      );
     };
     const pages = [
       {

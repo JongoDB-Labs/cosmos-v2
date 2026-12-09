@@ -29,8 +29,9 @@ export type PaletteDestination = {
 } & ({ href: string; drawer?: undefined } | { href?: undefined; drawer: DrawerTool });
 
 /**
- * Pages no menu links to, only a button inside another page, keyed by the id
- * of that page's sidebar entry. Each one is offered exactly when its parent
+ * Pages no menu links to (some are reachable only from a button inside
+ * another page, Reports from nowhere but its URL), keyed by the id of the
+ * sidebar entry they belong under. Each one is offered exactly when its parent
  * is, so it follows the parent's permission, module switch and hidden-section
  * setting. That permission is the page's own gate: Labels checks ITEM_READ,
  * Reports ANALYTICS_READ (as Work Items and Analytics do). Past timesheets and
