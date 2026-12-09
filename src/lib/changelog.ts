@@ -49,7 +49,7 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.572.1",
+    version: "2.573.0",
     date: "2026-12-09",
     title: "Command palette finds Labels, Reports, Past timesheets and Time off",
     highlights: [
