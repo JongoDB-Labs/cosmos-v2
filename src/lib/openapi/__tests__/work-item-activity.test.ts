@@ -29,7 +29,7 @@ vi.mock("@/lib/db/client", () => ({
     organization: { findUnique: async () => ({ id: h.ORG, slug: "acme", settings: {} }) },
     workItem: {
       findFirst: async (args: { include?: unknown }) =>
-        args?.include ? { id: h.ITEM, comments: [], activities: h.rows } : { id: h.ITEM },
+        args?.include ? { id: h.ITEM, comments: [], activities: h.rows, assignees: [] } : { id: h.ITEM },
     },
     activity: { findMany: async () => h.rows },
   },
