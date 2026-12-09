@@ -212,6 +212,13 @@ describe("item writes echo URLs", () => {
     await expectServed(assigneeOf(body, holder).avatarUrl, holder);
   });
 
+  it("PUT by org address", async () => {
+    const { body } = await call(orgItem.PUT, `/work-items/${itemA}`, { orgId, itemId: itemA }, {
+      method: "PUT", body: { title: "renamed by org PUT" },
+    });
+    await expectServed(assigneeOf(body, holder).avatarUrl, holder);
+  });
+
   it("merge: both the merged item and the survivor", async () => {
     const { body } = await call(merge.POST, `/projects/${projectId}/work-items/${dupe}/merge`, { orgId, projectId, itemId: dupe }, {
       method: "POST", body: { intoId: itemB },

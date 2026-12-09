@@ -174,6 +174,6 @@ describe("avatar endpoint", () => {
 
   it("404s an org that does not exist", async () => {
     h.ctx = caller(withAvatar, orgA);
-    expect((await GET(req(), at("00000000-0000-0000-0000-000000000000", withAvatar))).status).toBe(404);
+    await expectUncachedNotFound(await GET(req(), at("00000000-0000-0000-0000-000000000000", withAvatar)));
   });
 });

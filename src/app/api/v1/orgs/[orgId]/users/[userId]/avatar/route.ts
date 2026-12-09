@@ -87,6 +87,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       },
     });
   } catch (error) {
-    return handleApiError(error);
+    // An unknown org 404s from `orgContext`. Never cached either, like every
+    // other 404 here, so a restored org or member shows at once.
+    const res = handleApiError(error);
+    if (res.status === 404) res.headers.set("cache-control", "no-store");
+    return res;
   }
 }
