@@ -7,8 +7,15 @@
  * so the display order always puts a parent before its children.
  */
 import type { BatchFinding, BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
-import { BATCH_MAX_ROWS } from "@/lib/openapi/schemas/work-item-batch";
-import { matrixToObjects } from "@/lib/import/parse-file";
+import {
+  BATCH_DESCRIPTION_MAX,
+  BATCH_MAX_ASSIGNEES,
+  BATCH_MAX_ROWS,
+  BATCH_MAX_TAGS,
+  BATCH_TAG_MAX,
+  BATCH_TITLE_MAX,
+} from "@/lib/openapi/schemas/work-item-batch";
+import { matrixToObjects, parseDelimited } from "@/lib/import/parse-file";
 
 export type Row = BatchRowDraft;
 
@@ -76,10 +83,21 @@ export function outdentRow(rows: readonly Row[], index: number): Row[] {
   const row = rows[index];
   const pid = row ? parentTempId(row) : null;
   if (!row || !pid) return [...rows];
-  const parent = rows.find((r) => r.tempId === pid);
-  const next = [...rows];
-  next[index] = { ...row, parent: parent ? (parent.parent ?? null) : null };
-  return next;
+  const parentIndex = rows.findIndex((r) => r.tempId === pid);
+  const parent = rows[parentIndex];
+  const moved = { ...row, parent: parent ? (parent.parent ?? null) : null };
+  if (!parent) {
+    const next = [...rows];
+    next[index] = moved;
+    return next;
+  }
+  // Move the row and its children to just after its old parent's other
+  // children, so the rows that were below it don't look nested under it.
+  const end = subtreeEnd(rows, index);
+  const block = [moved, ...rows.slice(index + 1, end)];
+  const rest = [...rows.slice(0, index), ...rows.slice(end)];
+  const at = subtreeEnd(rest, rest.indexOf(parent));
+  return [...rest.slice(0, at), ...block, ...rest.slice(at)];
 }
 
 /** Remove a row. Its children move up to the removed row's own parent. */
@@ -91,11 +109,25 @@ export function removeRow(rows: readonly Row[], tempId: string): Row[] {
     .map((r) => (parentTempId(r) === tempId ? { ...r, parent: gone.parent ?? null } : r));
 }
 
-/** Insert a blank row right after `index`, at the same parent. */
+/**
+ * The index just past the row at `index` and everything nested under it.
+ * New siblings go here, so they never land between a row and its children.
+ */
+export function subtreeEnd(rows: readonly Row[], index: number): number {
+  const row = rows[index];
+  if (!row) return index + 1;
+  const depths = rowDepths(rows);
+  const d = depths.get(row.tempId) ?? 0;
+  let end = index + 1;
+  while (end < rows.length && (depths.get(rows[end].tempId) ?? 0) > d) end++;
+  return end;
+}
+
+/** Insert a blank row after the row at `index` and its children, at the same parent. */
 export function insertRowAfter(rows: readonly Row[], index: number): Row[] {
   const at = rows[index];
   const next = [...rows];
-  next.splice(index + 1, 0, blankRow(at ? (at.parent ?? null) : null));
+  next.splice(subtreeEnd(rows, index), 0, blankRow(at ? (at.parent ?? null) : null));
   return next;
 }
 
@@ -146,13 +178,19 @@ const HEADER: Record<string, keyof Row | "assignees" | "hours" | "points" | "spr
 const fold = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, "");
 const splitList = (s: string) => s.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
 
+/** True when YYYY-MM-DD names a day that exists (no month 13, no 31 June). */
+function realDay(iso: string): boolean {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso;
+}
+
 /** A pasted date as YYYY-MM-DD, or undefined when it is not one. */
 function pastedDay(s: string): string | undefined {
   const t = s.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return realDay(t) ? t : undefined;
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t); // US style, as spreadsheets copy it
-  if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
-  return undefined;
+  const iso = m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : undefined;
+  return iso && realDay(iso) ? iso : undefined;
 }
 
 /** A pasted number, or undefined when the cell is blank or not a number. */
@@ -177,11 +215,13 @@ const PRIORITIES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
  * Returns null when the text is a single cell (an ordinary paste into a field).
  */
 export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent"] = null): Row[] | null {
-  const lines = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
-  const matrix = lines.map((l) => l.split("\t"));
+  // Quote-aware: a spreadsheet copies a cell with a line break as "first\nsecond".
+  const matrix = parseDelimited(text.replace(/[\r\n]+$/, ""), "\t");
+  if (matrix.length === 0) return null;
   if (matrix.length === 1 && matrix[0].length === 1) return null;
 
-  const headerFields = matrix[0].map((h) => HEADER[fold(h)]);
+  // Own keys only: a header such as "__proto__" or "constructor" maps to nothing.
+  const headerFields = matrix[0].map((h) => (Object.hasOwn(HEADER, fold(h)) ? HEADER[fold(h)] : undefined));
   const hasHeader = headerFields.includes("title");
   const byName = <T>(list: readonly T[], name: (t: T) => string) => {
     const m = new Map<string, T>();
@@ -191,13 +231,20 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
   const teams = byName(refs.teams, (t) => t.name);
   const people = byName(refs.people, (p) => p.displayName);
   const sprints = byName(refs.intervals, (i) => i.name);
-  const types = new Map<string, { id: string }>();
-  for (const t of refs.types) for (const n of [t.name, t.key]) if (!types.has(fold(n))) types.set(fold(n), t);
+  // A name two types share is not matched: it is kept as `typeName`, and the
+  // checks ask which one is meant.
+  const types = new Map<string, { id: string } | null>();
+  for (const t of refs.types) {
+    for (const n of new Set([fold(t.name), fold(t.key)])) {
+      const had = types.get(n);
+      types.set(n, had === undefined || had?.id === t.id ? t : null);
+    }
+  }
 
   const out: Row[] = [];
   if (!hasHeader) {
     for (const cells of matrix) {
-      const title = (cells[0] ?? "").trim();
+      const title = (cells[0] ?? "").trim().slice(0, BATCH_TITLE_MAX);
       if (title) out.push({ tempId: newTempId(), title, parent });
     }
     return out.slice(0, BATCH_MAX_ROWS);
@@ -208,17 +255,21 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
     const row: Row = { tempId: newTempId(), parent };
     headers.forEach((h, i) => {
       const field = headerFields[i];
-      const v = (obj[h] ?? "").trim();
-      if (!field || !v) return;
+      if (!field) return;
+      const v = (Object.hasOwn(obj, h) ? obj[h] : "").trim();
+      if (!v) return;
       switch (field) {
+        // Clipped to the limits a save accepts, so one long cell can't make the whole plan unsavable.
         case "title":
+          row.title = v.slice(0, BATCH_TITLE_MAX);
+          break;
         case "description":
-          row[field] = v;
+          row.description = v.slice(0, BATCH_DESCRIPTION_MAX);
           break;
         case "type": {
           const t = types.get(fold(v));
           if (t) row.workItemTypeId = t.id;
-          else row.typeName = v;
+          else row.typeName = v.slice(0, 100);
           break;
         }
         case "teamId": {
@@ -228,11 +279,11 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
         }
         case "assignees": {
           const ids = splitList(v).map((n) => people.get(fold(n))?.userId).filter((id): id is string => !!id);
-          if (ids.length) row.assigneeIds = [...new Set(ids)];
+          if (ids.length) row.assigneeIds = [...new Set(ids)].slice(0, BATCH_MAX_ASSIGNEES);
           break;
         }
         case "tags":
-          row.tags = splitList(v);
+          row.tags = [...new Set(splitList(v).map((t) => t.slice(0, BATCH_TAG_MAX)))].slice(0, BATCH_MAX_TAGS);
           break;
         case "sprint": {
           const s = sprints.get(fold(v));

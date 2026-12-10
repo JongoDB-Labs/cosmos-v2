@@ -1,10 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
+import { BATCH_DESCRIPTION_MAX, BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
 import {
   blankRow,
   findingsByRow,
   indentRow,
   insertRowAfter,
+  subtreeEnd,
   newTempId,
   outdentRow,
   removeRow,
@@ -64,6 +65,14 @@ describe("outdentRow", () => {
   it("moves a top child to the top", () => {
     expect(parents(outdentRow([r("e"), r("f", "e")], 1))).toEqual([null, null]);
   });
+  it("moves an outdented row below its old siblings, so they stay under their parent", () => {
+    // e > f1 > s, e > f2  — outdent f1 (with its child s)
+    const next = outdentRow([r("e"), r("f1", "e"), r("s", "f1"), r("f2", "e"), r("g")], 1);
+    expect(next.map((x) => x.tempId)).toEqual(["e", "f2", "f1", "s", "g"]);
+    expect(next[2].parent).toBeNull();
+    const d = rowDepths(next);
+    expect([d.get("e"), d.get("f2"), d.get("f1"), d.get("s"), d.get("g")]).toEqual([0, 1, 0, 1, 0]);
+  });
   it("leaves a row under an existing item alone", () => {
     const rows: Row[] = [{ tempId: "a", parent: { itemId: "00000000-0000-4000-8000-000000000000" } }];
     expect(outdentRow(rows, 0)[0].parent).toEqual(rows[0].parent);
@@ -84,6 +93,15 @@ describe("insertRowAfter", () => {
     expect(next).toHaveLength(4);
     expect(next[2].title).toBe("");
     expect(parents(next)).toEqual([null, "e", "e", null]);
+  });
+  it("adds a sibling of a parent after the parent's children, not between them", () => {
+    const rows = [r("e"), r("f", "e"), r("s", "f"), r("g")];
+    const next = insertRowAfter(rows, 0);
+    expect(next.map((x) => x.tempId).slice(0, 3)).toEqual(["e", "f", "s"]);
+    expect(next[3].parent).toBeNull();
+    expect(next[4].tempId).toBe("g");
+    expect(subtreeEnd(rows, 1)).toBe(3);
+    expect(subtreeEnd(rows, 3)).toBe(4);
   });
   it("blankRow keeps the parent given", () => {
     expect(blankRow({ tempId: "p" }).parent).toEqual({ tempId: "p" });
@@ -153,6 +171,45 @@ describe("rowsFromPaste", () => {
     expect(row.typeName).toBe("Feature");
     expect(row.workItemTypeId).toBeUndefined();
     expect(row.assigneeIds).toBeUndefined();
+  });
+
+  it("ignores headers that name object built-ins instead of crashing", () => {
+    const rows = rowsFromPaste("Title\t__proto__\tconstructor\ttoString\nA\tx\ty\tz", refs)!;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].title).toBe("A");
+    expect(Object.keys(rows[0]).sort()).toEqual(["parent", "tempId", "title"]);
+  });
+
+  it("keeps a quoted cell with a line break as one cell, and a quote inside a value as typed", () => {
+    const rows = rowsFromPaste('Title\tDescription\nLogin\t"first\nsecond"\nFix 5" screen\tx', refs)!;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].description).toBe("first\nsecond");
+    expect(rows[1].title).toBe('Fix 5" screen');
+  });
+
+  it("does not guess between two types with the same name", () => {
+    const twoStories = { ...refs, types: [...refs.types, { id: "10000000-0000-4000-8000-000000000009", key: "custom.story", name: "Story" }] };
+    const [row] = rowsFromPaste("Title\tType\nX\tStory", twoStories)!;
+    expect(row.workItemTypeId).toBeUndefined();
+    expect(row.typeName).toBe("Story");
+    // The key still names one type.
+    const [byKey] = rowsFromPaste("Title\tType\nX\tcustom.story", twoStories)!;
+    expect(byKey.workItemTypeId).toBe("10000000-0000-4000-8000-000000000009");
+  });
+
+  it("clips long cells to what a save accepts", () => {
+    const long = "x".repeat(BATCH_DESCRIPTION_MAX + 5);
+    const tags = Array.from({ length: 30 }, (_, i) => `t${i}`).join(",");
+    const [row] = rowsFromPaste(`Title\tDescription\tTags\n${"y".repeat(600)}\t${long}\t${tags}`, refs)!;
+    expect(BatchRowDraft.safeParse(row).success).toBe(true);
+  });
+
+  it("drops dates that do not exist", () => {
+    const rows = rowsFromPaste("Title\tStart\tDue\nA\t13/45/2026\t2026-02-30\nB\t2/3/2026\t2026-03-31", refs)!;
+    expect(rows[0].startDate).toBeUndefined();
+    expect(rows[0].dueDate).toBeUndefined();
+    expect(rows[1].startDate).toBe("2026-02-03");
+    expect(rows[1].dueDate).toBe("2026-03-31");
   });
 
   it("puts pasted rows under the given parent", () => {

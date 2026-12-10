@@ -14,6 +14,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { UnsavedChangesGuard } from "@/components/ui/unsaved-changes-guard";
 import { useOrgQueryKey } from "@/lib/query/keys";
+import { useOrgMutation } from "@/lib/query/use-org-mutation";
 import { FetchError } from "@/lib/query/json-fetcher";
 import { notifyError } from "@/lib/errors/notify";
 import { cn } from "@/lib/utils";
@@ -59,8 +60,20 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   const router = useRouter();
   const qc = useQueryClient();
   const queryKey = useOrgQueryKey("work-item-batch", batchId);
-  const listKey = useOrgQueryKey("work-item-batches", projectId);
   const plan = useQuery({ queryKey, queryFn: () => getPlan(orgId, projectId, batchId), refetchOnWindowFocus: false });
+  // The editor shows its own messages (conflict, save failed), so no default toast.
+  const saveMutation = useOrgMutation({
+    mutationFn: (body: Parameters<typeof savePlan>[3]) => savePlan(orgId, projectId, batchId, body),
+    invalidate: [["work-item-batches", projectId]],
+    onError: () => undefined,
+  });
+  // mutateAsync keeps its identity across renders, so callbacks built on it do too.
+  const sendSave = saveMutation.mutateAsync;
+  const discardMutation = useOrgMutation({
+    mutationFn: (revision: number) => discardPlan(orgId, projectId, batchId, revision),
+    invalidate: [["work-item-batches", projectId]],
+    onError: () => undefined,
+  });
 
   // The page's copy of the plan. `server` is the last answer from the server.
   const [server, setServer] = useState<BatchDetail | null>(null);
@@ -80,6 +93,9 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   }, [rows, piIntervalId, server]);
 
   const adopt = useCallback((detail: BatchDetail) => {
+    // Update the ref now, not at the next render: a save waiting behind this
+    // one must send the new revision, or the server refuses it as a conflict.
+    latest.current = { rows: detail.rows, piIntervalId: detail.piIntervalId, server: detail };
     setServer(detail);
     setRows(detail.rows);
     setPiIntervalId(detail.piIntervalId);
@@ -96,6 +112,15 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.data]);
 
+  /** Load the plan again after a conflict. False, keeping the page's copy, when that fails. */
+  const refetchPlan = plan.refetch;
+  const reload = useCallback(async (): Promise<boolean> => {
+    const fresh = await refetchPlan();
+    if (fresh.isError || !fresh.data) return false;
+    adopt(fresh.data);
+    return true;
+  }, [adopt, refetchPlan]);
+
   const save = useCallback(async (): Promise<boolean> => {
     if (inFlight.current) await inFlight.current;
     const { rows: sendRows, piIntervalId: sendPi, server: base } = latest.current;
@@ -104,11 +129,17 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     setSaveState("saving");
     const run = (async () => {
       try {
-        const detail = await savePlan(orgId, projectId, batchId, {
+        const detail = await sendSave({
           revision: base.revision,
           piIntervalId: sendPi,
           rows: sendRows,
         });
+        if (detail.revision !== base.revision + 1) {
+          // Someone saved again between this save and its answer: what came
+          // back is not only ours. Reload rather than build on it.
+          throw new FetchError(409, null, "conflict");
+        }
+        latest.current = { ...latest.current, server: detail };
         setServer(detail);
         qc.setQueryData(queryKey, detail);
         if (edits.current === sentAt) {
@@ -122,14 +153,15 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
           edits.current -= sentAt;
           setSaveState("dirty");
         }
-        void qc.invalidateQueries({ queryKey: listKey });
         return true;
       } catch (err) {
         if (err instanceof FetchError && err.status === 409) {
-          toast.error("This plan changed in another tab or window. It was reloaded; your last edits here were not saved.");
-          edits.current = 0;
-          const fresh = await plan.refetch();
-          if (fresh.data) adopt(fresh.data);
+          if (await reload()) {
+            toast.error("This plan changed in another tab or window. It was reloaded; your last edits here were not saved.");
+          } else {
+            setSaveState("error");
+            toast.error("This plan changed in another tab or window, and it couldn't be reloaded. Your edits are still here; reload the page to see the saved plan.");
+          }
           return false;
         }
         setSaveState("error");
@@ -143,7 +175,20 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     } finally {
       inFlight.current = null;
     }
-  }, [adopt, batchId, listKey, orgId, plan, projectId, qc, queryKey]);
+  }, [qc, queryKey, reload, sendSave]);
+
+  // Leaving the page (a link, or the browser's Back button) before the
+  // autosave pause ends still saves what was typed.
+  const saveRef = useRef(save);
+  useLayoutEffect(() => {
+    saveRef.current = save;
+  }, [save]);
+  useEffect(
+    () => () => {
+      if (edits.current > 0) void saveRef.current();
+    },
+    [],
+  );
 
   // Autosave: after a pause in typing.
   useEffect(() => {
@@ -168,17 +213,20 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     if (!server) return;
     if (inFlight.current) await inFlight.current;
     try {
-      await discardPlan(orgId, projectId, batchId, latest.current.server?.revision ?? server.revision);
+      await discardMutation.mutateAsync(latest.current.server?.revision ?? server.revision);
       edits.current = 0;
       setSaveState("saved");
-      await qc.invalidateQueries({ queryKey: listKey });
+      // Forget the cached draft, so going Back loads the discarded plan, not an editable copy.
+      qc.removeQueries({ queryKey, exact: true });
       toast.success("Plan discarded.");
       router.push(`/${orgSlug}/projects/${projectKey}/plan-items`);
     } catch (err) {
       if (err instanceof FetchError && err.status === 409) {
-        toast.error("This plan changed since you opened it. It was reloaded; discard again if you still want to.");
-        const fresh = await plan.refetch();
-        if (fresh.data) adopt(fresh.data);
+        toast.error(
+          (await reload())
+            ? "This plan changed since you opened it. It was reloaded; discard again if you still want to."
+            : "This plan changed since you opened it. Reload the page to see it.",
+        );
         return;
       }
       notifyError(err, "Couldn't discard the plan.");

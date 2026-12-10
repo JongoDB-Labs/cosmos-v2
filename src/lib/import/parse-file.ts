@@ -42,7 +42,7 @@ function flattenHeader(v: string): string {
 }
 
 /** RFC-4180-ish delimited parser (handles quotes, escaped quotes, CRLF). */
-function parseDelimited(text: string, delimiter: string): string[][] {
+export function parseDelimited(text: string, delimiter: string): string[][] {
   // Strip a UTF-8 BOM that Excel/Jira often prepend.
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const rows: string[][] = [];
@@ -64,7 +64,9 @@ function parseDelimited(text: string, delimiter: string): string[][] {
       }
       continue;
     }
-    if (c === '"') {
+    if (c === '"' && field.length === 0) {
+      // Only a quote that opens a field starts a quoted value; one inside a
+      // value (5" screen) is kept as typed.
       inQuotes = true;
     } else if (c === delimiter) {
       row.push(field);

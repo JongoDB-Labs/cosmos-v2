@@ -16,6 +16,7 @@ import {
   blankRow,
   indentRow,
   insertRowAfter,
+  subtreeEnd,
   outdentRow,
   removeRow,
   rowDepths,
@@ -82,13 +83,25 @@ export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange }
     const pasted = rowsFromPaste(e.clipboardData.getData("text/plain"), refs, rows[index].parent ?? null);
     if (!pasted) return;
     e.preventDefault();
-    const replaceEmpty = !(rows[index].title ?? "").trim();
-    const next = [...rows];
-    next.splice(index + (replaceEmpty ? 0 : 1), replaceEmpty ? 1 : 0, ...pasted);
-    if (next.length > BATCH_MAX_ROWS) {
-      toast.error(`A plan holds at most ${BATCH_MAX_ROWS} items. Only the first ${BATCH_MAX_ROWS} were kept.`);
+    if (pasted.length === 0) {
+      toast.error("Nothing to add: the pasted rows had no titles.");
+      return;
     }
-    onChange(next.slice(0, BATCH_MAX_ROWS));
+    // Into a blank row (no title, nothing else set, no children): replace it.
+    // Otherwise add after the row and its children. Rows already in the plan are never dropped.
+    const target = rows[index];
+    const blank =
+      Object.keys(target).every((k) => k === "tempId" || k === "parent" || k === "title") &&
+      !(target.title ?? "").trim() &&
+      subtreeEnd(rows, index) === index + 1;
+    const room = BATCH_MAX_ROWS - rows.length + (blank ? 1 : 0);
+    const added = pasted.slice(0, room);
+    if (added.length < pasted.length) {
+      toast.error(`A plan holds at most ${BATCH_MAX_ROWS} items. Only the first ${added.length} pasted rows were added.`);
+    }
+    const next = [...rows];
+    next.splice(blank ? index : subtreeEnd(rows, index), blank ? 1 : 0, ...added);
+    onChange(next);
   };
 
   const full = rows.length >= BATCH_MAX_ROWS;

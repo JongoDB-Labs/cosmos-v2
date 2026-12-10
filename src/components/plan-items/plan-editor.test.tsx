@@ -4,6 +4,7 @@
 //   - leaving a step saves at once, with the revision the page holds and the rows as edited;
 //   - a pause in typing saves too (autosave);
 //   - the page then shows what the server stored (a type named in words becomes the type);
+//   - a save queued behind a running save sends the revision that save got back;
 //   - a 409 (saved from another tab) reloads the plan instead of overwriting it;
 //   - nothing on the page offers to create the items.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
@@ -128,6 +129,50 @@ describe("PlanEditor saves", () => {
     });
     await waitFor(() => expect(puts(fetchMock)).toHaveLength(1));
     expect(JSON.parse(String(puts(fetchMock)[0][1]?.body)).rows).toEqual([{ tempId: "a", title: "Typed" }]);
+    // Once: no second save after the first one lands.
+    await act(async () => {
+      vi.advanceTimersByTime(AUTOSAVE_MS * 2);
+    });
+    expect(puts(fetchMock)).toHaveLength(1);
+  });
+
+  it("a save queued behind a running save sends the new revision, not the old one", async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((r) => (releaseFirst = r));
+    const sent: number[] = [];
+    const answer = (body: unknown) => ({
+      ok: true,
+      status: 200,
+      statusText: "",
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () => JSON.stringify(body),
+    });
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return answer(detail());
+      const body = JSON.parse(String(init.body));
+      sent.push(body.revision);
+      if (sent.length === 1) {
+        await firstHeld;
+        return answer(detail({ revision: 4, rows: body.rows }));
+      }
+      // The server refuses an old revision; only the current one is accepted.
+      if (body.revision !== 4) return { ...answer({ detail: "changed" }), ok: false, status: 409 };
+      return answer(detail({ revision: 5, rows: body.rows }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    wrap(editor());
+
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "One" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" })); // save 1 starts and is held
+    await waitFor(() => expect(sent).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, One" }), { target: { value: "Two" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" })); // save 2 waits behind save 1
+    await act(async () => releaseFirst());
+
+    await waitFor(() => expect(sent).toEqual([3, 4]));
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("a 409 reloads the plan from the server instead of overwriting it", async () => {
@@ -147,6 +192,39 @@ describe("PlanEditor saves", () => {
     expect(screen.queryByRole("textbox", { name: "Title, Mine" })).toBeNull();
     // One save only: the reload does not resend the lost edit.
     expect(puts(fetchMock)).toHaveLength(1);
+  });
+
+  it("a 409 whose reload fails keeps the edits on the page and does not claim they were saved", async () => {
+    const fetchMock = mockFetch({
+      get: [{ status: 200, body: detail() }, { status: 500, body: {} }],
+      put: [{ status: 409, body: { detail: "This plan changed. Review it again." } }],
+    });
+    wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "3. Review" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("couldn't be reloaded")));
+    expect(screen.queryByText("All changes saved")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    expect(screen.getByRole("textbox", { name: "Title, Mine" })).toBeInTheDocument();
+    expect(puts(fetchMock)).toHaveLength(1);
+  });
+
+  it("an answer that skips a revision (another save landed in between) reloads instead of building on it", async () => {
+    const theirs = detail({ revision: 6, rows: [{ tempId: "z", title: "Theirs" }] });
+    mockFetch({
+      get: [{ status: 200, body: detail() }, { status: 200, body: theirs }],
+      put: [{ status: 200, body: detail({ revision: 5, rows: [{ tempId: "a", title: "Mine" }] }) }],
+    });
+    wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("was reloaded")));
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    expect(await screen.findByRole("textbox", { name: "Title, Theirs" })).toBeInTheDocument();
   });
 
   it("a plan that is no longer a draft cannot be edited", async () => {
