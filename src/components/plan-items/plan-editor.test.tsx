@@ -1,0 +1,158 @@
+// @vitest-environment jsdom
+//
+// The plan editor's saves. Proves:
+//   - leaving a step saves at once, with the revision the page holds and the rows as edited;
+//   - a pause in typing saves too (autosave);
+//   - the page then shows what the server stored (a type named in words becomes the type);
+//   - a 409 (saved from another tab) reloads the plan instead of overwriting it;
+//   - nothing on the page offers to create the items.
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { toast } from "sonner";
+import { AUTOSAVE_MS, PlanEditor } from "./plan-editor";
+import type { BatchDetail } from "./api";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => "/acme/projects/PLN/plan-items/b",
+  useParams: () => ({ orgSlug: "acme" }),
+}));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
+
+const ORG = "00000000-0000-4000-8000-0000000000a1";
+const PROJECT = "00000000-0000-4000-8000-0000000000a2";
+const BATCH = "00000000-0000-4000-8000-0000000000a3";
+const EPIC = "00000000-0000-4000-8000-0000000000b1";
+const URL = `/api/v1/orgs/${ORG}/projects/${PROJECT}/work-item-batches/${BATCH}`;
+
+function detail(over: Partial<BatchDetail> = {}): BatchDetail {
+  return {
+    id: BATCH,
+    projectId: PROJECT,
+    source: "WIZARD",
+    status: "DRAFT",
+    revision: 3,
+    piIntervalId: null,
+    rowCount: 1,
+    createdAt: "2026-12-10T00:00:00.000Z",
+    updatedAt: "2026-12-10T00:00:00.000Z",
+    rows: [{ tempId: "a", title: "First" }],
+    result: null,
+    committedAt: null,
+    findings: [],
+    reviewHash: "h",
+    refs: {
+      types: [{ id: EPIC, key: "plan.epic", name: "Epic", defaultParentTypeKey: null }],
+      teams: [],
+      people: [],
+      intervals: [],
+      sprintAccess: true,
+      projectAccess: true,
+      parents: [],
+    },
+    ...over,
+  };
+}
+
+type Answer = { status: number; body: unknown };
+function mockFetch(answers: { get: Answer[]; put: Answer[] }) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const queue = method === "PUT" ? answers.put : answers.get;
+    const a = queue.length > 1 ? queue.shift()! : queue[0];
+    expect(url).toBe(URL);
+    return {
+      ok: a.status < 400,
+      status: a.status,
+      statusText: "",
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () => JSON.stringify(a.body),
+    };
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const wrap = (ui: ReactNode) =>
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
+
+const editor = () => (
+  <PlanEditor orgId={ORG} orgSlug="acme" projectId={PROJECT} projectKey="PLN" projectName="Planning" batchId={BATCH} unit="points" />
+);
+
+const puts = (f: ReturnType<typeof mockFetch>) => f.mock.calls.filter(([, init]) => init?.method === "PUT");
+
+beforeEach(() => vi.clearAllMocks());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("PlanEditor saves", () => {
+  it("leaving the Items step saves the edited rows with the held revision, then shows the stored rows", async () => {
+    const stored = detail({ revision: 4, rows: [{ tempId: "a", title: "Renamed", workItemTypeId: EPIC }] });
+    const fetchMock = mockFetch({ get: [{ status: 200, body: detail() }], put: [{ status: 200, body: stored }] });
+    wrap(editor());
+
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "Renamed" } });
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent("Unsaved changes");
+    fireEvent.click(screen.getByRole("button", { name: "3. Review" }));
+
+    await waitFor(() => expect(puts(fetchMock)).toHaveLength(1));
+    const body = JSON.parse(String(puts(fetchMock)[0][1]?.body));
+    expect(body).toEqual({ revision: 3, piIntervalId: null, rows: [{ tempId: "a", title: "Renamed" }] });
+    await waitFor(() => expect(screen.getAllByText("All changes saved").length).toBeGreaterThan(0));
+    // The stored row's type shows in Review.
+    expect(screen.getByRole("list", { name: "Planned items" })).toHaveTextContent("Epic");
+    expect(screen.queryByRole("button", { name: /create/i })).toBeNull();
+  });
+
+  it("saves after a pause in typing, once", async () => {
+    const fetchMock = mockFetch({ get: [{ status: 200, body: detail() }], put: [{ status: 200, body: detail({ revision: 4, rows: [{ tempId: "a", title: "Typed" }] }) }] });
+    wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "Type" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, Type" }), { target: { value: "Typed" } });
+    await act(async () => {
+      vi.advanceTimersByTime(AUTOSAVE_MS - 100);
+    });
+    expect(puts(fetchMock)).toHaveLength(0);
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    await waitFor(() => expect(puts(fetchMock)).toHaveLength(1));
+    expect(JSON.parse(String(puts(fetchMock)[0][1]?.body)).rows).toEqual([{ tempId: "a", title: "Typed" }]);
+  });
+
+  it("a 409 reloads the plan from the server instead of overwriting it", async () => {
+    const theirs = detail({ revision: 5, rows: [{ tempId: "z", title: "Saved elsewhere" }] });
+    const fetchMock = mockFetch({
+      get: [{ status: 200, body: detail() }, { status: 200, body: theirs }],
+      put: [{ status: 409, body: { detail: "This plan changed. Review it again." } }],
+    });
+    wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    expect(await screen.findByRole("textbox", { name: "Title, Saved elsewhere" })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Title, Mine" })).toBeNull();
+    // One save only: the reload does not resend the lost edit.
+    expect(puts(fetchMock)).toHaveLength(1);
+  });
+
+  it("a plan that is no longer a draft cannot be edited", async () => {
+    mockFetch({ get: [{ status: 200, body: detail({ status: "DISCARDED" }) }], put: [{ status: 500, body: {} }] });
+    wrap(editor());
+    expect(await screen.findByText("This plan was discarded")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "2. Items" })).toBeNull();
+  });
+});

@@ -1,0 +1,331 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { AlertCircle, AlertTriangle, ArrowLeftToLine, ArrowRightToLine, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
+import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
+import { cn } from "@/lib/utils";
+import { datesFromInterval } from "@/lib/intervals/fill-dates";
+import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
+import type { BatchFinding } from "@/lib/openapi/schemas/work-item-batch";
+import { BATCH_MAX_ROWS } from "@/lib/openapi/schemas/work-item-batch";
+import {
+  blankRow,
+  indentRow,
+  insertRowAfter,
+  outdentRow,
+  removeRow,
+  rowDepths,
+  rowsFromPaste,
+  type Row,
+} from "@/lib/work-items/batch/editor";
+import type { BatchRefs } from "./api";
+
+const NONE = "__none__";
+const PRIORITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
+
+export interface BatchGridProps {
+  rows: Row[];
+  refs: BatchRefs;
+  piIntervalId: string | null;
+  unit: CapacityUnit;
+  /** The server's findings, by row. */
+  findings: Map<string, BatchFinding[]>;
+  onChange: (rows: Row[]) => void;
+}
+
+/** The sprints a row may use: the PI and its sprints when a PI is chosen, else every interval. */
+export function sprintChoices(refs: BatchRefs, piIntervalId: string | null) {
+  if (!piIntervalId) return refs.intervals;
+  return refs.intervals.filter((i) => i.id === piIntervalId || i.parentId === piIntervalId);
+}
+
+/**
+ * Step 2: one row per item. Rows nest under the row above with Indent;
+ * pasting several lines from a spreadsheet into a title adds one row per line.
+ */
+export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange }: BatchGridProps) {
+  const depths = useMemo(() => rowDepths(rows), [rows]);
+  const typeOptions: SearchableOption[] = useMemo(
+    () => refs.types.map((t) => ({ value: t.id, label: t.name })),
+    [refs.types],
+  );
+  const teamOptions: SearchableOption[] = useMemo(
+    () => [{ value: NONE, label: "No team" }, ...refs.teams.map((t) => ({ value: t.id, label: t.name }))],
+    [refs.teams],
+  );
+  const sprints = useMemo(() => sprintChoices(refs, piIntervalId), [refs, piIntervalId]);
+  const sprintOptions: SearchableOption[] = useMemo(
+    () => [{ value: NONE, label: "No sprint" }, ...sprints.map((s) => ({ value: s.id, label: s.name }))],
+    [sprints],
+  );
+  const existingParents = useMemo(() => new Map(refs.parents.map((p) => [p.id, p])), [refs.parents]);
+
+  const update = (index: number, patch: Partial<Row>) => {
+    const next = [...rows];
+    next[index] = { ...rows[index], ...patch };
+    onChange(next);
+  };
+
+  const pickSprint = (index: number, id: string | null) => {
+    const row = rows[index];
+    const sprint = id ? refs.intervals.find((i) => i.id === id) : undefined;
+    // Fill empty dates from the sprint; a date already set is kept.
+    const fill = datesFromInterval({ startDate: row.startDate ?? "", dueDate: row.dueDate ?? "" }, sprint);
+    update(index, { intervalId: id, ...fill });
+  };
+
+  const paste = (index: number, e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = rowsFromPaste(e.clipboardData.getData("text/plain"), refs, rows[index].parent ?? null);
+    if (!pasted) return;
+    e.preventDefault();
+    const replaceEmpty = !(rows[index].title ?? "").trim();
+    const next = [...rows];
+    next.splice(index + (replaceEmpty ? 0 : 1), replaceEmpty ? 1 : 0, ...pasted);
+    if (next.length > BATCH_MAX_ROWS) {
+      toast.error(`A plan holds at most ${BATCH_MAX_ROWS} items. Only the first ${BATCH_MAX_ROWS} were kept.`);
+    }
+    onChange(next.slice(0, BATCH_MAX_ROWS));
+  };
+
+  const full = rows.length >= BATCH_MAX_ROWS;
+  const errorsAbout = (tempId: string) => findings.get(tempId) ?? [];
+
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Tip: paste rows from a spreadsheet into a title. With a header row (Title, Type, Team, Assignees, Tags, Sprint,
+        Start, Due, Points, Hours, Priority) each column fills its field.
+      </p>
+      <div className="overflow-x-auto rounded-md border">
+        <table className="w-full min-w-[1800px] table-fixed text-sm" aria-label="Planned items">
+          <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+            <tr>
+              <th className="w-8 px-2 py-2" scope="col"><span className="sr-only">Checks</span></th>
+              <th className="w-[300px] px-2 py-2" scope="col">Title</th>
+              <th className="w-36 px-2 py-2" scope="col">Type</th>
+              <th className="w-36 px-2 py-2" scope="col">Team</th>
+              <th className="w-48 px-2 py-2" scope="col">Assignees</th>
+              <th className="w-40 px-2 py-2" scope="col">Tags</th>
+              <th className="w-36 px-2 py-2" scope="col">Sprint</th>
+              <th className="w-40 px-2 py-2" scope="col">Start</th>
+              <th className="w-40 px-2 py-2" scope="col">Due</th>
+              <th className="w-24 px-2 py-2" scope="col">{unit === "points" ? "Points" : "Hours"}</th>
+              <th className="w-32 px-2 py-2" scope="col">Priority</th>
+              <th className="w-32 px-2 py-2" scope="col"><span className="sr-only">Row actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => {
+              const depth = depths.get(row.tempId) ?? 0;
+              const about = errorsAbout(row.tempId);
+              const label = (row.title ?? "").trim() || `row ${index + 1}`;
+              const teamMembers = row.teamId ? new Set(refs.people.filter((p) => p.teamIds.includes(row.teamId!)).map((p) => p.userId)) : null;
+              const people = [...refs.people].sort((a, b) =>
+                teamMembers ? Number(teamMembers.has(b.userId)) - Number(teamMembers.has(a.userId)) : 0,
+              );
+              const existing = row.parent && "itemId" in row.parent ? existingParents.get(row.parent.itemId) : undefined;
+              return (
+                <tr key={row.tempId} className="border-t align-top" data-row={row.tempId}>
+                  <td className="px-2 py-2">
+                    <RowChecks findings={about} />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <div style={{ paddingLeft: `${depth * 1.25}rem` }}>
+                      <Input
+                        aria-label={`Title, ${label}`}
+                        value={row.title ?? ""}
+                        placeholder="Title"
+                        maxLength={500}
+                        onChange={(e) => update(index, { title: e.target.value })}
+                        onPaste={(e) => paste(index, e)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !full) {
+                            e.preventDefault();
+                            onChange(insertRowAfter(rows, index));
+                          }
+                        }}
+                      />
+                      {row.parent && "itemId" in row.parent ? (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Under {existing ? `#${existing.ticketNumber} ${existing.title}` : "an existing item"}
+                        </p>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <SearchableSelect
+                      size="sm"
+                      aria-label={`Type, ${label}`}
+                      value={row.workItemTypeId ?? null}
+                      placeholder={row.typeName ? `“${row.typeName}”?` : "Type"}
+                      onValueChange={(v) => update(index, { workItemTypeId: v ?? undefined, typeName: undefined })}
+                      options={typeOptions}
+                      className="w-full"
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <SearchableSelect
+                      size="sm"
+                      aria-label={`Team, ${label}`}
+                      value={row.teamId ?? NONE}
+                      onValueChange={(v) => update(index, { teamId: !v || v === NONE ? null : v })}
+                      options={teamOptions}
+                      className="w-full"
+                      disabled={!refs.projectAccess}
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <SearchableMultiSelect
+                      size="sm"
+                      aria-label={`Assignees, ${label}`}
+                      value={row.assigneeIds ?? []}
+                      onValueChange={(v) => update(index, { assigneeIds: v.slice(0, 10) })}
+                      options={people.map((p) => ({
+                        value: p.userId,
+                        label: p.displayName,
+                        description: teamMembers?.has(p.userId) ? "In this team" : undefined,
+                      }))}
+                      placeholder="Unassigned"
+                      className="w-full"
+                      disabled={!refs.projectAccess}
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <TagsCell label={label} tags={row.tags ?? []} onCommit={(tags) => update(index, { tags })} />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <SearchableSelect
+                      size="sm"
+                      aria-label={`Sprint, ${label}`}
+                      value={row.intervalId ?? NONE}
+                      onValueChange={(v) => pickSprint(index, !v || v === NONE ? null : v)}
+                      options={sprintOptions}
+                      className="w-full"
+                      disabled={!refs.sprintAccess}
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <Input
+                      type="date"
+                      aria-label={`Start, ${label}`}
+                      value={row.startDate ?? ""}
+                      onChange={(e) => update(index, { startDate: e.target.value || null })}
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <Input
+                      type="date"
+                      aria-label={`Due, ${label}`}
+                      value={row.dueDate ?? ""}
+                      onChange={(e) => update(index, { dueDate: e.target.value || null })}
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <NumberCell
+                      label={`${unit === "points" ? "Points" : "Hours"}, ${label}`}
+                      value={unit === "points" ? row.storyPoints : row.estimateHours}
+                      onCommit={(n) => update(index, unit === "points" ? { storyPoints: n } : { estimateHours: n })}
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <SearchableSelect
+                      size="sm"
+                      aria-label={`Priority, ${label}`}
+                      value={row.priority ?? "MEDIUM"}
+                      onValueChange={(v) => update(index, { priority: (v ?? "MEDIUM") as Row["priority"] })}
+                      options={PRIORITIES.map((p) => ({ value: p, label: p.charAt(0) + p.slice(1).toLowerCase() }))}
+                      className="w-full"
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
+                    <div className="flex items-center gap-0.5">
+                      <Button size="icon-xs" variant="ghost" aria-label={`Outdent ${label}`} title="Outdent" onClick={() => onChange(outdentRow(rows, index))}>
+                        <ArrowLeftToLine />
+                      </Button>
+                      <Button size="icon-xs" variant="ghost" aria-label={`Indent ${label}`} title="Indent under the row above" onClick={() => onChange(indentRow(rows, index))}>
+                        <ArrowRightToLine />
+                      </Button>
+                      <Button size="icon-xs" variant="ghost" aria-label={`Add a row below ${label}`} title="Add a row below" disabled={full} onClick={() => onChange(insertRowAfter(rows, index))}>
+                        <Plus />
+                      </Button>
+                      <Button size="icon-xs" variant="ghost" aria-label={`Remove ${label}`} title="Remove" onClick={() => onChange(removeRow(rows, row.tempId))}>
+                        <Trash2 />
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex items-center gap-3">
+        <Button variant="outline" size="sm" className="gap-1" disabled={full} onClick={() => onChange([...rows, blankRow()])}>
+          <Plus className="h-4 w-4" /> Add item
+        </Button>
+        <span className="text-xs text-muted-foreground">
+          {rows.length} of {BATCH_MAX_ROWS} items
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function RowChecks({ findings }: { findings: BatchFinding[] }) {
+  if (findings.length === 0) return null;
+  const errors = findings.filter((f) => f.level === "error");
+  const text = findings.map((f) => f.message).join("\n");
+  return errors.length ? (
+    <span title={text} aria-label={`${errors.length} ${errors.length === 1 ? "problem" : "problems"}: ${text}`} role="img">
+      <AlertCircle className="h-4 w-4 text-[var(--status-critical-text)]" />
+    </span>
+  ) : (
+    <span title={text} aria-label={`${findings.length} ${findings.length === 1 ? "warning" : "warnings"}: ${text}`} role="img">
+      <AlertTriangle className="h-4 w-4 text-[var(--status-review-text)]" />
+    </span>
+  );
+}
+
+/** Tags typed as "a, b, c": kept as text while typing, split when the field is left. */
+function TagsCell({ label, tags, onCommit }: { label: string; tags: string[]; onCommit: (tags: string[]) => void }) {
+  const joined = tags.join(", ");
+  // The text being typed; null when the field is not being edited.
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <Input
+      aria-label={`Tags, ${label}`}
+      value={text ?? joined}
+      placeholder="tag, tag"
+      onFocus={() => setText(joined)}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        const next = (text ?? joined).split(",").map((t) => t.trim()).filter(Boolean);
+        setText(null);
+        if (next.join(", ") !== joined) onCommit(next);
+      }}
+      className={cn("h-8")}
+    />
+  );
+}
+
+/** A number, or empty for none. Kept as typed; the checks say when it is out of range. */
+function NumberCell({ label, value, onCommit }: { label: string; value: number | null | undefined; onCommit: (n: number | null) => void }) {
+  return (
+    <Input
+      type="number"
+      inputMode="decimal"
+      min={0}
+      aria-label={label}
+      value={value ?? ""}
+      onChange={(e) => {
+        const raw = e.target.value;
+        const n = raw === "" ? null : Number(raw);
+        onCommit(n === null || Number.isFinite(n) ? n : null);
+      }}
+    />
+  );
+}
