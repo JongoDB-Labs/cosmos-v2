@@ -7,6 +7,7 @@ import { Permission } from "@/lib/rbac/permissions";
 import { markingCeiling } from "@/lib/feedback/comments.server";
 import { levelsReadableUnder } from "@/lib/feedback/marking";
 import { scopeItemLinks } from "@/lib/work-items/linked-scope.server";
+import { avatarSrcs, withAssigneeAvatars, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 /**
  * The work-item reads behind both addresses of an item: the project-scoped
@@ -80,7 +81,13 @@ export async function loadWorkItemDetail(ctx: AuthContext, orgId: string, projec
   // A parent, child or sprint linked across orgs or into a hidden project
   // before writes were checked reads as no link.
   const [scoped] = await scopeItemLinks(ctx, orgId, projectId, [item]);
-  return { ...scoped, comments: item.comments ?? [], activities: projectActivityValues(item.activities) };
+  // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+  const avatars = await avatarSrcs(ctx, orgId, scoped.assignees.map((a) => a.user));
+  return {
+    ...withAssigneeAvatars(scoped, avatars),
+    comments: item.comments ?? [],
+    activities: projectActivityValues(item.activities),
+  };
 }
 
 /**
@@ -106,7 +113,9 @@ export async function loadWorkItemComments(ctx: AuthContext, orgId: string, proj
         select: { id: true, displayName: true, avatarUrl: true },
       })
     : [];
-  const authorById = new Map(authors.map((u) => [u.id, u]));
+  // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+  const avatars = await avatarSrcs(ctx, orgId, authors);
+  const authorById = new Map(authors.map((u) => [u.id, withAvatar(u, avatars)]));
   const isManager = await canManageProject(ctx, projectId, Permission.ITEM_DELETE);
 
   return comments.map((c) => ({

@@ -32,14 +32,17 @@ const { getAuthContext, prisma } = vi.hoisted(() => ({
 }));
 
 const { avatarSrcs } = vi.hoisted(() => ({
-  avatarSrcs: vi.fn<(orgId: string, users: Iterable<unknown>) => Promise<Map<string, string>>>(
+  avatarSrcs: vi.fn<(ctx: unknown, orgId: string, users: Iterable<unknown>) => Promise<Map<string, string>>>(
     async () => new Map(),
   ),
 }));
 
 vi.mock("@/lib/auth/session", () => ({ getAuthContext }));
 vi.mock("@/lib/db/client", () => ({ prisma }));
-vi.mock("@/lib/users/avatar-srcs.server", () => ({ avatarSrcs }));
+vi.mock("@/lib/users/avatar-srcs.server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/users/avatar-srcs.server")>()),
+  avatarSrcs,
+}));
 
 import { GET } from "./route";
 
@@ -160,8 +163,9 @@ describe("GET project work-items — assignee avatars", () => {
     expect(users.filter((u) => u.id === MAPPED).map((u) => u.avatarUrl)).toEqual([URL_FOR_MAPPED, URL_FOR_MAPPED]);
     expect(users.find((u) => u.id === UNMAPPED)?.avatarUrl).toBe(SVG);
 
-    // One call for the whole list, scoped to this org, not one per row.
+    // One call for the whole list, for this caller and org, not one per row.
     expect(avatarSrcs).toHaveBeenCalledTimes(1);
-    expect(avatarSrcs.mock.calls[0][0]).toBe(ORG_ID);
+    expect(avatarSrcs.mock.calls[0][0]).toMatchObject({ userId: ACTOR_ID, orgId: ORG_ID });
+    expect(avatarSrcs.mock.calls[0][1]).toBe(ORG_ID);
   });
 });

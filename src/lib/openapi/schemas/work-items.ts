@@ -1,6 +1,6 @@
 import { z } from "zod";
 import * as E from "./enums.generated";
-import { IsoDateTime, Json, NullableDateTime, NullableUuid, Uuid, WorkItem } from "./common";
+import { AvatarUrl, IsoDateTime, Json, NullableDateTime, NullableUuid, Uuid, WorkItem } from "./common";
 
 /**
  * Work items as the read routes return them: the row plus the relations each
@@ -36,7 +36,7 @@ export const WorkItemChildRef = z.object({
 /** One of the item's assignees, in assignment order; the first is `assigneeId`. */
 export const WorkItemAssignee = z.object({
   userId: Uuid,
-  user: z.object({ id: Uuid, displayName: z.string(), avatarUrl: z.string().nullable() }),
+  user: z.object({ id: Uuid, displayName: z.string(), avatarUrl: AvatarUrl }),
 }).meta({ id: "WorkItemAssignee" });
 
 export const WorkItemIntervalRef = z.object({
@@ -81,7 +81,7 @@ export const Comment = z.object({
 /** A comment as the work item's thread shows it: who wrote it, and what the caller may do. */
 export const WorkItemComment = Comment.extend({
   authorName: z.string().nullable(),
-  authorAvatarUrl: z.string().nullable(),
+  authorAvatarUrl: AvatarUrl,
   canEdit: z.boolean().describe("The caller wrote it."),
   canDelete: z.boolean().describe("The caller wrote it, or manages the project."),
 }).meta({ id: "WorkItemComment" });
@@ -122,7 +122,7 @@ export const WorkItemFacets = z.object({
   statuses: z.array(StatusOption).describe("Every status key across those projects, first name seen."),
   statusesByProject: z.record(z.string(), z.array(StatusOption))
     .describe("Per project: the statuses its own boards have, keyed by project id."),
-  members: z.array(z.object({ id: Uuid, displayName: z.string(), avatarUrl: z.string().nullable() })),
+  members: z.array(z.object({ id: Uuid, displayName: z.string(), avatarUrl: AvatarUrl })),
   labels: z.array(z.string()).describe("Labels in use, sorted."),
   intervals: z.array(z.object({
     id: Uuid,

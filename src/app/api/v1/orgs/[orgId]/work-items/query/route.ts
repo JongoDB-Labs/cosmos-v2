@@ -6,6 +6,7 @@ import { executeCql, idsCql } from "@/lib/query/execute.server";
 import { cqlErrorResponse, cqlGate } from "@/lib/query/route.server";
 import { IDS_ONLY_MAX } from "@/lib/query/ids-limit";
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "@/lib/work-items/query/filter";
+import { withIssueAvatars } from "@/lib/work-items/query/project";
 
 type RouteParams = { params: Promise<{ orgId: string }> };
 
@@ -81,7 +82,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         contextProjectId: body.contextProjectId,
       },
     );
-    return success(result);
+    // After the query's transaction: avatars as URLs the browser caches.
+    return success({ ...result, data: await withIssueAvatars(gate.ctx, gate.org.id, result.data) });
   } catch (e) {
     return cqlErrorResponse(e);
   }

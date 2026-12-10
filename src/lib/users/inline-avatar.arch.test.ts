@@ -4,8 +4,8 @@ import { join } from "node:path";
 import ts from "typescript";
 
 /**
- * A file that selects `avatarUrl: true` must send it through `avatarSrc(` or
- * `avatarSrcs(` (src/lib/users/), or be listed below.
+ * A file that selects `avatarUrl: true` must send it through `avatarSrc(`,
+ * `avatarSrcs(` or `avatarSrcsForPages(` (src/lib/users/), or be listed below.
  *
  * Avatars are stored as `data:` URIs. Sent as is, every row that names a user
  * carries the image bytes, and base64 does not compress: a few users' avatars
@@ -14,6 +14,12 @@ import ts from "typescript";
  *
  * File-level on purpose: it stops NEW select sites, not a regression inside a
  * file that already calls the helper. The routes' own payload tests guard that.
+ *
+ * Gaps it cannot see, which the payload tests (`*.db.test.ts`) cover instead:
+ * - a file that converts one select but not another (work-items POST once
+ *   did: its GET called the helper, so the file passed);
+ * - an `include` of a whole user (`include: { user: true }`), which selects
+ *   `avatarUrl` without naming it.
  *
  * Read from the syntax tree, so a comment or string that mentions either the
  * select or the helper does not count.
@@ -48,17 +54,14 @@ const NOT_YET_CONVERTED = new Set([
   "src/app/api/v1/orgs/[orgId]/projects/[projectId]/members/route.ts",
   "src/app/api/v1/orgs/[orgId]/projects/[projectId]/pm-comments/route.ts",
   "src/app/api/v1/orgs/[orgId]/projects/[projectId]/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/work-items/[itemId]/comments/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/work-items/[itemId]/merge/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/work-items/[itemId]/route.ts",
   "src/app/api/v1/orgs/[orgId]/route.ts",
-  "src/app/api/v1/orgs/[orgId]/work-items/facets/route.ts",
   "src/lib/cache/queries.ts",
   "src/lib/files/uploader.ts",
   "src/lib/members/add-member.server.ts",
-  "src/lib/work-items/query/project.ts",
-  "src/lib/work-items/read.server.ts",
 ]);
+
+/** The helpers that swap a stored avatar for a URL (src/lib/users/). */
+const CONVERTERS = new Set(["avatarSrc", "avatarSrcs", "avatarSrcsForPages"]);
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
@@ -72,7 +75,7 @@ function sourceFiles(dir: string): string[] {
   return out;
 }
 
-/** Does the file select `avatarUrl: true`, and does it call `avatarSrc(`/`avatarSrcs(`? */
+/** Does the file select `avatarUrl: true`, and does it call one of the CONVERTERS? */
 export function scan(fileName: string, text: string): { selects: boolean; converts: boolean } {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let selects = false;
@@ -87,7 +90,7 @@ export function scan(fileName: string, text: string): { selects: boolean; conver
     if (
       ts.isCallExpression(n) &&
       ts.isIdentifier(n.expression) &&
-      (n.expression.text === "avatarSrc" || n.expression.text === "avatarSrcs")
+      CONVERTERS.has(n.expression.text)
     ) converts = true;
     ts.forEachChild(n, visit);
   };
@@ -98,7 +101,9 @@ export function scan(fileName: string, text: string): { selects: boolean; conver
 describe("the scanner (controls)", () => {
   it("sees a select and a conversion in code", () => {
     expect(scan("a.ts", "f({ select: { avatarUrl: true } }); avatarSrc(o, u, s);")).toEqual({ selects: true, converts: true });
-    expect(scan("a.ts", "await avatarSrcs(o, users)")).toEqual({ selects: false, converts: true });
+    expect(scan("a.ts", "await avatarSrcs(ctx, o, users)")).toEqual({ selects: false, converts: true });
+    expect(scan("a.ts", "await avatarSrcsForPages(o, users)")).toEqual({ selects: false, converts: true });
+    expect(scan("a.ts", "await avatarSrcsLater(o, users)")).toEqual({ selects: false, converts: false });
   });
 
   it("ignores both in comments and strings, and keeps a URL string intact", () => {
@@ -122,7 +127,7 @@ describe("avatar selects go through avatarSrc", () => {
     expect(
       unexpected,
       "This file selects `avatarUrl` and returns it as stored. Pass it through " +
-        "`avatarSrc()` (one user) or `avatarSrcs()` (many rows) from src/lib/users/.",
+        "`avatarSrcs()` from src/lib/users/ (`avatarSrcsForPages()` on a server page).",
     ).toEqual([]);
   });
 

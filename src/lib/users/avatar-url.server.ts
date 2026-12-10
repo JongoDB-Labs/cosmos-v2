@@ -49,8 +49,16 @@ export function avatarSrc(orgId: string, userId: string, stored: string | null |
 export function avatarEndpointPath(orgId: string, userId: string, stored: string): string {
   // Versioned by CONTENT, so the URL is safe to serve `immutable` and two
   // users sharing the same bytes still get their own path.
-  const version = createHash("sha256").update(stored).digest("hex").slice(0, AVATAR_VERSION_LENGTH);
-  return `/api/v1/orgs/${orgId}/users/${userId}/avatar?v=${version}`;
+  return `/api/v1/orgs/${orgId}/users/${userId}/avatar?v=${avatarVersion(stored)}`;
+}
+
+/**
+ * The `?v=` token for a stored avatar: a short hash of its content. The
+ * endpoint compares the requested `v` with this, and caches immutably only on
+ * a match, so a stale URL never pins new bytes under an old version.
+ */
+export function avatarVersion(stored: string): string {
+  return createHash("sha256").update(stored).digest("hex").slice(0, AVATAR_VERSION_LENGTH);
 }
 
 /**

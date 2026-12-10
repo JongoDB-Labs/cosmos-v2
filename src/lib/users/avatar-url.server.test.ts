@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { AVATAR_VERSION_LENGTH, avatarSrc, decodeAvatarDataUri } from "./avatar-url.server";
+import { AVATAR_VERSION_LENGTH, avatarSrc, avatarVersion, decodeAvatarDataUri } from "./avatar-url.server";
 
 const ORG = "11111111-1111-1111-1111-111111111111";
 const USER = "22222222-2222-2222-2222-222222222222";
@@ -98,5 +98,17 @@ describe("decodeAvatarDataUri", () => {
     for (const s of ["", "data:", "data:image/png;base64", "notadatauri", "https://x/a.png"]) {
       expect(decodeAvatarDataUri(s)).toBeNull();
     }
+  });
+});
+
+describe("avatarVersion", () => {
+  // The endpoint caches immutably only when the requested `v` equals this, so
+  // it must be exactly the token the URL carries.
+  it("is the `?v` that avatarSrc puts in the URL", () => {
+    const stored = dataUri("AAAA");
+    const v = new URL(avatarSrc(ORG, USER, stored)!, "http://x").searchParams.get("v");
+    expect(v).toBe(avatarVersion(stored));
+    expect(v).toHaveLength(AVATAR_VERSION_LENGTH);
+    expect(avatarVersion(dataUri("BBBB"))).not.toBe(v);
   });
 });
