@@ -14,6 +14,7 @@
   "DELETE v1/orgs/[orgId]/microsoft/calendar",
   "DELETE v1/orgs/[orgId]/projects/[projectId]/members",
   "DELETE v1/orgs/[orgId]/projects/[projectId]/teams/[teamId]",
+  "DELETE v1/orgs/[orgId]/projects/[projectId]/work-item-batches/[batchId]",
   "PATCH internal/orgs/[orgId]/plan",
   "PATCH internal/orgs/[orgId]/tenant-class",
   "PATCH v1/me",
@@ -63,11 +64,13 @@
   "POST v1/orgs/[orgId]/projects/[projectId]/boards",
   "POST v1/orgs/[orgId]/projects/[projectId]/teams",
   "POST v1/orgs/[orgId]/projects/[projectId]/teams/[teamId]",
+  "POST v1/orgs/[orgId]/projects/[projectId]/work-item-batches",
   "POST v1/unsubscribe/filter/[token]",
   "PUT admin/auth-providers",
   "PUT v1/admin/updates/settings",
   "PUT v1/orgs/[orgId]/employees/[employeeId]/supervisors",
   "PUT v1/orgs/[orgId]/invoices/[invoiceId]",
   "PUT v1/orgs/[orgId]/preferences",
-  "PUT v1/orgs/[orgId]/projects/[projectId]/members"
+  "PUT v1/orgs/[orgId]/projects/[projectId]/members",
+  "PUT v1/orgs/[orgId]/projects/[projectId]/work-item-batches/[batchId]"
 ]

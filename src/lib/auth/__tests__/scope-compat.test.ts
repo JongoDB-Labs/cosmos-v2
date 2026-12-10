@@ -99,8 +99,22 @@ const SESSION_ONLY_ADMIN = new Set(["listSsoProvisionedAccounts", "clearSsoProvi
  * so the scan would count that scope as reaching it. No key ever has: it tells
  * the person assigning in the browser which members can see the project, and
  * a key has no picker.
+ *
+ * The work-item plan drafts are new and session-only as well: a person drafts
+ * many items in the browser and checks them before any is created. Each
+ * handler refuses a key with refuseApiKey before anything else, and gates the
+ * session on ITEM_CREATE inside the drafts service, which the scan can't read.
  */
-const NEW_SESSION_ONLY = new Set(["listAgileOverlay", "listOutlookOverlay", "listProjectMemberVisibility"]);
+const NEW_SESSION_ONLY = new Set([
+  "listAgileOverlay",
+  "listOutlookOverlay",
+  "listProjectMemberVisibility",
+  "listWorkItemBatches",
+  "createWorkItemBatch",
+  "getWorkItemBatch",
+  "saveWorkItemBatch",
+  "discardWorkItemBatch",
+]);
 /**
  * Not an exception, a gap in what this test reads: these handlers gate a key
  * on COMMENT_CREATE (`{ key: "COMMENT_CREATE", session: "COMMENT_READ" }`) since
