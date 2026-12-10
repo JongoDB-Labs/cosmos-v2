@@ -10,6 +10,7 @@ import { NOT_VOIDED } from "@/lib/time/not-voided";
 import { redactRates } from "@/lib/time/visibility";
 import { mergePage, decodeCursor, type FeedItem } from "@/lib/activity/merge";
 import type { AuthContext } from "@/lib/rbac/check";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 type RouteParams = { params: Promise<{ orgId: string }> };
 
@@ -312,7 +313,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           select: { id: true, displayName: true, avatarUrl: true },
         })
       : [];
-    const userById = new Map<string, Actor>(users.map((u) => [u.id, u]));
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once,
+    // where this caller can fetch it (a `time:read` key cannot: stored value).
+    const avatars = await avatarSrcs(ctx, orgId, users);
+    const userById = new Map<string, Actor>(users.map((u) => [u.id, withAvatar(u, avatars)]));
 
     const data = page.map((r) => ({
       id: r.id,

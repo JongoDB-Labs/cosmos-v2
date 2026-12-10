@@ -5,6 +5,7 @@ import { requirePermission } from "@/lib/rbac/check";
 import { Permission, hasPermission } from "@/lib/rbac/permissions";
 import { getVisibleProjectIds } from "@/lib/rbac/project-access";
 import { memberDisclosure } from "@/lib/members/scoped-roster.server";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 import { success, handleApiError, getIpAddress, noContent, readJsonBody } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { publishToOrg } from "@/lib/realtime/broker";
@@ -87,15 +88,19 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const visible = await getVisibleProjectIds(ctx, org.projects.map((p) => p.id));
     const people = await memberDisclosure(ctx);
     const { settings, dbConnectionId, members, projects, ...rest } = org;
+    const shown = members.filter((m) => people.inRoster(m.user.id));
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    const avatars = await avatarSrcs(ctx, orgId, shown.map((m) => m.user), { roster: people.roster });
     return success({
       ...rest,
       ...(hasPermission(ctx.permissions, Permission.ORG_UPDATE) && { settings, dbConnectionId }),
-      members: members
-        .filter((m) => people.inRoster(m.user.id))
-        .map((m) => ({
+      members: shown.map((m) => {
+        const user = withAvatar(m.user, avatars);
+        return {
           ...m,
-          user: people.emails ? m.user : { id: m.user.id, displayName: m.user.displayName, avatarUrl: m.user.avatarUrl },
-        })),
+          user: people.emails ? user : { id: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl },
+        };
+      }),
       projects: projects.filter((p) => visible.has(p.id)),
     });
   } catch (error) {

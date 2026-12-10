@@ -12,18 +12,12 @@ import { classificationOmit } from "@/lib/compliance/classification";
 import { assertOrgMember } from "@/lib/rbac/assert-org-member";
 import { requireProjectVisible } from "@/lib/rbac/require-project-read";
 import { assertDeliverableLinks } from "@/lib/pm/deliverable-scope";
+import { deliverableInclude, withOwnerAvatars } from "@/lib/pm/deliverable-owner.server";
 import { CLOSED_DELIVERABLE_STATUSES, CLOSED_RECORD_READ_ONLY_MESSAGE, closingDecision } from "@/lib/pm/closing-evidence";
 import { closingProblem, closingRuleForProject, evidenceFiles } from "@/lib/pm/closing-evidence.server";
 
 type RouteParams = {
   params: Promise<{ orgId: string; projectId: string; deliverableId: string }>;
-};
-
-const deliverableInclude = {
-  ownerUser: { select: { id: true, displayName: true, avatarUrl: true } },
-  // Same shape the list endpoint returns, so a PATCH response can replace a
-  // cached row without the sprint name disappearing from the table.
-  interval: { select: { id: true, number: true, name: true } },
 };
 
 const updateSchema = z.object({
@@ -170,7 +164,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       },
     );
 
-    return success(updated);
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    const [echo] = await withOwnerAvatars(ctx, orgId, [updated]);
+    return success(echo);
   } catch (e) {
     return handleApiError(e);
   }

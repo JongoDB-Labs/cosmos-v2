@@ -18,6 +18,7 @@ import { problem } from "@/lib/openapi/problem";
 import { orgContext } from "@/lib/openapi/org-context";
 import { getProject, updateProject } from "./route.contract";
 import { boardForReader } from "@/lib/boards/board-dto";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 // Project features that drive the optional board tabs (see board-tabs.tsx).
 // Toggleable from Project Settings; validated here so only known flags persist.
@@ -81,7 +82,13 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const boards = (await withStatusCategories(prisma, projectId, project.boards)).map((b) =>
       boardForReader(b, ctx.userId),
     );
-    return respond(getProject, 200, { ...project, boards }, { ctx });
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    const avatars = await avatarSrcs(ctx, orgId, project.members.map((m) => m.orgMember.user));
+    const members = project.members.map((m) => ({
+      ...m,
+      orgMember: { ...m.orgMember, user: withAvatar(m.orgMember.user, avatars) },
+    }));
+    return respond(getProject, 200, { ...project, boards, members }, { ctx });
   } catch (error) {
     return handleApiError(error, request);
   }

@@ -4,8 +4,9 @@ import { join } from "node:path";
 import ts from "typescript";
 
 /**
- * A file that selects `avatarUrl: true` must send it through `avatarSrc(`,
- * `avatarSrcs(` or `avatarSrcsForPages(` (src/lib/users/), or be listed below.
+ * A file under src/app or src/lib that selects `avatarUrl: true` must send it
+ * through `avatarSrc(`, `avatarSrcs(` or `avatarSrcsForPages(` (src/lib/users/),
+ * or be listed in PERMANENT with its reason.
  *
  * Avatars are stored as `data:` URIs. Sent as is, every row that names a user
  * carries the image bytes, and base64 does not compress: a few users' avatars
@@ -18,14 +19,20 @@ import ts from "typescript";
  * Gaps it cannot see, which the payload tests (`*.db.test.ts`) cover instead:
  * - a file that converts one select but not another (work-items POST once
  *   did: its GET called the helper, so the file passed);
+ * - a file that selects in a shared constant and converts in a helper that a
+ *   route must remember to call (the deliverables routes call
+ *   `withOwnerAvatars` from src/lib/pm/deliverable-owner.server.ts);
  * - an `include` of a whole user (`include: { user: true }`), which selects
- *   `avatarUrl` without naming it.
+ *   `avatarUrl` without naming it. The dashboard layout
+ *   (`src/app/(dashboard)/layout.tsx`) is one: it sends the viewer's own
+ *   avatar inline on purpose, because the layout spans orgs and a membership
+ *   alone does not prove this session may open that org's avatar endpoint.
  *
  * Read from the syntax tree, so a comment or string that mentions either the
  * select or the helper does not count.
  */
 
-const ROOTS = ["src/app/api", "src/lib"];
+const ROOTS = ["src/app", "src/lib"];
 
 /** Never converted, with the reason. */
 const PERMANENT: Record<string, string> = {
@@ -35,30 +42,11 @@ const PERMANENT: Record<string, string> = {
     "The profile form echoes `avatarUrl` back on save, and `avatarUrlSchema` rejects a relative path.",
   "src/lib/auth/session.ts":
     "Feeds the current user's own profile, which is echoed back like /me.",
+  "src/app/api/v1/orgs/[orgId]/export/json/route.ts":
+    "The org's JSON archive must work offline, so it carries each picture itself.",
+  "src/app/(dashboard)/[orgSlug]/settings/profile/page.tsx":
+    "Feeds the profile form, which echoes `avatarUrl` back on save like /me.",
 };
-
-/**
- * Still inlining today. This list may only SHRINK: convert a file, then
- * delete its line. Never add one.
- */
-const NOT_YET_CONVERTED = new Set([
-  "src/app/api/v1/orgs/[orgId]/activity/route.ts",
-  "src/app/api/v1/orgs/[orgId]/chat/channels/[channelId]/members/route.ts",
-  "src/app/api/v1/orgs/[orgId]/chat/channels/[channelId]/route.ts",
-  "src/app/api/v1/orgs/[orgId]/chat/channels/route.ts",
-  "src/app/api/v1/orgs/[orgId]/export/json/route.ts",
-  "src/app/api/v1/orgs/[orgId]/members/[memberId]/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/deliverables/[deliverableId]/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/deliverables/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/intervals/[intervalId]/capacity/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/members/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/pm-comments/route.ts",
-  "src/app/api/v1/orgs/[orgId]/projects/[projectId]/route.ts",
-  "src/app/api/v1/orgs/[orgId]/route.ts",
-  "src/lib/cache/queries.ts",
-  "src/lib/files/uploader.ts",
-  "src/lib/members/add-member.server.ts",
-]);
 
 /** The helpers that swap a stored avatar for a URL (src/lib/users/). */
 const CONVERTERS = new Set(["avatarSrc", "avatarSrcs", "avatarSrcsForPages"]);
@@ -123,17 +111,12 @@ describe("avatar selects go through avatarSrc", () => {
   const inlining = scanned.filter((s) => s.selects && !s.converts).map((s) => s.f);
 
   it("no new file inlines avatar bytes", () => {
-    const unexpected = inlining.filter((f) => !(f in PERMANENT) && !NOT_YET_CONVERTED.has(f));
+    const unexpected = inlining.filter((f) => !(f in PERMANENT));
     expect(
       unexpected,
       "This file selects `avatarUrl` and returns it as stored. Pass it through " +
         "`avatarSrcs()` from src/lib/users/ (`avatarSrcsForPages()` on a server page).",
     ).toEqual([]);
-  });
-
-  it("the not-yet-converted list only shrinks: drop a file once it is converted", () => {
-    const stale = [...NOT_YET_CONVERTED].filter((f) => !inlining.includes(f));
-    expect(stale).toEqual([]);
   });
 
   it("has no stale permanent exception", () => {

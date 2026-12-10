@@ -8,16 +8,25 @@ import { requireProjectRead, requireProjectVisible } from "@/lib/rbac/require-pr
 import { Permission } from "@/lib/rbac/permissions";
 import { success, handleApiError, readJsonBody } from "@/lib/api-helpers";
 import { memberDisclosure, type MemberDisclosure } from "@/lib/members/scoped-roster.server";
+import type { AuthContext } from "@/lib/rbac/check";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 type RouteParams = { params: Promise<{ orgId: string; projectId: string; intervalId: string }> };
 
 type CapacityRow = { userId: string; user: { id: string; displayName: string; email: string; avatarUrl: string | null } };
 
-/** Each row's person only inside the caller's roster ceiling, with an email only for members:read. */
-function disclose<T extends CapacityRow>(rows: T[], people: MemberDisclosure) {
-  return rows
-    .filter((r) => people.inRoster(r.userId))
-    .map(({ user: { email, ...user }, ...row }) => ({ ...row, user: people.emails ? { ...user, email } : user }));
+/**
+ * Each row's person only inside the caller's roster ceiling, with an email only
+ * for members:read, and the stored `data:` avatar swapped for a URL the browser
+ * fetches once, where this caller can fetch it.
+ */
+async function disclose<T extends CapacityRow>(ctx: AuthContext, orgId: string, rows: T[], people: MemberDisclosure) {
+  const shown = rows.filter((r) => people.inRoster(r.userId));
+  const avatars = await avatarSrcs(ctx, orgId, shown.map((r) => r.user), { roster: people.roster });
+  return shown.map(({ user, ...row }) => {
+    const { email, ...rest } = withAvatar(user, avatars);
+    return { ...row, user: people.emails ? { ...rest, email } : rest };
+  });
 }
 
 export async function GET(_request: NextRequest, { params }: RouteParams) {
@@ -40,7 +49,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       orderBy: { user: { displayName: "asc" } },
     });
 
-    return success(disclose(capacities, await memberDisclosure(ctx)));
+    return success(await disclose(ctx, orgId, capacities, await memberDisclosure(ctx)));
   } catch (e) {
     return handleApiError(e);
   }
@@ -99,7 +108,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       orderBy: { user: { displayName: "asc" } },
     });
 
-    return success(disclose(updated, await memberDisclosure(ctx)));
+    return success(await disclose(ctx, orgId, updated, await memberDisclosure(ctx)));
   } catch (e) {
     return handleApiError(e);
   }

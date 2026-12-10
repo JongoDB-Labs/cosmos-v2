@@ -32,7 +32,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const route = await loadFeedbackRoute(orgId, feedbackId);
     if (route instanceof Response) return route;
     const filter = filterSchema.parse(request.nextUrl.searchParams.get("visibility") ?? "all");
-    return success(await listFeedbackComments(orgId, feedbackId, route.viewer, filter));
+    return success(await listFeedbackComments(route.ctx, orgId, feedbackId, route.viewer, filter));
   } catch (e) {
     return handleApiError(e);
   }
@@ -154,7 +154,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       createdById: ctx.userId,
     }).catch(() => {});
 
-    return created(await feedbackCommentDto(comment, viewer));
+    return created(await feedbackCommentDto(ctx, orgId, comment, viewer));
   } catch (e) {
     return handleApiError(e);
   }

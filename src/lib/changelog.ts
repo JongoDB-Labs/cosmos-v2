@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.573.2",
+    date: "2026-12-10",
+    title: "People, activity, chat and files load faster",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "People lists, activity, chat, files, sprint capacity, project cards and the Team page no longer carry a copy of each person's profile picture. Pictures load once and are reused, so these pages load faster.",
+      },
+      {
+        kind: "improvement",
+        text: "For API users: `avatarUrl` and `authorAvatarUrl` across the rest of `/api/v1` (members, projects, sprint capacity, activity, project comments, deliverables, documents and their comments and shares, attachments, feedback comments, chat) now follow the rule from 2.565.1: `null`, an absolute URL, or a path to resolve against your Cosmos origin and fetch with the `read` scope (send Cosmos credentials only there). A `data:` image can still appear for unsupported formats, for people outside your key's reach, for keys without `read`, or if looking up the path fails. `/me` and the org JSON export keep the picture itself.",
+      },
+    ],
+  },
+  {
     version: "2.573.1",
     date: "2026-12-10",
     title: "Work items and the Issues list load faster",

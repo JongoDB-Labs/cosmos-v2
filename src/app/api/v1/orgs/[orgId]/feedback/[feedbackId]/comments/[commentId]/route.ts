@@ -111,7 +111,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           createdById: after.authorId,
         }).catch(() => {});
       }
-      return success(await feedbackCommentDto(after, viewer));
+      return success(await feedbackCommentDto(ctx, orgId, after, viewer));
     }
 
     if (existing.authorId !== ctx.userId || (existing.kind !== "COMMENT" && existing.kind !== "OFFICIAL")) {
@@ -122,7 +122,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
     const { content } = editSchema.parse(body);
     if (content === existing.content) {
-      return success(await feedbackCommentDto({ ...(await reload(commentId)) }, viewer));
+      return success(await feedbackCommentDto(ctx, orgId, { ...(await reload(commentId)) }, viewer));
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -163,7 +163,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       createdById: ctx.userId,
     }).catch(() => {});
 
-    return success(await feedbackCommentDto(updated, viewer));
+    return success(await feedbackCommentDto(ctx, orgId, updated, viewer));
   } catch (e) {
     return handleApiError(e);
   }

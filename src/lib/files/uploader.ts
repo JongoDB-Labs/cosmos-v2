@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db/client";
+import type { AuthContext } from "@/lib/rbac/check";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 /**
  * Who uploaded a file, resolved for display.
@@ -26,15 +28,24 @@ export const FORMER_MEMBER: Omit<Uploader, "id"> = {
 /**
  * One batched lookup for every uploader on a page, mirroring how the activity feed
  * hydrates its actors. Never N+1: callers pass the whole page.
+ *
+ * Avatars are stored as `data:` URIs; each person's is swapped for a URL to the
+ * avatar endpoint where this caller can fetch it (`avatarSrcs`), so a page of
+ * files does not carry the same picture once per row.
  */
-export async function uploadersByIds(ids: readonly string[]): Promise<Map<string, Uploader>> {
+export async function uploadersByIds(
+  ctx: AuthContext,
+  orgId: string,
+  ids: readonly string[],
+): Promise<Map<string, Uploader>> {
   const unique = [...new Set(ids)].filter(Boolean);
   if (unique.length === 0) return new Map();
   const users = await prisma.user.findMany({
     where: { id: { in: unique } },
     select: { id: true, displayName: true, avatarUrl: true },
   });
-  return new Map(users.map((u) => [u.id, u]));
+  const avatars = await avatarSrcs(ctx, orgId, users);
+  return new Map(users.map((u) => [u.id, withAvatar(u, avatars)]));
 }
 
 /**
@@ -46,9 +57,11 @@ export async function uploadersByIds(ids: readonly string[]): Promise<Map<string
  * the activity feed already has.
  */
 export async function withUploaders<T extends { uploadedById: string }>(
+  ctx: AuthContext,
+  orgId: string,
   docs: readonly T[],
 ): Promise<Array<Omit<T, "uploadedById"> & { uploadedBy: Uploader }>> {
-  const byId = await uploadersByIds(docs.map((d) => d.uploadedById));
+  const byId = await uploadersByIds(ctx, orgId, docs.map((d) => d.uploadedById));
   return docs.map((d) => {
     const { uploadedById, ...rest } = d;
     return {

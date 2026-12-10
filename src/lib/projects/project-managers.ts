@@ -26,7 +26,7 @@ export interface ProjectManager {
 
 export interface ManagerRow {
   projectId: string;
-  orgMember: { user: { displayName: string; avatarUrl: string | null } };
+  orgMember: { userId: string; user: { displayName: string; avatarUrl: string | null } };
 }
 
 /**
@@ -36,15 +36,23 @@ export interface ManagerRow {
  * is folded into the "+N", so leaving it to the database means the card can
  * change without the project changing. `localeCompare` so non-ASCII names sort
  * the way a reader expects rather than by code point.
+ *
+ * `avatars` maps a user id to the avatar endpoint URL (`avatarSrcsForPages`);
+ * a manager missing from it keeps the stored value. `ProjectManager` has no
+ * user-id field; the id appears only inside the avatar URL, which already names
+ * it (`/users/{userId}/avatar`), as it does on every members list.
  */
-export function managersByProject(rows: ManagerRow[]): Map<string, ProjectManager[]> {
+export function managersByProject(
+  rows: ManagerRow[],
+  avatars: ReadonlyMap<string, string>,
+): Map<string, ProjectManager[]> {
   const byProject = new Map<string, ProjectManager[]>();
 
   for (const row of rows) {
     const list = byProject.get(row.projectId) ?? [];
     list.push({
       displayName: row.orgMember.user.displayName,
-      avatarUrl: row.orgMember.user.avatarUrl,
+      avatarUrl: avatars.get(row.orgMember.userId) ?? row.orgMember.user.avatarUrl,
     });
     byProject.set(row.projectId, list);
   }

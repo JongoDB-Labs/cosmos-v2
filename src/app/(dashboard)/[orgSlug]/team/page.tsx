@@ -12,6 +12,7 @@ import {
 } from "@/lib/rbac/permissions";
 import { requireSystemAdmin } from "@/lib/internal/require-system-admin";
 import { currentWorkRoleRefusal, grantableOrgRoles } from "@/lib/rbac/grant-ceiling";
+import { avatarSrcsForPages, withAvatar } from "@/lib/users/avatar-srcs.server";
 import { TeamTable } from "./team-table";
 import { InviteMemberButton } from "./invite-member-button";
 import { AccountRequestQueue } from "./account-request-queue";
@@ -51,7 +52,12 @@ async function TeamPageContent({ params }: PageParams) {
   const [members, invitations, workRoles, memberWorkRoles] = await Promise.all([
     prisma.orgMember.findMany({
       where: { orgId: ctx.orgId },
-      include: { user: true },
+      select: {
+        id: true,
+        role: true,
+        joinedAt: true,
+        user: { select: { id: true, displayName: true, email: true, avatarUrl: true } },
+      },
       orderBy: { joinedAt: "asc" },
     }),
     canInvite
@@ -76,6 +82,10 @@ async function TeamPageContent({ params }: PageParams) {
       : [],
   ]);
 
+  // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+  // A server page, read only by a signed-in browser: no API key to narrow by.
+  const avatars = await avatarSrcsForPages(ctx.orgId, members.map((m) => m.user));
+
   const workRolesByMember = new Map<string, { id: string; name: string }[]>();
   for (const assignment of memberWorkRoles) {
     const list = workRolesByMember.get(assignment.orgMemberId) ?? [];
@@ -94,7 +104,7 @@ async function TeamPageContent({ params }: PageParams) {
       email: m.user.email,
       role: m.role,
       joined: m.joinedAt.toISOString(),
-      avatarUrl: m.user.avatarUrl,
+      avatarUrl: withAvatar(m.user, avatars).avatarUrl,
       workRoles: workRolesByMember.get(m.id) ?? [],
     })),
     ...invitations.map((i) => ({

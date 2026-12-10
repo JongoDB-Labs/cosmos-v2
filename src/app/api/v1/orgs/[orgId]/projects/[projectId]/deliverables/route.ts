@@ -12,15 +12,9 @@ import { logPmActivity } from "@/lib/pm/activity-log";
 import { classificationOmit } from "@/lib/compliance/classification";
 import { assertOrgMember } from "@/lib/rbac/assert-org-member";
 import { assertDeliverableLinks } from "@/lib/pm/deliverable-scope";
+import { deliverableInclude, withOwnerAvatars } from "@/lib/pm/deliverable-owner.server";
 
 type RouteParams = { params: Promise<{ orgId: string; projectId: string }> };
-
-const deliverableInclude = {
-  ownerUser: { select: { id: true, displayName: true, avatarUrl: true } },
-  // The tracker renders the sprint's NAME; `intervalId` alone would put a uuid
-  // on the screen. Mirrors the Schedule tab's milestone → PI include.
-  interval: { select: { id: true, number: true, name: true } },
-};
 
 export async function GET(_request: NextRequest, { params }: RouteParams) {
   try {
@@ -40,7 +34,8 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       omit: classificationOmit(org.tenantClass),
       orderBy: [{ baselineDue: "asc" }, { createdAt: "desc" }],
     });
-    return success(deliverables);
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    return success(await withOwnerAvatars(ctx, orgId, deliverables));
   } catch (e) {
     return handleApiError(e);
   }
@@ -141,7 +136,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       action: "created",
     });
 
-    return success(created);
+    const [echo] = await withOwnerAvatars(ctx, orgId, [created]);
+    return success(echo);
   } catch (e) {
     return handleApiError(e);
   }

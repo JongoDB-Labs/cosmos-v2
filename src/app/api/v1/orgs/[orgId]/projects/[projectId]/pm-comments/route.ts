@@ -12,6 +12,7 @@ import { parseMentions } from "@/lib/chat/mentions";
 import { resolvePmSubject, isPmSubjectType } from "@/lib/pm/subjects";
 import { logPmActivity } from "@/lib/pm/activity-log";
 import { Permission } from "@/lib/rbac/permissions";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 type RouteParams = { params: Promise<{ orgId: string; projectId: string }> };
 
@@ -45,7 +46,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           select: { id: true, displayName: true, avatarUrl: true },
         })
       : [];
-    const authorById = new Map(authors.map((u) => [u.id, u]));
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    const avatars = await avatarSrcs(ctx, orgId, authors);
+    const authorById = new Map(authors.map((u) => [u.id, withAvatar(u, avatars)]));
     const isManager = await canManageProject(ctx, projectId, Permission.ITEM_DELETE);
 
     return success(
