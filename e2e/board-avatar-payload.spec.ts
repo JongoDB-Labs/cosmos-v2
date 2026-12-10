@@ -2,6 +2,7 @@ import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { test, expect } from "./fixtures/auth";
 import { noisePngDataUri } from "../src/lib/users/__tests__/noise-png";
+import { resetQueryLanguage, setQueryLanguage } from "./fixtures/work-items-query";
 
 /**
  * Slow initial board load: the board's work-items list inlined every
@@ -118,9 +119,17 @@ test.describe("board load — assignee avatars are not inlined", () => {
 });
 
 test.describe("Issues list — assignee avatars are not inlined", () => {
+  // The query language is a per-org switch that other Issues specs turn off
+  // when they finish (one worker, shared test-org). Turn it on here so the
+  // page sends `cql=`, and leave it off afterwards like those specs do.
+  test.afterAll(async ({ browser }) => {
+    await resetQueryLanguage(browser);
+  });
+
   test("the search response carries a URL and the row avatar still renders", async ({ page, signInAs }) => {
     test.setTimeout(120_000);
     await signInAs(EMAIL);
+    await setQueryLanguage(page.request, true);
 
     // Every item in this project is assigned to the seeded person.
     const cql = `project = ${KEY}`;
