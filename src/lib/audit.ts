@@ -52,6 +52,32 @@ const isRecord = (v: unknown): v is Record<string, Prisma.InputJsonValue> =>
  *  rolls back with it. */
 export type AuditWriter = Pick<Prisma.TransactionClient, "auditLog">;
 
+/**
+ * Many audit rows in one insert, for an action that changes many things at
+ * once (a batch commit), all in one org. The caller's attribution is resolved once. Every
+ * audit insert takes the audit chain's instance-wide lock until its
+ * transaction ends, so a caller inside a long transaction writes these last.
+ */
+export async function logAuditMany(entries: readonly AuditEntry[], db: AuditWriter = prisma) {
+  if (entries.length === 0) return;
+  const orgId = entries[0].orgId;
+  if (entries.some((e) => e.orgId !== orgId)) throw new Error("logAuditMany: every entry must be in the same org");
+  const auth = await requestAuth(orgId);
+  await db.auditLog.createMany({
+    data: entries.map((entry) => ({
+      orgId: entry.orgId,
+      userId: entry.userId ?? null,
+      action: entry.action,
+      entity: entry.entity,
+      entityId: entry.entityId ?? null,
+      metadata: entry.metadata === undefined || isRecord(entry.metadata)
+        ? { ...auth, ...(entry.metadata ?? {}) }
+        : entry.metadata,
+      ipAddress: entry.ipAddress ?? null,
+    })),
+  });
+}
+
 export async function logAudit(entry: AuditEntry, db: AuditWriter = prisma) {
   const auth = await requestAuth(entry.orgId);
   // Recorded beside the caller's own metadata, which wins on a clash; a

@@ -102,6 +102,42 @@ export async function setLabelsForMany(
 }
 
 /**
+ * Give each of many NEW items its own label set, in a fixed number of
+ * statements whatever the count: one catalogue resolve, one join-row insert,
+ * one mirror rebuild (which records each item's tags event, as the per-item
+ * helpers do). For items just created, which have no labels yet, so it only
+ * adds. A batch commit creates up to 250 items with up to 250 different tag
+ * sets inside the project's ticket lock, where a write per set was half the
+ * time the lock was held.
+ */
+export async function addLabelsToNewItems(
+  db: Db,
+  orgId: string,
+  assignments: readonly { workItemId: string; names: readonly string[] }[],
+  meta: WriteMetaOrCaller,
+): Promise<void> {
+  const tagged = assignments.filter((a) => normalizeLabelNames(a.names).length > 0);
+  if (tagged.length === 0) return;
+  const labels = await resolveLabels(db, orgId, tagged.flatMap((a) => a.names));
+  const idByFold = new Map(labels.map((l) => [l.name.toLowerCase(), l.id]));
+  const items: string[] = [];
+  const labelIds: string[] = [];
+  for (const a of tagged) {
+    for (const name of normalizeLabelNames(a.names)) {
+      items.push(a.workItemId);
+      labelIds.push(idByFold.get(name.toLowerCase())!);
+    }
+  }
+  await db.$executeRaw`
+    INSERT INTO work_item_labels (org_id, work_item_id, label_id)
+    SELECT ${orgId}::uuid, i, l
+    FROM unnest(${items}::uuid[], ${labelIds}::uuid[]) AS t(i, l)
+    ON CONFLICT (work_item_id, label_id) DO NOTHING
+  `;
+  await recomputeTagMirror(db, tagged.map((a) => a.workItemId), meta);
+}
+
+/**
  * Rebuild the `tags` mirror for the given items from their join rows.
  *
  * Needed by the org-wide operations, where the label changes but the

@@ -143,6 +143,9 @@ const VIA: Record<string, string> = {
   createObjectiveDependency: "src/lib/okr/dependencies.server.ts",
   // POST /meetings and create_meeting: the attendees are held to the org there.
   createSyncMeeting: "src/lib/meetings/create-meeting.server.ts",
+  // Plans of many work items: the PI is held to the project on every save.
+  createBatch: "src/lib/work-items/batch/drafts.server.ts",
+  saveBatch: "src/lib/work-items/batch/drafts.server.ts",
 };
 
 const READ = "a read: it filters a query run within the caller's own visibility, and stores nothing";
@@ -154,10 +157,29 @@ const INVOICE_TAG =
   "createInvoice refuses a re-billed line; updateInvoice keeps one only if this invoice already has it (reconcileReimbursableLines)";
 
 /**
+ * A draft plan's rows. Stored as typed, inside the draft only, so a half-made
+ * plan can be kept: no work item exists until the commit, which checks every
+ * id against this project (validateBatch, on refs loaded by orgId and
+ * projectId) and refuses the batch on any that doesn't resolve. Nothing is
+ * ever read by a stored id without orgId and projectId.
+ */
+const DRAFT_ROW = "a draft row's value, kept in the draft only; validateBatch checks it against this project's rows at every read and the commit refuses it if it doesn't resolve";
+const BATCH_ROW_FIELDS: Record<string, string> = {
+  assigneeIds: DRAFT_ROW,
+  intervalId: DRAFT_ROW,
+  itemId: DRAFT_ROW,
+  teamId: DRAFT_ROW,
+  workItemTypeId: DRAFT_ROW,
+  tempId: "not a row: the client's own key for a row inside the plan",
+};
+
+/**
  * Pairs checked some other way than one the scan recognises, and pairs that
  * are not a reference to a row at all. Each says which.
  */
 const INLINE: Record<string, Record<string, string>> = {
+  [`${API}projects/[projectId]/work-item-batches/route.ts`]: BATCH_ROW_FIELDS,
+  [`${API}projects/[projectId]/work-item-batches/[batchId]/route.ts`]: BATCH_ROW_FIELDS,
   "src/app/api/admin/auth-providers/route.ts": { clientId: "an OAuth app's client id at the identity provider, not a row" },
   [`${API}agent-policy/route.ts`]: {
     allowedProjectIds: "an allowlist that only narrows what the assistant may touch: an id that isn't the org's own project matches nothing",
