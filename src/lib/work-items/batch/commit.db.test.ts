@@ -435,3 +435,65 @@ describe("createWorkItemRows", () => {
     expect(await prisma.domainEvent.count({ where: { subjectId: { in: ok }, type: "work_item.created", source: "IMPORT" } })).toBe(2);
   });
 });
+
+describe("review fixes", () => {
+  it("tags whose lower case differs between JavaScript and Postgres still commit, with the tag on the item", async () => {
+    const { projectId, sprintId } = await freshProject("unicode-tags");
+    // JavaScript lowers these differently from Postgres' lower() (final sigma, dotted I).
+    const d = await draft(projectId, [{ ...tree(sprintId)[0], tags: ["ΟΔΟΣ", "İstanbul"] }]);
+    const out = await commitOf(d);
+    const item = await prisma.workItem.findUniqueOrThrow({ where: { id: out.result.e.id } });
+    expect(item.tags.sort()).toEqual(["ΟΔΟΣ", "İstanbul"].sort());
+    expect(await prisma.workItemLabel.count({ where: { workItemId: item.id } })).toBe(2);
+  });
+
+  it("a parent in this project the caller can't read is an error, and the commit is refused", async () => {
+    const { projectId, sprintId } = await freshProject("unreadable-parent");
+    const parent = await commitOf(await draft(projectId, [tree(sprintId)[0]]));
+    const who = w.people[2];
+    await prisma.orgMember.updateMany({
+      where: { orgId: w.orgId, userId: who },
+      data: { abacRules: { rules: [{ effect: "deny", actions: ["ITEM_READ"], conditions: [{ attr: "projectId", op: "eq", value: projectId }] }] } },
+    });
+    try {
+      const whoCtx = (await loadMemberAuthContext(w.orgId, who))!;
+      const d = await draft(projectId, [
+        { tempId: "x", workItemTypeId: w.types.feature, title: "Under unreadable", parent: { itemId: parent.result.e.id }, intervalId: sprintId },
+      ], null, whoCtx);
+      expect(d.detail.findings.map((f) => f.code)).toContain("parent_not_found");
+      expect(d.detail.refs.parents).toEqual([]);
+      expect((await refusal(commitOf(d, whoCtx))).status).toBe(422);
+      expect(await itemsIn(projectId)).toBe(1);
+    } finally {
+      await prisma.orgMember.updateMany({ where: { orgId: w.orgId, userId: who }, data: { abacRules: { rules: [] } } });
+    }
+  });
+
+  it("without project read access, the draft lists no teams or people", async () => {
+    const { projectId, sprintId } = await freshProject("no-project-read");
+    await prisma.team.create({ data: { orgId: w.orgId, projectId, name: "Hidden team" } });
+    const om = await prisma.orgMember.findFirstOrThrow({ where: { orgId: w.orgId, userId: w.people[0] } });
+    await prisma.projectMember.create({ data: { projectId, orgMemberId: om.id } });
+    const who = w.people[1];
+    await prisma.orgMember.updateMany({
+      where: { orgId: w.orgId, userId: who },
+      data: { abacRules: { rules: [{ effect: "deny", actions: ["PROJECT_READ"], conditions: [{ attr: "projectId", op: "eq", value: projectId }] }] } },
+    });
+    try {
+      // With access, both are listed.
+      const mine = await draft(projectId, tree(sprintId));
+      expect(mine.detail.refs.projectAccess).toBe(true);
+      expect(mine.detail.refs.teams.map((t) => t.name)).toEqual(["Hidden team"]);
+      expect(mine.detail.refs.people.length).toBeGreaterThan(0);
+
+      const whoCtx = (await loadMemberAuthContext(w.orgId, who))!;
+      const d = await draft(projectId, tree(sprintId), null, whoCtx);
+      expect(d.detail.refs.projectAccess).toBe(false);
+      expect(d.detail.refs.teams).toEqual([]);
+      expect(d.detail.refs.people).toEqual([]);
+      expect(JSON.stringify(d.detail)).not.toContain("Hidden team");
+    } finally {
+      await prisma.orgMember.updateMany({ where: { orgId: w.orgId, userId: who }, data: { abacRules: { rules: [] } } });
+    }
+  });
+});

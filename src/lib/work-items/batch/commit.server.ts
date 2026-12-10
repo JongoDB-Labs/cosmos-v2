@@ -3,8 +3,16 @@
  * (all or nothing), safe to call twice.
  *
  * Order matters for the locks other requests wait on:
- *  - Every check runs before the transaction, and again inside it on the
- *    locked batch row, before the project's ticket lock is taken.
+ *  - Before the transaction: the request gate (browser only, project
+ *    visible, ITEM_CREATE), the ITEM_CREATE policy check once per assignee,
+ *    which existing parents the caller can read (CQL scope), and the full
+ *    checks with the review hash.
+ *  - Inside it, on the locked batch row and before the project's ticket lock:
+ *    the status and revision, the refs reloaded and the full checks and hash
+ *    again (existing parents limited to those found readable before), and the
+ *    assignees' org membership. The permission and readability checks are NOT
+ *    repeated there: access changed during those few seconds is treated like
+ *    access changed just after the commit, as single create and bulk edit do.
  *  - The ticket lock is held from the allocation to the commit. Labels are
  *    resolved once, right after it, in sorted order.
  *  - The audit rows go last, in one insert: the audit chain's lock is

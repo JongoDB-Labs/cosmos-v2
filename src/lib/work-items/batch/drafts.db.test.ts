@@ -191,3 +191,25 @@ describe("purge and cascade", () => {
     await t.cleanup();
   });
 });
+
+describe("save rate limit", () => {
+  it("over 60 saves a minute: a 429 in the problem format, with Retry-After", async () => {
+    const t = await makeBatchWorld({ people: 0, tag: "rl" });
+    try {
+      h.ctx = await loadMemberAuthContext(t.orgId, t.owner);
+      const params = { params: Promise.resolve({ orgId: t.orgId, projectId: t.projectId }) };
+      let limited: Response | null = null;
+      for (let i = 0; i < 70 && !limited; i++) {
+        const r = await createRoute(json("POST", { rows: [] }), params);
+        if (r.status === 429) limited = r;
+      }
+      expect(limited).not.toBeNull();
+      expect(limited!.headers.get("content-type")).toContain("application/problem+json");
+      expect(limited!.headers.get("retry-after")).toMatch(/^\d+$/);
+      expect(await limited!.json()).toMatchObject({ status: 429, code: "rate_limited" });
+    } finally {
+      h.ctx = owner;
+      await t.cleanup();
+    }
+  });
+});

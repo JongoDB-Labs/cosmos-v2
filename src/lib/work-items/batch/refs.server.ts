@@ -29,6 +29,8 @@ export interface BatchRefsView {
   people: { userId: string; displayName: string; teamIds: string[] }[];
   intervals: { id: string; name: string; kind: string; parentId: string | null; status: string; startDate: string; endDate: string }[];
   sprintAccess: boolean;
+  /** False without PROJECT_READ: no teams or people are listed. */
+  projectAccess: boolean;
   parents: { id: string; ticketNumber: number; title: string; workItemTypeId: string }[];
 }
 
@@ -90,6 +92,10 @@ export async function loadBatchRefs(
   const tagFolds = [...new Set(rows.flatMap((r) => cleanTags(r.tags).map(tagFold)))];
   const parentIds = args.readableParentIds ?? (await readableParents(ctx, projectId, rows));
   const sprintAccess = await canReadInProject(ctx, projectId, "SPRINT_READ");
+  // Teams and people keep their own read gate, as the teams and members lists
+  // do: without PROJECT_READ none are offered, and a row naming one can't be
+  // completed by this caller.
+  const projectAccess = await canReadInProject(ctx, projectId, "PROJECT_READ");
 
   const [types, extraTypes, teams, projectMembers, orgMembers, intervals, intervalCount, labels, parents] = await Promise.all([
     db.workItemType.findMany({
@@ -105,7 +111,7 @@ export async function loadBatchRefs(
           select: { id: true, key: true, name: true, defaultParentTypeKey: true },
         })
       : Promise.resolve([]),
-    db.team.findMany({
+    !projectAccess ? Promise.resolve([]) : db.team.findMany({
       where: { projectId, orgId },
       select: {
         id: true,
@@ -118,7 +124,7 @@ export async function loadBatchRefs(
       },
       orderBy: { name: "asc" },
     }),
-    db.projectMember.findMany({
+    !projectAccess ? Promise.resolve([]) : db.projectMember.findMany({
       where: { projectId, orgMember: { removedAt: null, orgId } },
       select: { orgMember: { select: { userId: true, user: { select: { displayName: true } } } }, teamMembers: { select: { teamId: true } } },
     }),
@@ -203,6 +209,7 @@ export async function loadBatchRefs(
       endDate: i.endDate.toISOString(),
     })),
     sprintAccess,
+    projectAccess,
     parents,
   };
 

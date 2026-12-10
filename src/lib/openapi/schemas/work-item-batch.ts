@@ -28,15 +28,25 @@ export const BATCH_HOURS_MAX = 10_000;
 /** A calendar day, as the date pickers hold it. Stored as UTC midnight. */
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-31");
 
+/**
+ * A row's own key in the plan: letters, digits, "-" and "_". Never a name an
+ * object has by default ("__proto__", "constructor"), since ids key maps.
+ */
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const TempId = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{1,64}$/, "Use letters, digits, - and _ only")
+  .refine((v) => !RESERVED_KEYS.has(v), "That id is reserved. Use another.");
+
 const ParentRef = z.union([
-  z.object({ tempId: z.string().min(1).max(64) }).strict(),
+  z.object({ tempId: TempId }).strict(),
   z.object({ itemId: Uuid }).strict(),
 ]);
 
 export const BatchRowDraft = z
   .object({
     /** Made by the client; unique in the batch. Rows name their parent by it. */
-    tempId: z.string().min(1).max(64),
+    tempId: TempId,
     /** Wins over `typeName` when both are given. */
     workItemTypeId: Uuid.optional(),
     /** A type by name or key, resolved on save when exactly one type matches. */
@@ -121,6 +131,8 @@ export const BatchRefsView = z.object({
     }),
   ),
   sprintAccess: z.boolean(),
+  /** Without project read access, `teams` and `people` are empty. */
+  projectAccess: z.boolean(),
   /** Existing parents the rows name, readable by the caller. */
   parents: z.array(z.object({ id: Uuid, ticketNumber: z.number().int(), title: z.string(), workItemTypeId: Uuid })),
 });

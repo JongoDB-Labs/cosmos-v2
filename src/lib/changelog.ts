@@ -54,8 +54,8 @@ const RELEASES: Release[] = [
     title: "Groundwork for planning many work items at once",
     highlights: [
       {
-        kind: "feature",
-        text: "Groundwork for planning many work items at once.",
+        kind: "improvement",
+        text: "Behind the scenes: groundwork for planning many work items at once. Nothing changes on screen yet.",
       },
     ],
   },

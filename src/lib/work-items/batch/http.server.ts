@@ -1,8 +1,8 @@
 /**
  * Request limits shared by the batch routes.
  */
-import { ProblemError } from "@/lib/openapi/problem";
-import { checkRateLimit } from "@/lib/rate-limit/guard";
+import { problem, ProblemError } from "@/lib/openapi/problem";
+import { getRateLimitKey, rateLimit } from "@/lib/rate-limit/bucket";
 
 /** A full plan of 250 rows fits well inside this. */
 export const BATCH_MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -19,7 +19,15 @@ export function refuseLargeBody(request: Request): void {
   }
 }
 
-/** Saves (create, save): 60 a minute per person, per app process. */
+/**
+ * Saves (create, save): 60 a minute per person, per app process. Over it: a
+ * 429 in the standard problem format, with Retry-After.
+ */
 export function saveRateLimit(request: Request, userId: string) {
-  return checkRateLimit(request, "work-item-batch.save", userId, { capacity: 60, refillPerSecond: 1 });
+  const result = rateLimit(getRateLimitKey(request, "work-item-batch.save", userId), { capacity: 60, refillPerSecond: 1 });
+  if (result.allowed) return null;
+  return problem(429, "rate_limited", "Too many saves. Wait a moment and try again.", {
+    request,
+    headers: { "Retry-After": String(result.retryAfter) },
+  });
 }

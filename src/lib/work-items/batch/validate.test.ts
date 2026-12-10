@@ -296,3 +296,14 @@ describe("reviewHash", () => {
     expect(reviewHash(3, run(rows, { initialStatus: { [T.epic.id]: "todo" } }))).not.toBe(base);
   });
 });
+
+describe("BatchRowDraft ids", () => {
+  it("refuses a tempId an object has by default, or with other characters", async () => {
+    const { BatchRowDraft } = await import("@/lib/openapi/schemas/work-item-batch");
+    for (const tempId of ["__proto__", "constructor", "prototype", "a b", ""]) {
+      expect(BatchRowDraft.safeParse({ tempId }).success).toBe(false);
+      expect(BatchRowDraft.safeParse({ tempId: "ok", parent: { tempId } }).success).toBe(false);
+    }
+    expect(BatchRowDraft.safeParse({ tempId: "row-1_a" }).success).toBe(true);
+  });
+});

@@ -118,20 +118,26 @@ export async function addLabelsToNewItems(
 ): Promise<void> {
   const tagged = assignments.filter((a) => normalizeLabelNames(a.names).length > 0);
   if (tagged.length === 0) return;
-  const labels = await resolveLabels(db, orgId, tagged.flatMap((a) => a.names));
-  const idByFold = new Map(labels.map((l) => [l.name.toLowerCase(), l.id]));
+  // Creates the labels that don't exist yet (unique on the database's lower(name)).
+  await resolveLabels(db, orgId, tagged.flatMap((a) => a.names));
   const items: string[] = [];
-  const labelIds: string[] = [];
+  const names: string[] = [];
   for (const a of tagged) {
     for (const name of normalizeLabelNames(a.names)) {
       items.push(a.workItemId);
-      labelIds.push(idByFold.get(name.toLowerCase())!);
+      names.push(name);
     }
   }
+  // Matched in the database, with its own lower(): JavaScript's toLowerCase
+  // and Postgres' lower() disagree on some letters ("ΟΔΟΣ", "İstanbul"), and a
+  // name matched in JavaScript could find no label and insert none. A name no
+  // label matches is left off, as setWorkItemLabels does; nothing is ever
+  // inserted without a label.
   await db.$executeRaw`
     INSERT INTO work_item_labels (org_id, work_item_id, label_id)
-    SELECT ${orgId}::uuid, i, l
-    FROM unnest(${items}::uuid[], ${labelIds}::uuid[]) AS t(i, l)
+    SELECT DISTINCT ${orgId}::uuid, t.i, l.id
+    FROM unnest(${items}::uuid[], ${names}::text[]) AS t(i, n)
+    JOIN labels l ON l.org_id = ${orgId}::uuid AND lower(l.name) = lower(t.n)
     ON CONFLICT (work_item_id, label_id) DO NOTHING
   `;
   await recomputeTagMirror(db, tagged.map((a) => a.workItemId), meta);
