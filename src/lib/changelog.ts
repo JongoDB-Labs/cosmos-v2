@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.573.0",
+    date: "2026-12-09",
+    title: "Command palette finds Labels, Reports, Past timesheets and Time off",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Press Ctrl+K (⌘K) and type the page's name to jump to Labels, Analytics reports, Past timesheets or Time off. They show only for people allowed to open them.",
+      },
+    ],
+  },
+  {
     version: "2.572.0",
     date: "2026-12-08",
     title: "Confirm or cancel many of the assistant's proposals with a button",
