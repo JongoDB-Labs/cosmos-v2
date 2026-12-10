@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.574.0",
+    date: "2026-12-10",
+    title: "Groundwork for planning many work items at once",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Behind the scenes: groundwork for planning many work items at once. Nothing changes on screen yet.",
+      },
+    ],
+  },
+  {
     version: "2.573.2",
     date: "2026-12-10",
     title: "People, activity, chat and files load faster",

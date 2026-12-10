@@ -137,6 +137,61 @@ export function createWorkItemRow<T extends Prisma.WorkItemCreateArgs>(
   return write as unknown as Promise<Awaited<PlainCreate<T>>>;
 }
 
+/**
+ * Create many work item rows of one project in one statement, and their
+ * `work_item.created` events in one more: the many-row form of
+ * createWorkItemRow, for a batch commit that creates up to 250 items while it
+ * holds the project's ticket lock (one round trip per row was most of that
+ * time). Same rules as the one-row form: each row's id is chosen here unless
+ * given, and the rows the new items point at must be their own project's (one
+ * check per kind, for all rows), or the whole write rolls back. A row may name
+ * another row of the same call as its parent: the foreign keys are checked at
+ * the end of the statement. Assignee rows are the caller's to write.
+ */
+export async function createWorkItemRows(
+  db: WorkItemDb,
+  data: readonly Prisma.WorkItemCreateManyInput[],
+  meta: WriteMeta,
+): Promise<string[]> {
+  if (data.length === 0) return [];
+  const rows = data.map((d) => ({ ...d, id: d.id ?? randomUUID() }));
+  const scope = { orgId: rows[0].orgId, projectId: rows[0].projectId };
+  if (rows.some((r) => r.orgId !== scope.orgId || r.projectId !== scope.projectId)) {
+    throw new Error("createWorkItemRows: every row must be in the same org and project");
+  }
+  const ids = rows.map((r) => r.id);
+  return inTransaction(db, async (tx) => {
+    await tx.workItem.createMany({ data: rows });
+    const created = await tx.workItem.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, ticketNumber: true, columnKey: true, workItemTypeId: true, parentId: true, intervalId: true, teamId: true },
+    });
+    const foreign = await foreignRef(tx, scope, {
+      workItem: created.map((c) => c.parentId),
+      interval: created.map((c) => c.intervalId),
+      team: created.map((c) => c.teamId),
+      workItemType: created.map((c) => c.workItemTypeId),
+    });
+    if (foreign) throw new ProblemError(400, "invalid_request", refMessage(foreign, scope));
+    const byId = new Map(created.map((c) => [c.id, c]));
+    await recordEvents(
+      tx,
+      meta,
+      ids.map((id) => {
+        const c = byId.get(id)!;
+        return {
+          orgId: scope.orgId,
+          projectId: scope.projectId,
+          type: "work_item.created",
+          subjectId: id,
+          payload: { ticketNumber: c.ticketNumber, columnKey: c.columnKey, workItemTypeId: c.workItemTypeId, parentId: c.parentId },
+        };
+      }),
+    );
+    return ids;
+  });
+}
+
 type ItemSnapshot = { id: string; orgId: string; projectId: string } & Record<string, unknown>;
 
 /**

@@ -104,3 +104,5 @@ export const BillTerms = ["DUE_DATE","PAY_WHEN_PAID"] as const;
 export const SlackLinkStatus = ["LINKED","NEEDS_REVIEW","UNLINKED","NO_MATCH"] as const;
 export const EventRecurrence = ["NONE","DAILY","WEEKLY","BIWEEKLY","MONTHLY","QUARTERLY","ANNUALLY"] as const;
 export const ProjectEventVisibility = ["PROJECT","ORG"] as const;
+export const WorkItemBatchStatus = ["DRAFT","COMMITTED","DISCARDED"] as const;
+export const WorkItemBatchSource = ["WIZARD","ASSISTANT"] as const;

@@ -11,6 +11,7 @@ import { runDueSubscriptions } from "@/lib/query/subscriptions.server";
 import { runDueRoutines } from "@/lib/routines/run.server";
 import { drainTeamsOutbox, queueChannelDigests, queueDueDigests } from "@/lib/integrations/microsoft/teams-app/notify.server";
 import { drainSlackOutbox } from "@/lib/integrations/slack/notify.server";
+import { purgeStaleBatches } from "@/lib/work-items/batch/purge.server";
 
 /**
  * Every periodic job the app runs, registered on the shared runner
@@ -186,5 +187,18 @@ registerJob({
   run: async ({ signal }) => {
     const r = await drainSlackOutbox({ signal });
     return r.sent || r.retried || r.failed || r.skipped ? { ...r } : undefined;
+  },
+});
+
+// Plans of many work items: drafts and discarded plans untouched for 30 days
+// are deleted. Committed plans are kept.
+registerJob({
+  name: "work-item-batch-purge",
+  everyMs: 6 * 60 * 60_000,
+  jitterMs: 10 * 60_000,
+  timeoutMs: 5 * 60_000,
+  run: async () => {
+    const deleted = await purgeStaleBatches();
+    return deleted ? { deleted } : undefined;
   },
 });

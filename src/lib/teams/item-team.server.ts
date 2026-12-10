@@ -2,7 +2,9 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import type { TeamRoster } from "@/lib/query/env";
 
-export const TEAM_NOT_IN_PROJECT_MESSAGE = "That team isn't part of this project.";
+import { TEAM_NOT_IN_PROJECT_MESSAGE } from "./team-messages";
+
+export { TEAM_NOT_IN_PROJECT_MESSAGE };
 
 /**
  * COSMOS-204: an item's team must be one of its own project's teams. The FK

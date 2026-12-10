@@ -253,6 +253,7 @@ model Organization {
   agentPolicy            AgentPolicy?
   assistantConversations AssistantConversation[]
   assistantConfirmations AssistantConfirmation[]
+  workItemBatches        WorkItemBatch[]
   chatChannels           ChatChannel[]
   savedReports           SavedReport[]
   projectTemplates       ProjectTemplate[]
@@ -456,6 +457,7 @@ model User {
   federatedIdentities         FederatedIdentity[]
   microsoftIdentity           MicrosoftIdentity?
   assistantConfirmations      AssistantConfirmation[]
+  workItemBatches             WorkItemBatch[]
   aiSettings                  UserAiSettings?
   // Prod-parity back-relations (chat bots + chat follows/alerts).
   chatBot                     ChatBot?
@@ -1025,6 +1027,7 @@ model Project {
   @@index([orgId, status])
   @@map("projects")
   programEvents     ProgramEvent[]
+  workItemBatches   WorkItemBatch[]
   eventVisibility     ProjectEventVisibility @default(PROJECT) @map("event_visibility")
 }
 
@@ -7004,4 +7007,51 @@ model ProgramEvent {
 enum ProjectEventVisibility {
   PROJECT
   ORG
+}
+
+enum WorkItemBatchStatus {
+  DRAFT
+  COMMITTED
+  DISCARDED
+}
+
+enum WorkItemBatchSource {
+  WIZARD
+  ASSISTANT
+}
+
+/// A plan of many work items, drafted and reviewed before any of them exists.
+/// Only its creator can see, edit or commit it. Committing creates every row
+/// in one transaction (all or nothing) and records what it made in `result`,
+/// so a second commit of the same batch returns that instead of creating again.
+model WorkItemBatch {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId          String              @map("org_id") @db.Uuid
+  projectId      String              @map("project_id") @db.Uuid
+  createdById    String              @map("created_by_id") @db.Uuid
+  source         WorkItemBatchSource @default(WIZARD)
+  /// The assistant conversation that drafted it, if any. No foreign key: a
+  /// deleted conversation leaves the plan in place.
+  conversationId String?             @map("conversation_id") @db.Uuid
+  status         WorkItemBatchStatus @default(DRAFT)
+  /// Goes up on every save; a save or commit names the revision it read.
+  revision       Int                 @default(0)
+  /// The chosen Program Increment. A plain id, no foreign key: deleting the PI
+  /// must not change the draft silently; every save and commit checks it.
+  piIntervalId   String?             @map("pi_interval_id") @db.Uuid
+  /// The draft rows (BatchRowDraft[]).
+  rows           Json                @default("[]")
+  /// After commit: tempId -> { id, ticketNumber }.
+  result         Json?
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
+  committedAt    DateTime?           @map("committed_at")
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project   Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User         @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([createdById, projectId, status])
+  @@index([status, updatedAt])
+  @@map("work_item_batches")
 }

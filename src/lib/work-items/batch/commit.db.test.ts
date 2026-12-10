@@ -1,0 +1,499 @@
+// @vitest-environment node
+//
+// Committing a plan of many work items, against a real database: all or
+// nothing, safe to call twice, refused when anything the person reviewed has
+// changed. These run against the commit service (PR 1 has no commit route).
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
+import { prisma } from "@/lib/db/client";
+import { loadMemberAuthContext } from "@/lib/rbac/effective-permissions";
+import { ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
+import type { BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
+import { ForbiddenError, type AuthContext } from "@/lib/rbac/check";
+import { makeBatchWorld, type BatchWorld } from "./__tests__/world";
+import { processOutboxBatch } from "@/lib/automation/outbox.server";
+import { createWorkItemRows } from "@/lib/work-items/write.server";
+
+vi.mock("@/lib/rag/embed", () => ({ storeEmbedding: async () => undefined }));
+
+import { createBatch, getBatch, saveBatch, discardBatch } from "./drafts.server";
+import { commitBatch, BatchCheckError } from "./commit.server";
+
+let w: BatchWorld;
+let ctx: AuthContext;
+
+beforeAll(async () => {
+  w = await makeBatchWorld({ people: 3, tag: "c" });
+  ctx = (await loadMemberAuthContext(w.orgId, w.owner))!;
+}, 60_000);
+
+afterAll(async () => {
+  await w?.cleanup();
+});
+
+/** Each test plans in a project of its own, so counts and ticket numbers are its own. */
+async function freshProject(name: string, keys?: string[]) {
+  const p = await prisma.project.create({
+    data: { orgId: w.orgId, name, key: `K${Math.random().toString(36).slice(2, 6).toUpperCase()}` },
+  });
+  await ensureFixtureStatuses(p.id, keys);
+  const sprint = await prisma.interval.create({
+    data: {
+      orgId: w.orgId, projectId: p.id, intervalKind: "SPRINT", number: 1, name: "S1",
+      startDate: new Date(`${w.sprintStart}T00:00:00Z`), endDate: new Date(`${w.sprintEnd}T00:00:00Z`),
+    },
+  });
+  return { projectId: p.id, sprintId: sprint.id };
+}
+
+const tree = (sprintId: string, over: Partial<BatchRowDraft> = {}): BatchRowDraft[] => [
+  { tempId: "e", workItemTypeId: w.types.epic, title: "Epic one", intervalId: sprintId, tags: ["Plan", "Q1"], ...over },
+  { tempId: "f", workItemTypeId: w.types.feature, title: "Feature one", parent: { tempId: "e" }, intervalId: sprintId, ...over },
+  {
+    tempId: "s", workItemTypeId: w.types.story, title: "Story one", parent: { tempId: "f" }, intervalId: sprintId,
+    assigneeIds: [w.people[0], w.people[1]], storyPoints: 5, estimateHours: 2, startDate: "2027-01-05", dueDate: "2027-01-20",
+    tags: ["plan"], priority: "HIGH", description: "As a user...", ...over,
+  },
+];
+
+async function draft(projectId: string, rows: BatchRowDraft[], piIntervalId: string | null = null, who = ctx) {
+  const d = await createBatch(who, { orgId: w.orgId, projectId }, { piIntervalId, rows }, "WIZARD");
+  const r = await getBatch(who, { orgId: w.orgId, projectId, batchId: d.id });
+  return { key: { orgId: w.orgId, projectId, batchId: d.id }, revision: r.revision, reviewHash: r.reviewHash, detail: r };
+}
+
+const commitOf = (d: Awaited<ReturnType<typeof draft>>, who = ctx, observer = {}) =>
+  commitBatch(who, d.key, { revision: d.revision, reviewHash: d.reviewHash }, observer);
+
+async function refusal(p: Promise<unknown>) {
+  try {
+    await p;
+  } catch (e) {
+    return e as { status: number; findings?: { code: string }[]; message: string };
+  }
+  throw new Error("expected a refusal");
+}
+
+const itemsIn = (projectId: string) => prisma.workItem.count({ where: { projectId } });
+
+describe("commit: happy path", () => {
+  it("creates every row with every field, parents linked, numbers contiguous, one activity and audit row each", async () => {
+    const { projectId, sprintId } = await freshProject("happy");
+    const d = await draft(projectId, tree(sprintId).map((r) => ({ ...r, teamId: null })));
+    const before = new Date();
+    const out = await commitOf(d);
+    expect(out.alreadyCommitted).toBe(false);
+
+    const items = await prisma.workItem.findMany({
+      where: { projectId },
+      include: { assignees: { orderBy: { sortOrder: "asc" } } },
+      orderBy: { ticketNumber: "asc" },
+    });
+    expect(items).toHaveLength(3);
+    const [e, f, s] = ["e", "f", "s"].map((t) => items.find((i) => i.id === out.result[t].id)!);
+    expect(items.map((i) => i.ticketNumber)).toEqual([1, 2, 3]);
+    expect([e, f, s].map((i) => i.ticketNumber)).toEqual([1, 2, 3]);
+    expect(f.parentId).toBe(e.id);
+    expect(s.parentId).toBe(f.id);
+    expect(s).toMatchObject({
+      title: "Story one", description: "As a user...", workItemTypeId: w.types.story, intervalId: sprintId,
+      storyPoints: 5, originalEstimate: 7200, priority: "HIGH", assigneeId: w.people[0], createdById: w.owner,
+    });
+    expect(s.assignees.map((a) => a.userId)).toEqual([w.people[0], w.people[1]]);
+    expect(s.startDate?.toISOString()).toBe("2027-01-05T00:00:00.000Z");
+    expect(s.dueDate?.toISOString()).toBe("2027-01-20T00:00:00.000Z");
+    // Starting status: the workflow's initial one; sort order counts up in it.
+    expect(new Set(items.map((i) => i.columnKey)).size).toBe(1);
+    expect(items.map((i) => i.sortOrder)).toEqual([0, 1, 2]);
+    // Tags through the catalogue, first spelling kept.
+    expect(e.tags.sort()).toEqual(["Plan", "Q1"]);
+    expect(s.tags).toEqual(["Plan"]);
+    expect(f.tags).toEqual([]);
+
+    expect(await prisma.activity.count({ where: { workItemId: { in: items.map((i) => i.id) }, action: "created" } })).toBe(3);
+    const audits = await prisma.auditLog.findMany({ where: { orgId: w.orgId, createdAt: { gte: before } } });
+    const created = audits.filter((a) => a.action === "work_item.created" && items.some((i) => i.id === a.entityId));
+    expect(created).toHaveLength(3);
+    expect(created.every((a) => (a.metadata as { batchId?: string }).batchId === d.key.batchId)).toBe(true);
+    expect(audits.filter((a) => a.action === "work_item_batch.committed" && a.entityId === d.key.batchId)).toHaveLength(1);
+
+    // Events: written as an import, none as a plugin; tagged items also record their tags update.
+    const events = await prisma.domainEvent.findMany({ where: { subjectId: { in: items.map((i) => i.id) } } });
+    expect(new Set(events.map((ev) => ev.source))).toEqual(new Set(["IMPORT"]));
+    expect(events.filter((ev) => ev.type === "work_item.created")).toHaveLength(3);
+    expect(events.filter((ev) => ev.type === "work_item.updated")).toHaveLength(2);
+
+    const batch = await prisma.workItemBatch.findUniqueOrThrow({ where: { id: d.key.batchId } });
+    expect(batch.status).toBe("COMMITTED");
+    expect(batch.committedAt).not.toBeNull();
+    expect(batch.result).toEqual(out.result);
+  });
+
+  it("parents under an existing item the caller can read", async () => {
+    const { projectId, sprintId } = await freshProject("existing-parent");
+    const first = await commitOf(await draft(projectId, [tree(sprintId)[0]]));
+    const d = await draft(projectId, [
+      { tempId: "f2", workItemTypeId: w.types.feature, title: "Under existing", parent: { itemId: first.result.e.id }, intervalId: sprintId },
+    ]);
+    const out = await commitOf(d);
+    const f2 = await prisma.workItem.findUniqueOrThrow({ where: { id: out.result.f2.id } });
+    expect(f2.parentId).toBe(first.result.e.id);
+  });
+
+  it("a starting status from the workflow, in a project with reordered statuses and no backlog", async () => {
+    const { projectId, sprintId } = await freshProject("statuses", ["ready", "doing", "finished"]);
+    await prisma.workflowStatus.updateMany({ where: { projectId, key: "doing" }, data: { sortOrder: -1 } });
+    const out = await commitOf(await draft(projectId, [tree(sprintId)[0]]));
+    const item = await prisma.workItem.findUniqueOrThrow({ where: { id: out.result.e.id } });
+    expect(item.columnKey).toBe("doing");
+  });
+});
+
+describe("commit: safe twice", () => {
+  it("two commits at once make one set, and both answers carry the same ids", async () => {
+    const { projectId, sprintId } = await freshProject("double");
+    const d = await draft(projectId, tree(sprintId));
+    const [a, b] = await Promise.all([commitOf(d), commitOf(d)]);
+    expect(await itemsIn(projectId)).toBe(3);
+    expect(a.result).toEqual(b.result);
+    expect([a.alreadyCommitted, b.alreadyCommitted].sort()).toEqual([false, true]);
+  });
+
+  it("a retry after success gets the stored result, even after a sprint it used was deleted", async () => {
+    const { projectId, sprintId } = await freshProject("retry");
+    const d = await draft(projectId, tree(sprintId));
+    const first = await commitOf(d);
+    const again = await commitOf(d);
+    expect(again).toEqual({ ...first, alreadyCommitted: true });
+    await prisma.interval.delete({ where: { id: sprintId } });
+    expect(await commitOf(d)).toEqual({ ...first, alreadyCommitted: true });
+    expect(await itemsIn(projectId)).toBe(3);
+  });
+
+  it("a save or discard after a commit leaves the batch committed with its result", async () => {
+    const { projectId, sprintId } = await freshProject("race");
+    const d = await draft(projectId, tree(sprintId));
+    const out = await commitOf(d);
+    const saved = await saveBatch(ctx, d.key, { revision: d.revision, rows: [] });
+    expect(saved.status).toBe("COMMITTED");
+    expect(saved.result).toEqual(out.result);
+    expect((await discardBatch(ctx, d.key, d.revision)).status).toBe("COMMITTED");
+    const batch = await prisma.workItemBatch.findUniqueOrThrow({ where: { id: d.key.batchId } });
+    expect(batch.status).toBe("COMMITTED");
+    expect(batch.result).toEqual(out.result);
+  });
+});
+
+describe("commit: refused when the plan changed", () => {
+  it("a stale revision: 409, nothing written", async () => {
+    const { projectId, sprintId } = await freshProject("stale");
+    const d = await draft(projectId, tree(sprintId));
+    await saveBatch(ctx, d.key, { revision: d.revision, rows: tree(sprintId) });
+    const e = await refusal(commitOf(d));
+    expect(e.status).toBe(409);
+    expect(await itemsIn(projectId)).toBe(0);
+  });
+
+  it("a new warning since review: 409 with the new findings, nothing written", async () => {
+    const { projectId, sprintId } = await freshProject("new-warning");
+    const d = await draft(projectId, tree(sprintId));
+    // The sprint ends earlier now: the Story's due date falls outside it.
+    await prisma.interval.update({ where: { id: sprintId }, data: { endDate: new Date("2027-01-10T00:00:00Z") } });
+    const e = await refusal(commitOf(d));
+    expect(e).toBeInstanceOf(BatchCheckError);
+    expect(e.status).toBe(409);
+    expect(e.findings!.map((f) => f.code)).toContain("dates_outside_interval");
+    expect(await itemsIn(projectId)).toBe(0);
+  });
+
+  it("a changed starting status: 409, nothing written", async () => {
+    const { projectId, sprintId } = await freshProject("status-changed");
+    const d = await draft(projectId, tree(sprintId));
+    const first = await prisma.workflowStatus.findFirstOrThrow({ where: { projectId }, orderBy: { sortOrder: "asc" } });
+    await prisma.workflowStatus.updateMany({ where: { projectId, NOT: { key: first.key } }, data: { sortOrder: -5 } });
+    const e = await refusal(commitOf(d));
+    expect(e.status).toBe(409);
+    expect(await itemsIn(projectId)).toBe(0);
+  });
+
+  it("a save between the checks and the lock (an assignee a policy denies): 409, the new assignee never written", async () => {
+    const { projectId, sprintId } = await freshProject("save-between");
+    const d = await draft(projectId, tree(sprintId));
+    const e = await refusal(
+      commitOf(d, ctx, {
+        afterPreflight: async () => {
+          await saveBatch(ctx, d.key, { revision: d.revision, rows: tree(sprintId, { assigneeIds: [w.people[2]] }) });
+        },
+      }),
+    );
+    expect(e.status).toBe(409);
+    expect(await itemsIn(projectId)).toBe(0);
+  });
+
+  it("a sprint deleted, moved to another PI, or completed between review and commit", async () => {
+    // Deleted after the checks, before the lock: the reload inside the transaction refuses it.
+    const a = await freshProject("sprint-deleted");
+    const da = await draft(a.projectId, tree(a.sprintId));
+    const ea = await refusal(commitOf(da, ctx, { afterPreflight: async () => void (await prisma.interval.delete({ where: { id: a.sprintId } })) }));
+    expect(ea.status).toBe(422);
+    expect(ea.findings!.map((f) => f.code)).toContain("interval_not_found");
+    expect(await itemsIn(a.projectId)).toBe(0);
+    expect((await prisma.workItemBatch.findUniqueOrThrow({ where: { id: da.key.batchId } })).status).toBe("DRAFT");
+
+    // Moved out of the chosen PI.
+    const pi = await prisma.interval.create({
+      data: {
+        orgId: w.orgId, projectId: a.projectId, intervalKind: "PROGRAM_INCREMENT", number: 9, name: "PI",
+        startDate: new Date("2027-01-01T00:00:00Z"), endDate: new Date("2027-06-30T00:00:00Z"),
+      },
+    });
+    const s2 = await prisma.interval.create({
+      data: {
+        orgId: w.orgId, projectId: a.projectId, intervalKind: "SPRINT", number: 10, name: "S2", parentId: pi.id,
+        startDate: new Date(`${w.sprintStart}T00:00:00Z`), endDate: new Date(`${w.sprintEnd}T00:00:00Z`),
+      },
+    });
+    const db = await draft(a.projectId, tree(s2.id), pi.id);
+    await prisma.interval.update({ where: { id: s2.id }, data: { parentId: null } });
+    const eb = await refusal(commitOf(db));
+    expect(eb.status).toBe(422);
+    expect(eb.findings!.map((f) => f.code)).toContain("interval_outside_pi");
+
+    // Completed: a new warning, so the review is stale.
+    await prisma.interval.update({ where: { id: s2.id }, data: { parentId: pi.id } });
+    const dc = await draft(a.projectId, tree(s2.id), pi.id);
+    await prisma.interval.update({ where: { id: s2.id }, data: { status: "COMPLETED" } });
+    const ec = await refusal(commitOf(dc));
+    expect(ec.status).toBe(409);
+    expect(await itemsIn(a.projectId)).toBe(0);
+  });
+});
+
+describe("commit: all or nothing", () => {
+  it("one bad row (a sprint from another project): 422, zero items, batch still a draft", async () => {
+    const { projectId, sprintId } = await freshProject("bad-row");
+    const other = await freshProject("elsewhere");
+    const rows = tree(sprintId);
+    rows[2] = { ...rows[2], intervalId: other.sprintId };
+    const d = await draft(projectId, rows);
+    expect(d.detail.findings.some((f) => f.level === "error" && f.code === "interval_not_found")).toBe(true);
+    const e = await refusal(commitOf(d));
+    expect(e.status).toBe(422);
+    expect(await itemsIn(projectId)).toBe(0);
+    expect((await prisma.workItemBatch.findUniqueOrThrow({ where: { id: d.key.batchId } })).status).toBe("DRAFT");
+  });
+
+  it("a parent the caller can't read (another project's item) is an error, not committed", async () => {
+    const { projectId, sprintId } = await freshProject("foreign-parent");
+    const other = await freshProject("other-parent");
+    const theirs = await commitOf(await draft(other.projectId, [tree(other.sprintId)[0]]));
+    const d = await draft(projectId, [
+      { tempId: "x", workItemTypeId: w.types.feature, title: "Under theirs", parent: { itemId: theirs.result.e.id }, intervalId: sprintId },
+    ]);
+    expect(d.detail.findings.map((f) => f.code)).toContain("parent_not_found");
+    expect((await refusal(commitOf(d))).status).toBe(422);
+    expect(await itemsIn(projectId)).toBe(0);
+  });
+
+  it("a deny policy on one assignee refuses the whole batch", async () => {
+    const { projectId, sprintId } = await freshProject("deny");
+    const maker = w.people[0];
+    await prisma.orgMember.updateMany({
+      where: { orgId: w.orgId, userId: maker },
+      data: { abacRules: { rules: [{ effect: "deny", actions: ["ITEM_CREATE"], conditions: [{ attr: "assigneeId", op: "eq", value: w.people[2] }] }] } },
+    });
+    try {
+      const makerCtx = (await loadMemberAuthContext(w.orgId, maker))!;
+      const rows = tree(sprintId, { assigneeIds: [w.people[1]] });
+      rows[1] = { ...rows[1], assigneeIds: [w.people[2]] };
+      const d = await draft(projectId, rows, null, makerCtx);
+      const e = await refusal(commitOf(d, makerCtx));
+      expect(e).toBeInstanceOf(ForbiddenError);
+      expect(await itemsIn(projectId)).toBe(0);
+    } finally {
+      await prisma.orgMember.updateMany({ where: { orgId: w.orgId, userId: maker }, data: { abacRules: { rules: [] } } });
+    }
+  });
+
+  it("a failed commit leaves no new labels; two batches in different projects with the same new tags both commit", async () => {
+    const a = await freshProject("labels-a");
+    const b = await freshProject("labels-b");
+    const tag = `fresh-${Math.random().toString(36).slice(2, 8)}`;
+    const bad = await draft(a.projectId, tree(a.sprintId, { tags: [tag, "Zeta"] }));
+    // Deleted after the checks: the transaction rolls back, labels with it.
+    await refusal(commitOf(bad, ctx, { afterPreflight: async () => void (await prisma.interval.delete({ where: { id: a.sprintId } })) }));
+    expect(await prisma.label.count({ where: { orgId: w.orgId, name: tag } })).toBe(0);
+
+    const c = await freshProject("labels-c");
+    const tags = [`${tag}-x`, `${tag}-y`, `${tag}-z`];
+    const db = await draft(b.projectId, tree(b.sprintId, { tags }));
+    const dc = await draft(c.projectId, tree(c.sprintId, { tags: [...tags].reverse() }));
+    const [rb, rc] = await Promise.all([commitOf(db), commitOf(dc)]);
+    expect(Object.keys(rb.result)).toHaveLength(3);
+    expect(Object.keys(rc.result)).toHaveLength(3);
+    expect(await prisma.label.count({ where: { orgId: w.orgId, name: { in: tags } } })).toBe(3);
+  });
+});
+
+describe("drafts: who and what", () => {
+  it("another person's batch is not found on read, save, discard and commit", async () => {
+    const { projectId, sprintId } = await freshProject("not-yours");
+    const d = await draft(projectId, tree(sprintId));
+    const other = (await loadMemberAuthContext(w.orgId, w.people[0]))!;
+    expect((await refusal(getBatch(other, d.key))).status).toBe(404);
+    expect((await refusal(saveBatch(other, d.key, { revision: d.revision, rows: [] }))).status).toBe(404);
+    expect((await refusal(discardBatch(other, d.key, d.revision))).status).toBe(404);
+    expect((await refusal(commitOf(d, other))).status).toBe(404);
+  });
+
+  it("without sprint access, the draft shows no sprint names or dates", async () => {
+    const { projectId, sprintId } = await freshProject("no-sprints");
+    const who = w.people[1];
+    await prisma.orgMember.updateMany({
+      where: { orgId: w.orgId, userId: who },
+      data: { abacRules: { rules: [{ effect: "deny", actions: ["SPRINT_READ"], conditions: [{ attr: "projectId", op: "eq", value: projectId }] }] } },
+    });
+    try {
+      const whoCtx = (await loadMemberAuthContext(w.orgId, who))!;
+      const d = await draft(projectId, tree(sprintId), null, whoCtx);
+      expect(d.detail.refs.sprintAccess).toBe(false);
+      expect(d.detail.refs.intervals).toEqual([]);
+      expect(JSON.stringify(d.detail)).not.toContain('"S1"');
+      // A row naming a sprint can't be completed by this caller.
+      expect(d.detail.findings.some((f) => f.code === "interval_not_found")).toBe(true);
+    } finally {
+      await prisma.orgMember.updateMany({ where: { orgId: w.orgId, userId: who }, data: { abacRules: { rules: [] } } });
+    }
+  });
+
+  it("a PI from another project is refused on save; a PI deleted after save is an error and blocks the commit", async () => {
+    const { projectId, sprintId } = await freshProject("pi");
+    const other = await freshProject("pi-other");
+    const theirPi = await prisma.interval.create({
+      data: {
+        orgId: w.orgId, projectId: other.projectId, intervalKind: "PROGRAM_INCREMENT", number: 5, name: "Their PI",
+        startDate: new Date("2027-01-01T00:00:00Z"), endDate: new Date("2027-06-30T00:00:00Z"),
+      },
+    });
+    expect((await refusal(createBatch(ctx, { orgId: w.orgId, projectId }, { piIntervalId: theirPi.id, rows: [] }, "WIZARD"))).status).toBe(400);
+
+    const pi = await prisma.interval.create({
+      data: {
+        orgId: w.orgId, projectId, intervalKind: "PROGRAM_INCREMENT", number: 6, name: "Our PI",
+        startDate: new Date("2027-01-01T00:00:00Z"), endDate: new Date("2027-06-30T00:00:00Z"),
+      },
+    });
+    await prisma.interval.update({ where: { id: sprintId }, data: { parentId: pi.id } });
+    const d = await draft(projectId, tree(sprintId), pi.id);
+    expect((await refusal(saveBatch(ctx, d.key, { revision: d.revision, piIntervalId: theirPi.id, rows: tree(sprintId) }))).status).toBe(400);
+    await prisma.interval.update({ where: { id: sprintId }, data: { parentId: null } });
+    await prisma.interval.delete({ where: { id: pi.id } });
+    const now = await getBatch(ctx, d.key);
+    expect(now.findings.map((f) => f.code)).toContain("pi_not_found");
+    expect((await refusal(commitBatch(ctx, d.key, { revision: now.revision, reviewHash: now.reviewHash }))).status).toBe(422);
+  });
+});
+
+describe("webhooks", () => {
+  it("get one created event per item; webhooks have no import filter", async () => {
+    const t = await makeBatchWorld({ people: 1, tag: "h" });
+    try {
+      const tctx = (await loadMemberAuthContext(t.orgId, t.owner))!;
+      const hook = await prisma.webhook.create({
+        data: { orgId: t.orgId, url: "https://hooks.example/in", events: ["work_item.created"], secret: "unused: deliveries are only queued here, never sent", createdById: t.owner },
+      });
+      const d = await createBatch(tctx, { orgId: t.orgId, projectId: t.projectId }, { rows: tree(t.sprintId).map((r) => ({
+        ...r,
+        workItemTypeId: r.tempId === "e" ? t.types.epic : r.tempId === "f" ? t.types.feature : t.types.story,
+        assigneeIds: [],
+      })) }, "WIZARD");
+      const r = await getBatch(tctx, { orgId: t.orgId, projectId: t.projectId, batchId: d.id });
+      await commitBatch(tctx, { orgId: t.orgId, projectId: t.projectId, batchId: d.id }, { revision: r.revision, reviewHash: r.reviewHash });
+      while ((await processOutboxBatch(prisma, { orgId: t.orgId, rules: async () => 0 })).events > 0) { /* drain */ }
+      expect(await prisma.webhookDelivery.count({ where: { webhookId: hook.id } })).toBe(3);
+    } finally {
+      await t.cleanup();
+    }
+  });
+});
+
+describe("createWorkItemRows", () => {
+  it("refuses a row pointing at another project's sprint, and writes none of the rows", async () => {
+    const { projectId, sprintId } = await freshProject("many-writer");
+    const other = await freshProject("many-writer-other");
+    const status = await prisma.workflowStatus.findFirstOrThrow({ where: { projectId }, select: { key: true } });
+    const row = (n: number, intervalId: string) => ({
+      orgId: w.orgId, projectId, workItemTypeId: w.types.epic, title: `Row ${n}`, columnKey: status.key,
+      ticketNumber: 100 + n, sortOrder: n, intervalId, createdById: w.owner,
+    });
+    const e = await refusal(
+      prisma.$transaction((tx) => createWorkItemRows(tx, [row(1, sprintId), row(2, other.sprintId)], { actorId: w.owner, source: "IMPORT" })),
+    );
+    expect(e.status).toBe(400);
+    expect(await itemsIn(projectId)).toBe(0);
+    const ok = await prisma.$transaction((tx) => createWorkItemRows(tx, [row(1, sprintId), row(2, sprintId)], { actorId: w.owner, source: "IMPORT" }));
+    expect(ok).toHaveLength(2);
+    expect(await prisma.domainEvent.count({ where: { subjectId: { in: ok }, type: "work_item.created", source: "IMPORT" } })).toBe(2);
+  });
+});
+
+describe("review fixes", () => {
+  it("tags whose lower case differs between JavaScript and Postgres still commit, with the tag on the item", async () => {
+    const { projectId, sprintId } = await freshProject("unicode-tags");
+    // JavaScript lowers these differently from Postgres' lower() (final sigma, dotted I).
+    const d = await draft(projectId, [{ ...tree(sprintId)[0], tags: ["ΟΔΟΣ", "İstanbul"] }]);
+    const out = await commitOf(d);
+    const item = await prisma.workItem.findUniqueOrThrow({ where: { id: out.result.e.id } });
+    expect(item.tags.sort()).toEqual(["ΟΔΟΣ", "İstanbul"].sort());
+    expect(await prisma.workItemLabel.count({ where: { workItemId: item.id } })).toBe(2);
+  });
+
+  it("a parent in this project the caller can't read is an error, and the commit is refused", async () => {
+    const { projectId, sprintId } = await freshProject("unreadable-parent");
+    const parent = await commitOf(await draft(projectId, [tree(sprintId)[0]]));
+    const who = w.people[2];
+    await prisma.orgMember.updateMany({
+      where: { orgId: w.orgId, userId: who },
+      data: { abacRules: { rules: [{ effect: "deny", actions: ["ITEM_READ"], conditions: [{ attr: "projectId", op: "eq", value: projectId }] }] } },
+    });
+    try {
+      const whoCtx = (await loadMemberAuthContext(w.orgId, who))!;
+      const d = await draft(projectId, [
+        { tempId: "x", workItemTypeId: w.types.feature, title: "Under unreadable", parent: { itemId: parent.result.e.id }, intervalId: sprintId },
+      ], null, whoCtx);
+      expect(d.detail.findings.map((f) => f.code)).toContain("parent_not_found");
+      expect(d.detail.refs.parents).toEqual([]);
+      expect((await refusal(commitOf(d, whoCtx))).status).toBe(422);
+      expect(await itemsIn(projectId)).toBe(1);
+    } finally {
+      await prisma.orgMember.updateMany({ where: { orgId: w.orgId, userId: who }, data: { abacRules: { rules: [] } } });
+    }
+  });
+
+  it("without project read access, the draft lists no teams or people", async () => {
+    const { projectId, sprintId } = await freshProject("no-project-read");
+    await prisma.team.create({ data: { orgId: w.orgId, projectId, name: "Hidden team" } });
+    const om = await prisma.orgMember.findFirstOrThrow({ where: { orgId: w.orgId, userId: w.people[0] } });
+    await prisma.projectMember.create({ data: { projectId, orgMemberId: om.id } });
+    const who = w.people[1];
+    await prisma.orgMember.updateMany({
+      where: { orgId: w.orgId, userId: who },
+      data: { abacRules: { rules: [{ effect: "deny", actions: ["PROJECT_READ"], conditions: [{ attr: "projectId", op: "eq", value: projectId }] }] } },
+    });
+    try {
+      // With access, both are listed.
+      const mine = await draft(projectId, tree(sprintId));
+      expect(mine.detail.refs.projectAccess).toBe(true);
+      expect(mine.detail.refs.teams.map((t) => t.name)).toEqual(["Hidden team"]);
+      expect(mine.detail.refs.people.length).toBeGreaterThan(0);
+
+      const whoCtx = (await loadMemberAuthContext(w.orgId, who))!;
+      const d = await draft(projectId, tree(sprintId), null, whoCtx);
+      expect(d.detail.refs.projectAccess).toBe(false);
+      expect(d.detail.refs.teams).toEqual([]);
+      expect(d.detail.refs.people).toEqual([]);
+      expect(JSON.stringify(d.detail)).not.toContain("Hidden team");
+    } finally {
+      await prisma.orgMember.updateMany({ where: { orgId: w.orgId, userId: who }, data: { abacRules: { rules: [] } } });
+    }
+  });
+});
