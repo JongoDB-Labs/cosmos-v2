@@ -238,6 +238,35 @@ describe("CommandPalette reaches every page the person may open", () => {
   });
 });
 
+describe("CommandPalette reaches pages no menu links to", () => {
+  it.each([
+    ["labels", "Work Items › Labels", "/acme/work-items/labels"],
+    ["reports", "Analytics › Reports", "/acme/analytics/reports"],
+    ["past timesheets", "Time Tracking › Past timesheets", "/acme/time-tracking/past"],
+    ["time off", "Time Tracking › Time off", "/acme/time-tracking/time-off"],
+  ])("a member types %s without \">\" and Enter opens it", async (text, label, href) => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [] })));
+    await openPalette("MEMBER");
+    type(text);
+    const pages = (await screen.findByText("Pages")).closest("[cmdk-group]") as HTMLElement;
+    expect(within(pages).getAllByRole("option")[0]).toHaveTextContent(label);
+    fireEvent.keyDown(screen.getByPlaceholderText(/Search everything/), { key: "Enter" });
+    await waitFor(() => expect(nav.push).toHaveBeenCalledTimes(1));
+    expect(nav.push).toHaveBeenCalledWith(href);
+  });
+
+  it("offers a guest Labels but not Reports", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [] })));
+    await openPalette("GUEST");
+    type("labels");
+    // Positive control: the Pages group rendered for this guest.
+    expect(await screen.findByText("Work Items › Labels")).toBeInTheDocument();
+    type("reports");
+    await waitFor(() => expect(screen.queryByText("Work Items › Labels")).toBeNull());
+    expect(screen.queryByText("Analytics › Reports")).toBeNull();
+  });
+});
+
 describe("CommandPalette offers only the actions the person may use", () => {
   it("hides the create actions from a viewer", async () => {
     await openPalette("VIEWER");

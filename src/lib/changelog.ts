@@ -49,8 +49,8 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.572.1",
-    date: "2026-12-09",
+    version: "2.573.1",
+    date: "2026-12-10",
     title: "Work items and the Issues list load faster",
     highlights: [
       {
@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
       {
         kind: "improvement",
         text: "For API users: `avatarUrl` and `authorAvatarUrl` on work items (a single item, create, update, merge, comments, search, the CQL query and the filter facets) now follow the rule from 2.565.1: `null`, an absolute URL, or a path to resolve against your Cosmos origin and fetch with the `read` scope (send Cosmos credentials only there). A `data:` image can still appear for unsupported formats, for people outside your key's reach, or for keys without `read`.",
+      },
+    ],
+  },
+  {
+    version: "2.573.0",
+    date: "2026-12-09",
+    title: "Command palette finds Labels, Reports, Past timesheets and Time off",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Press Ctrl+K (⌘K) and type the page's name to jump to Labels, Analytics reports, Past timesheets or Time off. They show only for people allowed to open them.",
       },
     ],
   },
