@@ -62,9 +62,10 @@ describe("managersByProject", () => {
     expect(out.get("p1")?.map((m) => m.avatarUrl)).toEqual([url, "data:image/png;base64,BBBB"]);
   });
 
-  it("does not pass the user id on to the page", () => {
-    const out = managersByProject([row("p1", "Alice")], new Map([["u-Alice", "/x"]]));
-    expect(out.get("p1")?.[0]).toEqual({ displayName: "Alice", avatarUrl: "/x" });
+  it("gives the page no user-id field (the id appears only inside the avatar URL)", () => {
+    const url = "/api/v1/orgs/o/users/u-Alice/avatar?v=abc";
+    const out = managersByProject([row("p1", "Alice")], new Map([["u-Alice", url]]));
+    expect(out.get("p1")?.[0]).toEqual({ displayName: "Alice", avatarUrl: url });
   });
 
   it("sorts names with accents the way a reader would expect", () => {

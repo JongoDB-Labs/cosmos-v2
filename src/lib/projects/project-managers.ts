@@ -38,8 +38,9 @@ export interface ManagerRow {
  * the way a reader expects rather than by code point.
  *
  * `avatars` maps a user id to the avatar endpoint URL (`avatarSrcsForPages`);
- * a manager missing from it keeps the stored value. The id is only the key: it
- * does not reach `ProjectManager`.
+ * a manager missing from it keeps the stored value. `ProjectManager` has no
+ * user-id field; the id appears only inside the avatar URL, which already names
+ * it (`/users/{userId}/avatar`), as it does on every members list.
  */
 export function managersByProject(
   rows: ManagerRow[],
