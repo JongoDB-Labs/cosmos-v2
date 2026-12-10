@@ -12,7 +12,7 @@ import { requirePermission } from "@/lib/rbac/check";
 import { Permission } from "@/lib/rbac/permissions";
 import { assertCanGrantOrgRole, heldBeyondRole } from "@/lib/rbac/grant-ceiling";
 import { created, handleApiError, getIpAddress, readJsonBody } from "@/lib/api-helpers";
-import { addOrReinstateMember, membershipRow } from "@/lib/members/add-member.server";
+import { addOrReinstateMember, membershipRow, withMemberAvatar } from "@/lib/members/add-member.server";
 import { z } from "zod";
 import { OrgRole } from "@prisma/client";
 
@@ -108,7 +108,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     });
     if (!joined) return problem(409, "conflict", "User is already a member", { request });
 
-    return created(joined.member);
+    return created(await withMemberAvatar(ctx, joined.member));
   } catch (error) {
     return handleApiError(error, request);
   }

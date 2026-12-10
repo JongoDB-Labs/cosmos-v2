@@ -17,6 +17,7 @@ import { z } from "zod";
 import { OrgRole } from "@prisma/client";
 import { ProblemError } from "@/lib/openapi/problem";
 import { escapeLike } from "@/lib/query/like";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 const updateMemberSchema = z.object({
   role: z.nativeEnum(OrgRole),
@@ -135,7 +136,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       /* never let a broker error break the update response */
     }
 
-    return success(updated);
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    // After the transaction: the lookup uses its own connection.
+    const avatars = await avatarSrcs(ctx, orgId, [updated.user]);
+    return success({ ...updated, user: withAvatar(updated.user, avatars) });
   } catch (error) {
     return handleApiError(error);
   }

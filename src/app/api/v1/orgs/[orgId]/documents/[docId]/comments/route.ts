@@ -49,7 +49,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
 
     // Same batched resolution as the file list: authorId has no foreign key for
     // the same reason uploadedById does not — a comment outlives the account.
-    const byId = await uploadersByIds(rows.map((r) => r.authorId));
+    const byId = await uploadersByIds(ctx, orgId, rows.map((r) => r.authorId));
     return success(
       rows.map(({ authorId, ...rest }) => ({
         ...rest,
@@ -88,7 +88,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       select: { id: true, content: true, authorId: true, createdAt: true, updatedAt: true },
     });
 
-    const byId = await uploadersByIds([row.authorId]);
+    const byId = await uploadersByIds(ctx, orgId, [row.authorId]);
     const { authorId, ...rest } = row;
     return success(
       {

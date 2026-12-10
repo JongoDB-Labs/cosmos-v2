@@ -5,6 +5,8 @@ import { autoJoinGeneral } from "@/lib/chat/seed-general";
 import { endMemberCredentialsIn } from "@/lib/members/credentials.server";
 import { escapeLike } from "@/lib/query/like";
 import { HELD_WORK_ROLES, heldBeyondRole } from "@/lib/rbac/grant-ceiling";
+import type { AuthContext } from "@/lib/rbac/check";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 /**
  * A person's membership row in an org, removed or not, with what it holds
@@ -82,6 +84,19 @@ const MEMBER_SELECT = {
 } as const;
 
 export type AddedMember = Prisma.OrgMemberGetPayload<{ select: typeof MEMBER_SELECT }>;
+
+/**
+ * The added member as a response sends it: the stored `data:` avatar swapped
+ * for a URL to the avatar endpoint where this caller can fetch it
+ * (`avatarSrcs`). Kept apart from `addOrReinstateMember`, whose other caller
+ * (accepting an invitation) sends no avatar anywhere, and called after it
+ * returns, outside its transaction. Never throws: a failed lookup keeps the
+ * stored value.
+ */
+export async function withMemberAvatar(ctx: AuthContext, member: AddedMember): Promise<AddedMember> {
+  const avatars = await avatarSrcs(ctx, member.orgId, [member.user]);
+  return { ...member, user: withAvatar(member.user, avatars) };
+}
 
 /**
  * Let a person into an org: reinstate their retained row when they were

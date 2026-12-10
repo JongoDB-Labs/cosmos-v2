@@ -27,7 +27,7 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
       take: 100,
       select: { id: true, content: true, editedById: true, redactedAt: true, createdAt: true },
     });
-    const editors = await uploadersByIds(revisions.map((r) => r.editedById));
+    const editors = await uploadersByIds(route.ctx, orgId, revisions.map((r) => r.editedById));
     return success(
       revisions.map((r) => ({
         id: r.id,

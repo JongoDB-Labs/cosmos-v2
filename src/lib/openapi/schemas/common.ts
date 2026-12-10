@@ -183,9 +183,11 @@ export const AvatarUrl = z.string().nullable().describe(
   "The person's avatar: `null`; an absolute http(s) URL; a path such as "
   + "`/api/v1/orgs/{orgId}/users/{userId}/avatar?v=…`, to resolve against the Cosmos "
   + "origin (scheme and host) and fetch with the `read` scope, sending Cosmos "
-  + "credentials only to that origin; or, in some cases, a `data:` image (an "
-  + "unsupported format, a person who is not a member of this org, or a caller "
-  + "that cannot fetch the URL).",
+  + "credentials only to that origin; or the picture itself as a `data:` image. "
+  + "A `data:` image still appears when the image format is not one the path can "
+  + "serve, when the person is not a member of this org, when the caller could not "
+  + "fetch the path (an API token without the `read` scope, or a project-scoped "
+  + "token and a person outside its projects), and when looking up the path failed.",
 );
 
 /** Who someone is, as other records show them. `email` reaches signed-in browser sessions only. */
@@ -193,7 +195,7 @@ export const UserSummary = z.object({
   id: Uuid,
   email: z.string().optional().describe("Returned to browser sessions, and to API tokens that hold `members:read`."),
   displayName: z.string(),
-  avatarUrl: z.string().nullable(),
+  avatarUrl: AvatarUrl,
 }).meta({ id: "UserSummary" });
 
 export const ProjectMember = z.object({

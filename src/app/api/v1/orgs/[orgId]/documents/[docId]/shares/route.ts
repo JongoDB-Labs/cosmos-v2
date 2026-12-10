@@ -42,7 +42,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
       select: { id: true, userId: true, grantedById: true, createdAt: true },
       orderBy: { createdAt: "asc" },
     });
-    const people = await uploadersByIds(rows.flatMap((r) => [r.userId, r.grantedById]));
+    const people = await uploadersByIds(ctx, orgId, rows.flatMap((r) => [r.userId, r.grantedById]));
     return success(
       rows.map((r) => ({
         id: r.id,
@@ -98,7 +98,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       metadata: { sharedWith: userId, projectId: doc.projectId },
     });
 
-    const people = await uploadersByIds([share.userId, share.grantedById]);
+    const people = await uploadersByIds(ctx, orgId, [share.userId, share.grantedById]);
     return success(
       {
         id: share.id,

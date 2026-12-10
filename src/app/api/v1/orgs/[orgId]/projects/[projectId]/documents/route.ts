@@ -52,7 +52,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
     });
     // One batched uploader lookup for the page — see uploader.ts for why
     // uploadedById has no foreign key to join on.
-    return success(await withUploaders(await withManageFlags(docs, ctx)));
+    return success(await withUploaders(ctx, orgId, await withManageFlags(docs, ctx)));
   } catch (e) {
     return handleApiError(e);
   }

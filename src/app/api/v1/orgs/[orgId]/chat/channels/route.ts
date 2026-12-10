@@ -11,6 +11,7 @@ import { z } from "zod";
 import { roleCountsFor } from "@/lib/rbac/key-role";
 import { Permission, hasPermission } from "@/lib/rbac/permissions";
 import { foreignRef } from "@/lib/rbac/foreign-refs";
+import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
 
 type RouteParams = { params: Promise<{ orgId: string }> };
 
@@ -67,7 +68,9 @@ export async function GET(_req: NextRequest, { params }: RouteParams) {
           select: { id: true, displayName: true, avatarUrl: true },
         })
       : [];
-    const usersById = new Map(dmUsers.map((u) => [u.id, u]));
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    const avatars = await avatarSrcs(ctx, orgId, dmUsers);
+    const usersById = new Map(dmUsers.map((u) => [u.id, withAvatar(u, avatars)]));
 
     // A channel is manageable (rename / topic / archive) by org OWNER/ADMIN or a
     // channel ADMIN — and only real CHANNELs, never DMs. Surfaced so the client

@@ -23,6 +23,7 @@
 import { cacheLife, cacheTag, revalidateTag } from "next/cache";
 import { prisma } from "@/lib/db/client";
 import { managersByProject, type ProjectManager } from "@/lib/projects/project-managers";
+import { avatarSrcsForPages } from "@/lib/users/avatar-srcs.server";
 
 // ---------------------------------------------------------------------------
 // Organization lookups
@@ -207,6 +208,7 @@ export async function getActiveProjectsForOrg(
           role: true,
           orgMember: {
             select: {
+              userId: true,
               user: { select: { displayName: true, avatarUrl: true } },
             },
           },
@@ -225,7 +227,14 @@ export async function getActiveProjectsForOrg(
   for (const c of activeIntervals) {
     if (!intervalByProject.has(c.projectId)) intervalByProject.set(c.projectId, c.name);
   }
-  const managersByProjectId = managersByProject(managerRows);
+  // Avatars are stored as `data:` URIs; the cards get a URL the browser
+  // fetches once. Pages only, so no API key to narrow by. If the lookup fails,
+  // the cards keep the stored image until this cache entry expires.
+  const managerAvatars = await avatarSrcsForPages(
+    orgId,
+    managerRows.map((r) => ({ id: r.orgMember.userId, avatarUrl: r.orgMember.user.avatarUrl })),
+  );
+  const managersByProjectId = managersByProject(managerRows, managerAvatars);
 
   return projects.map<ProjectRollup>((p) => {
     const totalItems = totalByProject.get(p.id) ?? 0;

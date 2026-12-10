@@ -74,7 +74,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
       },
       orderBy: { createdAt: "desc" },
     });
-    return success(await withUploaders(docs));
+    return success(await withUploaders(ctx, orgId, docs));
   } catch (e) {
     return handleApiError(e);
   }
@@ -158,7 +158,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
       },
     });
 
-    const [hydrated] = await withUploaders([{ ...doc, uploadedById: ctx.userId }]);
+    const [hydrated] = await withUploaders(ctx, orgId, [{ ...doc, uploadedById: ctx.userId }]);
     return success(hydrated, 201);
   } catch (e) {
     return handleApiError(e);

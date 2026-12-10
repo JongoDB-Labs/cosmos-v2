@@ -85,7 +85,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
     // for why the column stays bare.
     // canManage per row, resolved once per distinct project rather than per row,
     // so the client knows which files to offer a rename or a delete on.
-    return success(await withUploaders(await withManageFlags(docs, ctx)));
+    return success(await withUploaders(ctx, orgId, await withManageFlags(docs, ctx)));
   } catch (e) {
     return handleApiError(e);
   }

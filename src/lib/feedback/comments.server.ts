@@ -11,6 +11,7 @@
  */
 import type { ClassificationLevel, CommentKind, CommentVisibility, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
+import type { AuthContext } from "@/lib/rbac/check";
 import { uploadersByIds, FORMER_MEMBER, type Uploader } from "@/lib/files/uploader";
 import { parseMentions } from "@/lib/chat/mentions";
 import { mentionsToPlainText, userMentionLabels } from "@/lib/mentions/plain-text";
@@ -209,6 +210,7 @@ export function buildThread(
 }
 
 export async function listFeedbackComments(
+  ctx: AuthContext,
   orgId: string,
   feedbackItemId: string,
   viewer: CommentViewer,
@@ -219,7 +221,7 @@ export async function listFeedbackComments(
     orderBy: { createdAt: "asc" },
     select: FEEDBACK_COMMENT_SELECT,
   });
-  const authors = await uploadersByIds(rows.map((r) => r.authorId));
+  const authors = await uploadersByIds(ctx, orgId, rows.map((r) => r.authorId));
   return buildThread(rows, viewer, authors);
 }
 
@@ -704,8 +706,13 @@ export async function notifyCommentAudience(input: {
 }
 
 /** Shape one freshly written comment for its author (always theirs to edit). */
-export async function feedbackCommentDto(row: FeedbackCommentRow, viewer: CommentViewer) {
-  const authors = await uploadersByIds([row.authorId]);
+export async function feedbackCommentDto(
+  ctx: AuthContext,
+  orgId: string,
+  row: FeedbackCommentRow,
+  viewer: CommentViewer,
+) {
+  const authors = await uploadersByIds(ctx, orgId, [row.authorId]);
   return toDto(row, viewer, authors);
 }
 

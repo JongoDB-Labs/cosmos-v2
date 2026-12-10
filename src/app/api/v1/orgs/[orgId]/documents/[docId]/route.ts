@@ -75,7 +75,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
       },
     });
     if (!doc) return new Response("Not found", { status: 404 });
-    const [hydrated] = await withUploaders([doc]);
+    const [hydrated] = await withUploaders(ctx, orgId, [doc]);
     return success({ ...hydrated, canManage: await canManageDocument(doc, ctx) });
   } catch (e) {
     return handleApiError(e);
@@ -203,7 +203,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       },
     });
 
-    const [hydrated] = await withUploaders([updated]);
+    const [hydrated] = await withUploaders(ctx, orgId, [updated]);
     return success(hydrated);
   } catch (e) {
     return handleApiError(e);

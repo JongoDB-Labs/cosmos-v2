@@ -5,6 +5,7 @@ import { requireProjectRead } from "@/lib/rbac/require-project-read";
 import { memberDisclosure } from "@/lib/members/scoped-roster.server";
 import { success, handleApiError, getIpAddress, readJsonBody } from "@/lib/api-helpers";
 import { removeProjectMember, setProjectMember } from "@/lib/projects/membership.server";
+import { avatarSrcs } from "@/lib/users/avatar-srcs.server";
 
 type RouteParams = { params: Promise<{ orgId: string; projectId: string }> };
 
@@ -61,15 +62,23 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
         teamMembers: { select: { teamId: true } },
       },
     });
+    const shown = members.filter((m) => people.inRoster(m.orgMember.userId));
+    // Avatars are stored as `data:` URIs; send a URL the browser fetches once.
+    const avatars = await avatarSrcs(
+      r.ctx,
+      orgId,
+      shown.map((m) => ({ id: m.orgMember.userId, avatarUrl: m.orgMember.user.avatarUrl })),
+      { roster: people.roster },
+    );
     return success(
-      members.filter((m) => people.inRoster(m.orgMember.userId)).map((m) => ({
+      shown.map((m) => ({
         id: m.id,
         orgMemberId: m.orgMemberId,
         role: m.role,
         userId: m.orgMember.userId,
         displayName: m.orgMember.user.displayName,
         ...(people.emails && { email: m.orgMember.user.email }),
-        avatarUrl: m.orgMember.user.avatarUrl,
+        avatarUrl: avatars.get(m.orgMember.userId) ?? m.orgMember.user.avatarUrl,
         isBot: m.orgMember.user.isBot,
         teamIds: m.teamMembers.map((tm) => tm.teamId),
       })),
