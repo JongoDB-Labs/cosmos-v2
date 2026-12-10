@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.575.0",
+    date: "2026-12-10",
+    title: "Start planning many work items at once",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Start planning many work items at once: draft Epics, Features and Stories in one grid and check them. Creating them comes next.",
+      },
+    ],
+  },
+  {
     version: "2.574.0",
     date: "2026-12-10",
     title: "Groundwork for planning many work items at once",
