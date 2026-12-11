@@ -24,6 +24,8 @@ export const BATCH_MAX_TAGS = 20;
 export const BATCH_TAG_MAX = 50;
 export const BATCH_POINTS_MAX = 1000;
 export const BATCH_HOURS_MAX = 10_000;
+/** Largest request body a batch route reads. A full plan of 250 rows fits well inside this. */
+export const BATCH_MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 /** A calendar day, as the date pickers hold it. Stored as UTC midnight. */
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-31");
