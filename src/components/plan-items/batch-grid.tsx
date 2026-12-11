@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { datesFromInterval } from "@/lib/intervals/fill-dates";
 import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
 import type { BatchFinding } from "@/lib/openapi/schemas/work-item-batch";
-import { BATCH_MAX_ROWS } from "@/lib/openapi/schemas/work-item-batch";
+import { BATCH_MAX_BODY_BYTES, BATCH_MAX_ROWS, BATCH_MAX_TAGS, BATCH_TAG_MAX } from "@/lib/openapi/schemas/work-item-batch";
 import {
   blankRow,
   indentRow,
@@ -51,7 +51,15 @@ export function sprintChoices(refs: BatchRefs, piIntervalId: string | null) {
 export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange }: BatchGridProps) {
   const depths = useMemo(() => rowDepths(rows), [rows]);
   const typeOptions: SearchableOption[] = useMemo(
-    () => refs.types.map((t) => ({ value: t.id, label: t.name })),
+    () => {
+      // Two types with one name are told apart by their key.
+      const count = new Map<string, number>();
+      for (const t of refs.types) count.set(t.name.toLowerCase(), (count.get(t.name.toLowerCase()) ?? 0) + 1);
+      return refs.types.map((t) => ({
+        value: t.id,
+        label: (count.get(t.name.toLowerCase()) ?? 0) > 1 ? `${t.name} (${t.key})` : t.name,
+      }));
+    },
     [refs.types],
   );
   const teamOptions: SearchableOption[] = useMemo(
@@ -91,16 +99,24 @@ export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange }
     // Otherwise add after the row and its children. Rows already in the plan are never dropped.
     const target = rows[index];
     const blank =
-      Object.keys(target).every((k) => k === "tempId" || k === "parent" || k === "title") &&
+      Object.entries(target).every(
+        ([k, v]) => k === "tempId" || k === "parent" || v == null || v === "" || (Array.isArray(v) && v.length === 0),
+      ) &&
       !(target.title ?? "").trim() &&
       subtreeEnd(rows, index) === index + 1;
     const room = BATCH_MAX_ROWS - rows.length + (blank ? 1 : 0);
     const added = pasted.slice(0, room);
+    const next = [...rows];
+    next.splice(blank ? index : subtreeEnd(rows, index), blank ? 1 : 0, ...added);
+    // A save sends the whole plan; refuse a paste that would make it too big to save.
+    const bytes = new TextEncoder().encode(JSON.stringify({ revision: 0, piIntervalId: null, rows: next })).length;
+    if (bytes > BATCH_MAX_BODY_BYTES * 0.95) {
+      toast.error("That paste is too large to save with this plan. Paste fewer rows or shorter descriptions.");
+      return;
+    }
     if (added.length < pasted.length) {
       toast.error(`A plan holds at most ${BATCH_MAX_ROWS} items. Only the first ${added.length} pasted rows were added.`);
     }
-    const next = [...rows];
-    next.splice(blank ? index : subtreeEnd(rows, index), blank ? 1 : 0, ...added);
     onChange(next);
   };
 
@@ -316,7 +332,9 @@ function TagsCell({ label, tags, onCommit }: { label: string; tags: string[]; on
       onFocus={() => setText(joined)}
       onChange={(e) => setText(e.target.value)}
       onBlur={() => {
-        const next = (text ?? joined).split(",").map((t) => t.trim()).filter(Boolean);
+        // Same limits as a save: each tag clipped, repeats and extras dropped.
+        const typed = (text ?? joined).split(",").map((t) => t.trim().slice(0, BATCH_TAG_MAX)).filter(Boolean);
+        const next = [...new Set(typed)].slice(0, BATCH_MAX_TAGS);
         setText(null);
         if (next.join(", ") !== joined) onCommit(next);
       }}

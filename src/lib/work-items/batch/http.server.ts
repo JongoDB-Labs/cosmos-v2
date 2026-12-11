@@ -3,9 +3,9 @@
  */
 import { problem, ProblemError } from "@/lib/openapi/problem";
 import { getRateLimitKey, rateLimit } from "@/lib/rate-limit/bucket";
+import { BATCH_MAX_BODY_BYTES } from "@/lib/openapi/schemas/work-item-batch";
 
-/** A full plan of 250 rows fits well inside this. */
-export const BATCH_MAX_BODY_BYTES = 2 * 1024 * 1024;
+export { BATCH_MAX_BODY_BYTES };
 
 /**
  * Refuse a body over 2 MB, or one with no stated size, before reading it.

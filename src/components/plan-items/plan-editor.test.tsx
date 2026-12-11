@@ -175,6 +175,71 @@ describe("PlanEditor saves", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("two saves waiting behind a running save do not send the same revision", async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((r) => (releaseFirst = r));
+    const sent: number[] = [];
+    let rev = 3;
+    const answer = (body: unknown, status = 200) => ({
+      ok: status < 400,
+      status,
+      statusText: "",
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () => JSON.stringify(body),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== "PUT") return answer(detail());
+        const body = JSON.parse(String(init.body));
+        sent.push(body.revision);
+        if (sent.length === 1) await firstHeld;
+        if (body.revision !== rev) return answer({ detail: "changed" }, 409);
+        rev += 1;
+        return answer(detail({ revision: rev, rows: body.rows }));
+      }),
+    );
+    wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "One" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" })); // save 1, held
+    await waitFor(() => expect(sent).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, One" }), { target: { value: "Two" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" })); // waiter A
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    fireEvent.click(screen.getByRole("button", { name: "3. Review" })); // waiter B (still dirty)
+    await act(async () => releaseFirst());
+
+    await waitFor(() => expect(sent.length).toBeGreaterThanOrEqual(2));
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(new Set(sent).size).toBe(sent.length);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("choosing Discard when leaving with unsaved edits saves nothing", async () => {
+    const fetchMock = mockFetch({ get: [{ status: 200, body: detail() }], put: [{ status: 200, body: detail({ revision: 4 }) }] });
+    const view = wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "Thrown away" } });
+    fireEvent.click(screen.getByRole("link", { name: /your plans/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /discard/i, hidden: false }));
+    view.unmount();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(puts(fetchMock)).toHaveLength(0);
+  });
+
+  it("shows a child under its parent even when the saved plan lists it later", async () => {
+    mockFetch({
+      get: [{ status: 200, body: detail({ rows: [{ tempId: "a", title: "Parent" }, { tempId: "b", title: "Other" }, { tempId: "c", title: "Child", parent: { tempId: "a" } }] }) }],
+      put: [{ status: 200, body: detail() }],
+    });
+    wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    const titles = screen.getAllByRole("textbox", { name: /^Title, / }).map((el) => (el as HTMLInputElement).value);
+    expect(titles).toEqual(["Parent", "Child", "Other"]);
+  });
+
   it("a 409 reloads the plan from the server instead of overwriting it", async () => {
     const theirs = detail({ revision: 5, rows: [{ tempId: "z", title: "Saved elsewhere" }] });
     const fetchMock = mockFetch({

@@ -10,12 +10,11 @@ import type { BatchFinding, BatchRowDraft } from "@/lib/openapi/schemas/work-ite
 import {
   BATCH_DESCRIPTION_MAX,
   BATCH_MAX_ASSIGNEES,
-  BATCH_MAX_ROWS,
   BATCH_MAX_TAGS,
   BATCH_TAG_MAX,
   BATCH_TITLE_MAX,
 } from "@/lib/openapi/schemas/work-item-batch";
-import { matrixToObjects, parseDelimited } from "@/lib/import/parse-file";
+import { matrixToObjects } from "@/lib/import/parse-file";
 
 export type Row = BatchRowDraft;
 
@@ -123,6 +122,39 @@ export function subtreeEnd(rows: readonly Row[], index: number): number {
   return end;
 }
 
+/**
+ * The rows in tree order: each row right after its parent and that parent's
+ * earlier children, otherwise in the order given. A draft saved by another
+ * tool (or by Cosmo appending rows) can hold a child far from its parent; the
+ * grid's add, paste and outdent assume a row's children follow it.
+ * Rows whose parent is not in the plan, or that sit in a loop, keep their place
+ * as top-level rows.
+ */
+export function treeOrder(rows: readonly Row[]): Row[] {
+  const ids = new Set(rows.map((r) => r.tempId));
+  const depths = rowDepths(rows);
+  const kids = new Map<string, Row[]>();
+  const roots: Row[] = [];
+  for (const r of rows) {
+    const pid = parentTempId(r);
+    // A row shown at depth 0 (no parent here, or a loop) is a root.
+    if (pid && ids.has(pid) && (depths.get(r.tempId) ?? 0) > 0) kids.set(pid, [...(kids.get(pid) ?? []), r]);
+    else roots.push(r);
+  }
+  const out: Row[] = [];
+  const seen = new Set<string>();
+  const walk = (r: Row) => {
+    if (seen.has(r.tempId)) return;
+    seen.add(r.tempId);
+    out.push(r);
+    for (const k of kids.get(r.tempId) ?? []) walk(k);
+  };
+  for (const r of roots) walk(r);
+  for (const r of rows) walk(r); // anything left (cannot happen; kept so no row is ever lost)
+  const same = out.every((r, i) => r === rows[i]);
+  return same ? [...rows] : out;
+}
+
 /** Insert a blank row after the row at `index` and its children, at the same parent. */
 export function insertRowAfter(rows: readonly Row[], index: number): Row[] {
   const at = rows[index];
@@ -178,6 +210,67 @@ const HEADER: Record<string, keyof Row | "assignees" | "hours" | "points" | "spr
 const fold = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, "");
 const splitList = (s: string) => s.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
 
+/** Longest `typeName` a save accepts (the row schema's limit). */
+const TYPE_NAME_MAX = 100;
+
+/**
+ * Cells from text copied out of a spreadsheet: tab between cells, a line per
+ * row. A cell that starts with a quote and has a matching closing quote right
+ * before a tab, line break or the end is a quoted cell (it may hold line breaks
+ * and "" for a quote), as spreadsheets copy it. Any other quote is plain text,
+ * so a lone leading quote never swallows the lines after it.
+ */
+export function parseClipboard(text: string): string[][] {
+  const t = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+  if (!t) return [];
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let i = 0;
+  while (i <= t.length) {
+    let cell = "";
+    let quoted = false;
+    if (t[i] === '"') {
+      // Find the closing quote: a " not followed by another ", then a tab, line break or the end.
+      let j = i + 1;
+      let value = "";
+      for (; j < t.length; j++) {
+        if (t[j] === '"') {
+          if (t[j + 1] === '"') {
+            value += '"';
+            j++;
+            continue;
+          }
+          break;
+        }
+        value += t[j];
+      }
+      const after = t[j + 1];
+      if (j < t.length && (after === undefined || after === "\t" || after === "\n")) {
+        cell = value;
+        quoted = true;
+        i = j + 1;
+      }
+    }
+    if (!quoted) {
+      let j = i;
+      while (j < t.length && t[j] !== "\t" && t[j] !== "\n") j++;
+      cell = t.slice(i, j);
+      i = j;
+    }
+    row.push(cell);
+    if (i >= t.length) {
+      rows.push(row);
+      break;
+    }
+    if (t[i] === "\n") {
+      rows.push(row);
+      row = [];
+    }
+    i++; // past the tab or line break
+  }
+  return rows;
+}
+
 /** True when YYYY-MM-DD names a day that exists (no month 13, no 31 June). */
 function realDay(iso: string): boolean {
   const d = new Date(`${iso}T00:00:00Z`);
@@ -215,8 +308,7 @@ const PRIORITIES = new Set(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
  * Returns null when the text is a single cell (an ordinary paste into a field).
  */
 export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent"] = null): Row[] | null {
-  // Quote-aware: a spreadsheet copies a cell with a line break as "first\nsecond".
-  const matrix = parseDelimited(text.replace(/[\r\n]+$/, ""), "\t");
+  const matrix = parseClipboard(text);
   if (matrix.length === 0) return null;
   if (matrix.length === 1 && matrix[0].length === 1) return null;
 
@@ -247,7 +339,7 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
       const title = (cells[0] ?? "").trim().slice(0, BATCH_TITLE_MAX);
       if (title) out.push({ tempId: newTempId(), title, parent });
     }
-    return out.slice(0, BATCH_MAX_ROWS);
+    return out;
   }
 
   const { headers, rows } = matrixToObjects(matrix, 0);
@@ -269,7 +361,9 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
         case "type": {
           const t = types.get(fold(v));
           if (t) row.workItemTypeId = t.id;
-          else row.typeName = v.slice(0, 100);
+          // Kept whole: a clipped name could match a different type. One too
+          // long to be any type's name is left out, and the row asks for a type.
+          else if (v.length <= TYPE_NAME_MAX) row.typeName = v;
           break;
         }
         case "teamId": {
@@ -315,5 +409,6 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
     });
     if (Object.keys(row).length > 2) out.push(row);
   }
-  return out.slice(0, BATCH_MAX_ROWS);
+  // Not capped here: the grid adds what fits and says how many did not.
+  return out;
 }

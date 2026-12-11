@@ -19,7 +19,7 @@ import { FetchError } from "@/lib/query/json-fetcher";
 import { notifyError } from "@/lib/errors/notify";
 import { cn } from "@/lib/utils";
 import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
-import { findingsByRow, type Row } from "@/lib/work-items/batch/editor";
+import { findingsByRow, treeOrder, type Row } from "@/lib/work-items/batch/editor";
 import { discardPlan, getPlan, savePlan, type BatchDetail } from "./api";
 import { PlanSetup } from "./plan-setup";
 import { BatchGrid } from "./batch-grid";
@@ -95,9 +95,10 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   const adopt = useCallback((detail: BatchDetail) => {
     // Update the ref now, not at the next render: a save waiting behind this
     // one must send the new revision, or the server refuses it as a conflict.
-    latest.current = { rows: detail.rows, piIntervalId: detail.piIntervalId, server: detail };
+    const ordered = treeOrder(detail.rows);
+    latest.current = { rows: ordered, piIntervalId: detail.piIntervalId, server: detail };
     setServer(detail);
-    setRows(detail.rows);
+    setRows(ordered);
     setPiIntervalId(detail.piIntervalId);
     edits.current = 0;
     setSaveState("saved");
@@ -122,7 +123,10 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   }, [adopt, refetchPlan]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (inFlight.current) await inFlight.current;
+    // Wait until no save is running. Several callers can be waiting at once (the
+    // autosave timer and a step change); the first to wake starts its save, and
+    // the rest see it and wait again, so two saves never send one revision.
+    while (inFlight.current) await inFlight.current;
     const { rows: sendRows, piIntervalId: sendPi, server: base } = latest.current;
     if (!base || base.status !== "DRAFT" || edits.current === 0) return true;
     const sentAt = edits.current;
@@ -145,7 +149,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
         if (edits.current === sentAt) {
           // Nothing typed while saving: show what the server stored (a type
           // named in words becomes the type itself, repeats are removed).
-          setRows(detail.rows);
+          setRows(treeOrder(detail.rows));
           setPiIntervalId(detail.piIntervalId);
           edits.current = 0;
           setSaveState("saved");
@@ -173,7 +177,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     try {
       return await run;
     } finally {
-      inFlight.current = null;
+      if (inFlight.current === run) inFlight.current = null;
     }
   }, [qc, queryKey, reload, sendSave]);
 
@@ -204,6 +208,12 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     setSaveState("dirty");
   }, []);
 
+  // "Discard" when leaving with unsaved edits: forget them, so nothing saves them on the way out.
+  const dropEdits = useCallback(() => {
+    edits.current = 0;
+    setSaveState("saved");
+  }, []);
+
   const goTo = (next: Step) => {
     if (saveState === "dirty") void save();
     setStep(next);
@@ -211,7 +221,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
 
   const discard = async () => {
     if (!server) return;
-    if (inFlight.current) await inFlight.current;
+    while (inFlight.current) await inFlight.current;
     try {
       await discardMutation.mutateAsync(latest.current.server?.revision ?? server.revision);
       edits.current = 0;
@@ -280,7 +290,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
         </div>
       }
     >
-      <UnsavedChangesGuard dirty={saveState !== "saved"} onSave={save} onDiscard={() => undefined} />
+      <UnsavedChangesGuard dirty={saveState !== "saved"} onSave={save} onDiscard={dropEdits} />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Link href={backHref} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4" /> Your plans

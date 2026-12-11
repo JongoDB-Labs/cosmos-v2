@@ -6,6 +6,8 @@ import {
   indentRow,
   insertRowAfter,
   subtreeEnd,
+  treeOrder,
+  parseClipboard,
   newTempId,
   outdentRow,
   removeRow,
@@ -108,6 +110,41 @@ describe("insertRowAfter", () => {
   });
 });
 
+describe("treeOrder", () => {
+  it("brings a child next to its parent, keeping the order otherwise", () => {
+    const out = treeOrder([r("a"), r("b"), r("c", "a"), r("d", "c")]);
+    expect(out.map((x) => x.tempId)).toEqual(["a", "c", "d", "b"]);
+  });
+  it("keeps a row under a missing parent in place, and orders a loop as the grid shows it", () => {
+    // rowDepths shows q at the top and p under it, so q comes first.
+    const rows = [r("x", "gone"), r("p", "q"), r("q", "p"), r("z")];
+    expect(treeOrder(rows).map((x) => x.tempId)).toEqual(["x", "q", "p", "z"]);
+  });
+  it("never loses or repeats a row", () => {
+    const rows = [r("a", "b"), r("b", "c"), r("c"), r("d", "a")];
+    const out = treeOrder(rows);
+    expect(out.map((x) => x.tempId).sort()).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("parseClipboard", () => {
+  it("splits tabs and lines, keeping a quoted cell with a line break whole", () => {
+    expect(parseClipboard('A\t"one\ntwo"\r\nB\tx\n')).toEqual([["A", "one\ntwo"], ["B", "x"]]);
+  });
+  it("reads \"\" inside a quoted cell as one quote", () => {
+    expect(parseClipboard('"say ""hi"""\tx')).toEqual([['say "hi"', "x"]]);
+  });
+  it("treats a lone leading quote as text, so the next line stays a row", () => {
+    expect(parseClipboard('"quoted start\nsecond line')).toEqual([['"quoted start'], ["second line"]]);
+  });
+  it("keeps a quote inside a value as typed", () => {
+    expect(parseClipboard('Fix 5" screen\tx')).toEqual([['Fix 5" screen', "x"]]);
+  });
+  it("keeps empty cells", () => {
+    expect(parseClipboard("a\t\tc")).toEqual([["a", "", "c"]]);
+  });
+});
+
 describe("findingsByRow", () => {
   it("groups by row, batch-wide under the empty key", () => {
     const m = findingsByRow([
@@ -202,6 +239,17 @@ describe("rowsFromPaste", () => {
     const tags = Array.from({ length: 30 }, (_, i) => `t${i}`).join(",");
     const [row] = rowsFromPaste(`Title\tDescription\tTags\n${"y".repeat(600)}\t${long}\t${tags}`, refs)!;
     expect(BatchRowDraft.safeParse(row).success).toBe(true);
+  });
+
+  it("does not cap the rows (the grid adds what fits and says how many did not)", () => {
+    const text = Array.from({ length: 260 }, (_, i) => `Item ${i}`).join("\n");
+    expect(rowsFromPaste(text, refs)!).toHaveLength(260);
+  });
+
+  it("leaves out a type name too long to be any type, rather than clipping it", () => {
+    const [row] = rowsFromPaste(`Title\tType\nX\tEpic${"x".repeat(120)}`, refs)!;
+    expect(row.typeName).toBeUndefined();
+    expect(row.workItemTypeId).toBeUndefined();
   });
 
   it("drops dates that do not exist", () => {
