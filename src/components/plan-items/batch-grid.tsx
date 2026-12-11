@@ -11,10 +11,11 @@ import { cn } from "@/lib/utils";
 import { datesFromInterval } from "@/lib/intervals/fill-dates";
 import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
 import type { BatchFinding } from "@/lib/openapi/schemas/work-item-batch";
-import { BATCH_MAX_BODY_BYTES, BATCH_MAX_ROWS, BATCH_MAX_TAGS, BATCH_TAG_MAX } from "@/lib/openapi/schemas/work-item-batch";
+import { BATCH_MAX_BODY_BYTES, BATCH_MAX_ROWS } from "@/lib/openapi/schemas/work-item-batch";
 import {
   blankRow,
   indentRow,
+  limitTags,
   insertRowAfter,
   subtreeEnd,
   outdentRow,
@@ -333,8 +334,7 @@ function TagsCell({ label, tags, onCommit }: { label: string; tags: string[]; on
       onChange={(e) => setText(e.target.value)}
       onBlur={() => {
         // Same limits as a save: each tag clipped, repeats and extras dropped.
-        const typed = (text ?? joined).split(",").map((t) => t.trim().slice(0, BATCH_TAG_MAX)).filter(Boolean);
-        const next = [...new Set(typed)].slice(0, BATCH_MAX_TAGS);
+        const next = limitTags((text ?? joined).split(","));
         setText(null);
         if (next.join(", ") !== joined) onCommit(next);
       }}

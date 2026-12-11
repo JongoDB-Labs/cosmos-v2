@@ -229,6 +229,44 @@ describe("PlanEditor saves", () => {
     expect(puts(fetchMock)).toHaveLength(0);
   });
 
+  it("Discard while a save runs and another waits: the discarded edits are never sent", async () => {
+    let releaseFirst!: () => void;
+    const firstHeld = new Promise<void>((r) => (releaseFirst = r));
+    const sentTitles: string[] = [];
+    const answer = (body: unknown) => ({
+      ok: true,
+      status: 200,
+      statusText: "",
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () => JSON.stringify(body),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method !== "PUT") return answer(detail());
+        const body = JSON.parse(String(init.body));
+        sentTitles.push(body.rows[0].title);
+        if (sentTitles.length === 1) await firstHeld;
+        return answer(detail({ revision: body.revision + 1, rows: body.rows }));
+      }),
+    );
+    const view = wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, First" }), { target: { value: "Kept" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" })); // save 1, held
+    await waitFor(() => expect(sentTitles).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, Kept" }), { target: { value: "Thrown away" } });
+    fireEvent.click(screen.getByRole("button", { name: "1. Setup" })); // save 2 waits
+    fireEvent.click(screen.getByRole("link", { name: /your plans/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /discard/i }));
+    await act(async () => releaseFirst());
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    view.unmount();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(sentTitles).toEqual(["Kept"]);
+  });
+
   it("shows a child under its parent even when the saved plan lists it later", async () => {
     mockFetch({
       get: [{ status: 200, body: detail({ rows: [{ tempId: "a", title: "Parent" }, { tempId: "b", title: "Other" }, { tempId: "c", title: "Child", parent: { tempId: "a" } }] }) }],

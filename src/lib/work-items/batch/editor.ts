@@ -132,13 +132,15 @@ export function subtreeEnd(rows: readonly Row[], index: number): number {
  */
 export function treeOrder(rows: readonly Row[]): Row[] {
   const ids = new Set(rows.map((r) => r.tempId));
+  // Two rows with one id (the checks report it): leave the order alone, so neither is lost.
+  if (ids.size !== rows.length) return [...rows];
   const depths = rowDepths(rows);
   const kids = new Map<string, Row[]>();
   const roots: Row[] = [];
   for (const r of rows) {
     const pid = parentTempId(r);
     // A row shown at depth 0 (no parent here, or a loop) is a root.
-    if (pid && ids.has(pid) && (depths.get(r.tempId) ?? 0) > 0) kids.set(pid, [...(kids.get(pid) ?? []), r]);
+    if (pid && pid !== r.tempId && ids.has(pid) && (depths.get(r.tempId) ?? 0) > 0) kids.set(pid, [...(kids.get(pid) ?? []), r]);
     else roots.push(r);
   }
   const out: Row[] = [];
@@ -210,6 +212,19 @@ const HEADER: Record<string, keyof Row | "assignees" | "hours" | "points" | "spr
 const fold = (s: string) => s.trim().toLowerCase().replace(/[\s_-]+/g, "");
 const splitList = (s: string) => s.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
 
+/**
+ * Tags within a save's limits: each clipped, one per spelling that differs only
+ * in case (the first is kept, as a save does), at most the allowed number.
+ */
+export function limitTags(tags: readonly string[]): string[] {
+  const byFold = new Map<string, string>();
+  for (const raw of tags) {
+    const t = raw.trim().slice(0, BATCH_TAG_MAX).trim();
+    if (t && !byFold.has(t.toLowerCase())) byFold.set(t.toLowerCase(), t);
+  }
+  return [...byFold.values()].slice(0, BATCH_MAX_TAGS);
+}
+
 /** Longest `typeName` a save accepts (the row schema's limit). */
 const TYPE_NAME_MAX = 100;
 
@@ -218,10 +233,10 @@ const TYPE_NAME_MAX = 100;
  * row. A cell that starts with a quote and has a matching closing quote right
  * before a tab, line break or the end is a quoted cell (it may hold line breaks
  * and "" for a quote), as spreadsheets copy it. Any other quote is plain text,
- * so a lone leading quote never swallows the lines after it.
+ * so a leading quote with no closing quote never swallows the lines after it.
  */
 export function parseClipboard(text: string): string[][] {
-  const t = text.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+  const t = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").replace(/\n+$/, "");
   if (!t) return [];
   const rows: string[][] = [];
   let row: string[] = [];
@@ -377,7 +392,7 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
           break;
         }
         case "tags":
-          row.tags = [...new Set(splitList(v).map((t) => t.slice(0, BATCH_TAG_MAX)))].slice(0, BATCH_MAX_TAGS);
+          row.tags = limitTags(splitList(v));
           break;
         case "sprint": {
           const s = sprints.get(fold(v));

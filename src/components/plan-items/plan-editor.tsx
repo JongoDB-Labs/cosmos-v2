@@ -85,6 +85,10 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   // Edits made since the plan was loaded or last saved. A save adopts the
   // server's copy of the rows only when nothing was typed while it ran.
   const edits = useRef(0);
+  // Bumped when the edit count is reset outside a save (Discard, or a plan
+  // loaded from the server): a save already running then must not subtract
+  // its count, or edits made later would be lost or forgotten edits resent.
+  const resets = useRef(0);
   const inFlight = useRef<Promise<boolean> | null>(null);
   // What a save sends: the page's copy as of the last render.
   const latest = useRef({ rows, piIntervalId, server });
@@ -100,6 +104,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     setServer(detail);
     setRows(ordered);
     setPiIntervalId(detail.piIntervalId);
+    resets.current += 1;
     edits.current = 0;
     setSaveState("saved");
   }, []);
@@ -130,6 +135,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     const { rows: sendRows, piIntervalId: sendPi, server: base } = latest.current;
     if (!base || base.status !== "DRAFT" || edits.current === 0) return true;
     const sentAt = edits.current;
+    const resetsAtSend = resets.current;
     setSaveState("saving");
     const run = (async () => {
       try {
@@ -146,7 +152,10 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
         latest.current = { ...latest.current, server: detail };
         setServer(detail);
         qc.setQueryData(queryKey, detail);
-        if (edits.current === sentAt) {
+        if (resets.current !== resetsAtSend) {
+          // The count was reset while saving; it now holds only edits made since.
+          if (edits.current === 0) setSaveState("saved");
+        } else if (edits.current === sentAt) {
           // Nothing typed while saving: show what the server stored (a type
           // named in words becomes the type itself, repeats are removed).
           setRows(treeOrder(detail.rows));
@@ -210,6 +219,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
 
   // "Discard" when leaving with unsaved edits: forget them, so nothing saves them on the way out.
   const dropEdits = useCallback(() => {
+    resets.current += 1;
     edits.current = 0;
     setSaveState("saved");
   }, []);

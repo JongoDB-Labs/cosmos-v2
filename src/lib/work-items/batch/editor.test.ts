@@ -7,6 +7,7 @@ import {
   insertRowAfter,
   subtreeEnd,
   treeOrder,
+  limitTags,
   parseClipboard,
   newTempId,
   outdentRow,
@@ -120,6 +121,13 @@ describe("treeOrder", () => {
     const rows = [r("x", "gone"), r("p", "q"), r("q", "p"), r("z")];
     expect(treeOrder(rows).map((x) => x.tempId)).toEqual(["x", "q", "p", "z"]);
   });
+  it("keeps a row that names itself as parent in its place", () => {
+    expect(treeOrder([r("a", "a"), r("b"), r("c", "d"), r("d")]).map((x) => x.tempId)).toEqual(["a", "b", "d", "c"]);
+  });
+  it("leaves the order alone when two rows share an id, so neither is lost", () => {
+    const rows = [r("a"), r("b"), r("c", "a"), { ...r("a"), title: "Distinct" }];
+    expect(treeOrder(rows)).toEqual(rows);
+  });
   it("never loses or repeats a row", () => {
     const rows = [r("a", "b"), r("b", "c"), r("c"), r("d", "a")];
     const out = treeOrder(rows);
@@ -140,8 +148,19 @@ describe("parseClipboard", () => {
   it("keeps a quote inside a value as typed", () => {
     expect(parseClipboard('Fix 5" screen\tx')).toEqual([['Fix 5" screen', "x"]]);
   });
+  it("ignores a byte-order mark before a quoted header", () => {
+    expect(parseClipboard('\uFEFF"Title"\t"Description"\nA\td')).toEqual([["Title", "Description"], ["A", "d"]]);
+  });
   it("keeps empty cells", () => {
     expect(parseClipboard("a\t\tc")).toEqual([["a", "", "c"]]);
+  });
+});
+
+describe("limitTags", () => {
+  it("drops tags that differ only in case, keeping the first spelling", () => {
+    // 20 spellings of "alpha" (one per mix of upper and lower case), then "beta".
+    const alphas = Array.from({ length: 20 }, (_, n) => [..."alpha"].map((c, i) => (n >> i) & 1 ? c.toUpperCase() : c).join(""));
+    expect(limitTags([...alphas, "beta"])).toEqual(["alpha", "beta"]);
   });
 });
 
