@@ -38,8 +38,14 @@ export interface BatchGridProps {
   findings: Map<string, BatchFinding[]>;
   onChange: (rows: Row[]) => void;
   /** Focus this row's title once the grid is on screen (opened from the Timeline). */
-  focusTempId?: string | null;
+  focusRow?: RowRef | null;
   onFocused?: () => void;
+}
+
+/** A row by its index in the plan, with the tempId it had then. */
+export interface RowRef {
+  index: number;
+  tempId: string;
 }
 
 /** The sprints a row may use: the PI and its sprints when a PI is chosen, else every interval. */
@@ -52,18 +58,21 @@ export function sprintChoices(refs: BatchRefs, piIntervalId: string | null) {
  * Step 2: one row per item. Rows nest under the row above with Indent;
  * pasting several lines from a spreadsheet into a title adds one row per line.
  */
-export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange, focusTempId, onFocused }: BatchGridProps) {
+export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange, focusRow, onFocused }: BatchGridProps) {
   const tableRef = useRef<HTMLTableElement>(null);
   useEffect(() => {
-    if (!focusTempId) return;
-    // By tempId, which holds whatever the row's place in the grid.
-    const input = tableRef.current?.querySelector<HTMLInputElement>(`tr[data-row="${focusTempId}"] input[aria-label^="Title, "]`);
+    if (!focusRow) return;
+    // By index while that row still has the same tempId (a draft may repeat
+    // a tempId); else the first row with that tempId.
+    const trs = [...(tableRef.current?.querySelectorAll<HTMLTableRowElement>("tbody > tr[data-row]") ?? [])];
+    const tr = trs[focusRow.index]?.dataset.row === focusRow.tempId ? trs[focusRow.index] : trs.find((t) => t.dataset.row === focusRow.tempId);
+    const input = tr?.querySelector<HTMLInputElement>('input[aria-label^="Title, "]');
     if (input) {
       input.focus();
       input.scrollIntoView?.({ block: "center" });
     }
     onFocused?.();
-  }, [focusTempId, onFocused]);
+  }, [focusRow, onFocused]);
   const depths = useMemo(() => rowDepths(rows), [rows]);
   const typeOptions: SearchableOption[] = useMemo(
     () => {

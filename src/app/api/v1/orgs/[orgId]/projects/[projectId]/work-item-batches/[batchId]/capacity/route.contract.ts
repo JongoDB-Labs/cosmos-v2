@@ -13,7 +13,7 @@ export const getWorkItemBatchCapacity = defineRoute({
   description:
     "Per sprint the plan's rows name: the load already there, the load the plan adds, and the stored capacity, "
     + "per person and per team (people and teams only with project read access). Load counts only items the caller "
-    + "can read; without that, it is unavailable. Needs sprint access. A plan that is no longer a draft answers 409. "
+    + "can read, and never archived ones; without read access, it is unavailable. Needs sprint access. A plan that is no longer a draft answers 409. "
     + "Browser session only: every API key is refused.",
   tags: ["Work items"],
   stability: "internal",

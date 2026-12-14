@@ -22,7 +22,7 @@ import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
 import { findingsByRow, treeOrder, type Row } from "@/lib/work-items/batch/editor";
 import { discardPlan, getPlan, savePlan, type BatchDetail } from "./api";
 import { PlanSetup } from "./plan-setup";
-import { BatchGrid } from "./batch-grid";
+import { BatchGrid, type RowRef } from "./batch-grid";
 import { ReviewTabs, type ReviewTab } from "./review-tabs";
 import { CapacityTab } from "./capacity-tab";
 
@@ -85,7 +85,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   // Kept across steps, so going back to Review opens the tab left open.
   const [reviewTab, setReviewTab] = useState<ReviewTab>("list");
   // A row to focus in Items once the grid is on screen (a Timeline bar's row).
-  const [focusRow, setFocusRow] = useState<string | null>(null);
+  const [focusRow, setFocusRow] = useState<RowRef | null>(null);
 
   // Edits made since the plan was loaded or last saved. A save adopts the
   // server's copy of the rows only when nothing was typed while it ran.
@@ -371,7 +371,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
             unit={unit}
             findings={byRow}
             onChange={(next) => edit({ rows: next })}
-            focusTempId={focusRow}
+            focusRow={focusRow}
             onFocused={() => setFocusRow(null)}
           />
           <div className="flex justify-end">
@@ -385,8 +385,8 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
           piIntervalId={piIntervalId}
           tab={reviewTab}
           onTabChange={setReviewTab}
-          onOpenRow={(tempId) => {
-            setFocusRow(tempId);
+          onOpenRow={(row) => {
+            setFocusRow(row);
             goTo("items");
           }}
           capacity={

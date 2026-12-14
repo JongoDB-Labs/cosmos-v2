@@ -8,6 +8,7 @@ import type { BatchFinding } from "@/lib/openapi/schemas/work-item-batch";
 import { rowDepths, type Row } from "@/lib/work-items/batch/editor";
 import type { BatchRefs } from "./api";
 import { BatchTimeline } from "./batch-timeline";
+import type { RowRef } from "./batch-grid";
 
 export const REVIEW_TABS = [
   { key: "list", label: "List" },
@@ -26,7 +27,7 @@ export interface ReviewTabsProps {
   tab: ReviewTab;
   onTabChange: (tab: ReviewTab) => void;
   /** Open the Items step on this row (a Timeline bar). */
-  onOpenRow: (tempId: string) => void;
+  onOpenRow: (row: RowRef) => void;
   /** The Capacity tab's content; it fetches its own numbers. */
   capacity: ReactNode;
   findings: BatchFinding[];

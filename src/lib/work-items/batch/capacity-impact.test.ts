@@ -15,6 +15,7 @@ const FOREIGN_TEAM = "00000000-0000-4000-8000-00000000f999";
 
 function input(over: Partial<CapacityImpactInput> = {}): CapacityImpactInput {
   return {
+    projectId: "00000000-0000-4000-8000-0000000000cc",
     unit: "points",
     hasTemplate: true,
     piId: PI,

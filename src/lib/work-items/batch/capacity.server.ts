@@ -60,7 +60,10 @@ async function existingLoad(
     );
     return items.map((i) => ({ intervalId: i.intervalId!, assigneeId: i.assigneeId, teamId: i.teamId, size: itemSize(i, unit) }));
   } catch (e) {
-    if (isTimeout(e)) return null;
+    if (isTimeout(e)) {
+      console.warn(`[batch-capacity] existing load timed out after ${timeoutMs} ms (org ${ctx.orgId}, project ${projectId})`);
+      return null;
+    }
     throw e;
   }
 }
@@ -140,6 +143,7 @@ export async function batchCapacity(
   ]);
 
   const impact = capacityImpact({
+    projectId,
     unit,
     hasTemplate: !!sector,
     piId: pi?.id ?? null,

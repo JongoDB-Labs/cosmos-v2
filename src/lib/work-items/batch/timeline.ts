@@ -37,7 +37,7 @@ export interface TimelineLane {
   label: string;
   depth: number;
   shape: TimelineShape;
-  /** A drawn day falls outside the row's sprint. */
+  /** The server's `dates_outside_interval` rule: start before the sprint starts, or due after it ends. */
   outsideSprint: boolean;
   /** Due after its parent row's due date. */
   dueAfterParent: boolean;
@@ -68,7 +68,8 @@ const LAST = "9999-12-31";
 /** A `YYYY-MM-DD` day as a day number, or null when it is not a real day. */
 export function dayNumber(s: string | null | undefined): number | null {
   if (!s || !isDay(s)) return null;
-  return Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10))) / MS_PER_DAY;
+  // Not Date.UTC: it reads years 0-99 as 1900-1999.
+  return Date.parse(`${s}T00:00:00Z`) / MS_PER_DAY;
 }
 
 /** An interval date (ISO date-time) as its UTC day number. */
@@ -149,10 +150,15 @@ export function timelineModel(
     const row = rows[index];
     const shape = shapes[index];
     const sprint = row.intervalId ? byId.get(row.intervalId) : undefined;
-    const sprintSpan = sprint ? span(intervalDay(sprint.startDate), intervalDay(sprint.endDate)) : null;
-    const outsideSprint = !!sprintSpan && drawnDays(shape).some((d) => d < sprintSpan.start || d > sprintSpan.end);
-    const p = parentIndex[index];
+    const start = dayNumber(row.startDate);
     const due = dayNumber(row.dueDate);
+    const sprintStart = sprint ? intervalDay(sprint.startDate) : null;
+    const sprintEnd = sprint ? intervalDay(sprint.endDate) : null;
+    // As validate.ts: only the start is checked against the sprint's start,
+    // only the due date against its end.
+    const outsideSprint =
+      (start !== null && sprintStart !== null && start < sprintStart) || (due !== null && sprintEnd !== null && due > sprintEnd);
+    const p = parentIndex[index];
     const parentDue = p === null ? null : dayNumber(rows[p].dueDate);
     return {
       index,

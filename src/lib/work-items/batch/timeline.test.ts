@@ -133,19 +133,39 @@ describe("timelineModel", () => {
     expect(timelineModel([{ tempId: "z" }], [], null).lanes[0].label).toBe("Untitled row 1");
   });
 
-  it("marks: outside its sprint at a bar's start, a bar's end, or a due-only diamond before the sprint", () => {
+  it("marks: outside its sprint exactly as the server warns (start before the sprint, or due after it)", () => {
     const m = timelineModel(
       [
         { tempId: "in", intervalId: S1, startDate: "2027-01-11", dueDate: "2027-01-24" },
         { tempId: "early", intervalId: S1, startDate: "2027-01-10", dueDate: "2027-01-20" },
         { tempId: "late", intervalId: S1, startDate: "2027-01-12", dueDate: "2027-01-25" },
-        { tempId: "diamond", intervalId: S1, dueDate: "2027-01-05" },
+        // The server checks a due date only against the sprint's end.
+        { tempId: "dueBefore", intervalId: S1, dueDate: "2027-01-05" },
+        { tempId: "dueAfter", intervalId: S1, dueDate: "2027-01-30" },
+        // And a start date only against the sprint's start.
+        { tempId: "startAfter", intervalId: S1, startDate: "2027-01-30" },
+        { tempId: "startBefore", intervalId: S1, startDate: "2027-01-05" },
       ],
       intervals,
       PI,
     );
     const by = new Map(m.lanes.map((l) => [l.tempId, l.outsideSprint]));
-    expect(Object.fromEntries(by)).toEqual({ in: false, early: true, late: true, diamond: true });
+    expect(Object.fromEntries(by)).toEqual({
+      in: false,
+      early: true,
+      late: true,
+      dueBefore: false,
+      dueAfter: true,
+      startAfter: false,
+      startBefore: true,
+    });
+  });
+
+  it("day math keeps years below 100 (no 1900 shift)", () => {
+    expect(d("0100-01-02") - d("0099-12-30")).toBe(3);
+    const m = timelineModel([{ tempId: "old", startDate: "0099-12-30", dueDate: "0100-01-02" }], [], null);
+    expect(m.lanes[0].shape).toEqual({ kind: "bar", start: d("0099-12-30"), end: d("0100-01-02") });
+    expect(m.datesToFix).toEqual([]);
   });
 
   it("marks: a child due after its parent's due date", () => {

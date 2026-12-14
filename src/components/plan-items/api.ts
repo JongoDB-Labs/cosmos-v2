@@ -42,6 +42,6 @@ export function discardPlan(orgId: string, projectId: string, batchId: string, r
   return jsonFetch<BatchSummary>(`${base(orgId, projectId)}/${batchId}?revision=${revision}`, { method: "DELETE" });
 }
 
-export function getCapacity(orgId: string, projectId: string, batchId: string) {
-  return jsonFetch<BatchCapacity>(`${base(orgId, projectId)}/${batchId}/capacity`);
+export function getCapacity(orgId: string, projectId: string, batchId: string, signal?: AbortSignal) {
+  return jsonFetch<BatchCapacity>(`${base(orgId, projectId)}/${batchId}/capacity`, { signal });
 }

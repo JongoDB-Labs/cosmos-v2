@@ -8,8 +8,11 @@
 //     Reload button, never reloads by itself, and Reload adopts nothing if the
 //     page was edited while it ran;
 //   - a changed unit shows the refresh message, not numbers;
+//   - a 409 (no longer a draft) offers the plan reload, never "Try again";
+//   - leaving the tab cancels its request, so reopening asks again;
 //   - the tabs move with arrow keys, Home and End;
-//   - a Timeline bar opens Items on its row, and Review then reopens Timeline.
+//   - a Timeline bar opens Items on its row (by index, when tempIds repeat),
+//     and Review then reopens Timeline.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, act, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -275,6 +278,106 @@ describe("Capacity tab", () => {
     expect(annRow()).toBeNull();
   });
 
+  it("over capacity and rows that can't have capacity: status in text; Unassigned shows — and no status", async () => {
+    const over = { before: 8, added: 4, after: 12, capacity: 10, over: true };
+    const none = { before: 1, added: 0, after: 1, capacity: null, over: null };
+    mockFetch({
+      plan: [{ status: 200, body: detail() }],
+      put: [],
+      cap: [
+        {
+          status: 200,
+          body: capacity({
+            sprints: [
+              {
+                intervalId: SPRINT,
+                name: "Sprint 1",
+                total: over,
+                people: [{ userId: USER, name: "Ann", ...over }, { userId: "unassigned", name: "Unassigned", ...none }],
+                teams: [{ teamId: "no_team", name: "No team", shared: false, capacitySet: "none", setCount: 0, memberCount: 0, ...none }],
+              },
+            ],
+          }),
+        },
+      ],
+    });
+    wrap();
+    await openTab("Capacity");
+    await waitFor(() => expect(annRow()).not.toBeNull());
+    expect(annRow()!).toHaveTextContent(/Ann\s*8\s*4\s*12\s*10\s*Over capacity/);
+    const unassigned = screen.getByRole("row", { name: /^Unassigned/ });
+    expect(unassigned).toHaveTextContent(/^Unassigned\s*1\s*0\s*1\s*—$/);
+    expect(unassigned).not.toHaveTextContent("Not set");
+    expect(screen.getByRole("row", { name: /^No team/ })).toHaveTextContent(/^No team\s*1\s*0\s*1\s*—$/);
+  });
+
+  it("a 409 (no longer a draft): a plain message and Reload plan, which shows the plan's real status", async () => {
+    const f = mockFetch({
+      plan: [{ status: 200, body: detail() }, { status: 200, body: detail({ status: "DISCARDED", revision: 4 }) }],
+      put: [],
+      cap: [{ status: 409, body: { title: "This plan is no longer a draft." } }],
+    });
+    wrap();
+    await openTab("Capacity");
+    await screen.findByText(/This plan is no longer a draft/);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reload plan" }));
+    await screen.findByText("This plan was discarded");
+    expect(calls(f, CAP_URL)).toBe(1);
+  });
+
+  it("a 404: a plain message, no Try again", async () => {
+    mockFetch({ plan: [{ status: 200, body: detail() }], put: [], cap: [{ status: 404, body: { title: "Not found" } }] });
+    wrap();
+    await openTab("Capacity");
+    await screen.findByText(/This plan wasn't found/);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("reopening the tab while the first request is still running starts a new request", async () => {
+    const first = deferred();
+    const f = mockFetch({
+      plan: [{ status: 200, body: detail() }],
+      put: [],
+      cap: [first.promise, { status: 200, body: capacity({}, 4) }],
+    });
+    wrap();
+    await openTab("Capacity");
+    await waitFor(() => expect(calls(f, CAP_URL)).toBe(1));
+    const signal = f.mock.calls.find(([u]) => u === CAP_URL)![1]!.signal!;
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
+    await waitFor(() => expect(signal.aborted).toBe(true));
+    fireEvent.click(screen.getByRole("tab", { name: "Capacity" }));
+    await waitFor(() => expect(calls(f, CAP_URL)).toBe(2));
+    await waitFor(() => expect(annRow()).toHaveTextContent(/Ann\s*4\s*2\s*6\s*10/));
+    // The old answer, arriving late, changes nothing.
+    await act(async () => first.resolve({ status: 200, body: capacity({}, 9) }));
+    expect(annRow()).toHaveTextContent(/Ann\s*4\s*2\s*6\s*10/);
+  });
+
+  it("unsaved edits typed before the click: no Reload, and a click does nothing", async () => {
+    const put = deferred();
+    const f = mockFetch({
+      plan: [{ status: 200, body: detail() }, { status: 200, body: detail({ revision: 4, rows: [{ tempId: "x", title: "From the other tab" }] }) }],
+      put: [put.promise],
+      cap: [{ status: 200, body: capacity({ revision: 4 }) }],
+    });
+    wrap();
+    await openTab("Capacity");
+    const reloadButton = await screen.findByRole("button", { name: "Reload" });
+    // Edits typed, then back to Review: the save is still running.
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title, Story one" }), { target: { value: "Typed first" } });
+    fireEvent.click(screen.getByRole("button", { name: "3. Review" }));
+    expect(within(screen.getByRole("tabpanel")).getByText("Checking your latest changes…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+    fireEvent.click(reloadButton);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls(f, PLAN_URL)).toBe(1);
+    fireEvent.click(screen.getByRole("button", { name: "2. Items" }));
+    expect(screen.getByRole("textbox", { name: "Title, Typed first" })).toHaveValue("Typed first");
+  });
+
   it("a unit that differs from the page's shows the refresh message, not numbers", async () => {
     mockFetch({ plan: [{ status: 200, body: detail() }], put: [], cap: [{ status: 200, body: capacity({ unit: "hours" }) }] });
     wrap();
@@ -328,6 +431,24 @@ describe("Review tabs and Timeline", () => {
     await waitFor(() => expect(document.activeElement).toBe(title));
     fireEvent.click(screen.getByRole("button", { name: "3. Review" }));
     expect(screen.getByRole("tab", { name: "Timeline" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("two rows sharing a tempId: clicking the second bar focuses the second row", async () => {
+    const rows = [
+      { tempId: "d", title: "First twin", startDate: "2027-01-11", dueDate: "2027-01-12" },
+      { tempId: "d", title: "Second twin", startDate: "2027-01-13", dueDate: "2027-01-14" },
+    ];
+    mockFetch({ plan: [{ status: 200, body: detail({ rows }) }], put: [], cap: [{ status: 200, body: capacity() }] });
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined); // React: duplicate keys
+    try {
+      wrap();
+      await openTab("Timeline");
+      fireEvent.click(screen.getByRole("button", { name: /^Second twin, / }));
+      const title = await screen.findByRole("textbox", { name: "Title, Second twin" });
+      await waitFor(() => expect(document.activeElement).toBe(title));
+    } finally {
+      err.mockRestore();
+    }
   });
 
   it("a row with no dates is listed, and its entry opens Items on it", async () => {

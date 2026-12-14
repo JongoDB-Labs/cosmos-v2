@@ -56,6 +56,8 @@ export interface CapacityImpact {
 }
 
 export interface CapacityImpactInput {
+  /** The plan's project: its teams and items are all in it. */
+  projectId: string;
   unit: CapacityUnit;
   /** False for a project with no template: capacity is stored in hours there, so no over / under. */
   hasTemplate: boolean;
@@ -149,11 +151,11 @@ export function capacityImpact(input: CapacityImpactInput): CapacityImpact {
   const teamIds = new Set(teams.map((t) => t.id));
   // itemTeamIds' roster, limited to current members (a removed person is on no team).
   const rosters = new Map(
-    teams.map((t) => [t.id, { projectId: "", userIds: t.memberUserIds.filter((u) => members.has(u)) }]),
+    teams.map((t) => [t.id, { projectId: input.projectId, userIds: t.memberUserIds.filter((u) => members.has(u)) }]),
   );
   const teamsOf = (l: Load): string[] =>
     // An own team outside this project counts as no own team.
-    itemTeamIds({ projectId: "", assigneeId: l.assigneeId, teamId: l.teamId && teamIds.has(l.teamId) ? l.teamId : null }, rosters);
+    itemTeamIds({ projectId: input.projectId, assigneeId: l.assigneeId, teamId: l.teamId && teamIds.has(l.teamId) ? l.teamId : null }, rosters);
 
   const sprints: CapacitySprintView[] = input.sprints.map((s) => {
     const loads: [Load, "before" | "added"][] = [

@@ -154,15 +154,41 @@ describe("existing load", () => {
     await prisma.intervalCapacity.create({ data: { intervalId: s1, userId: w.owner, capacity: 9 } });
     const id = await draft(owner, [{ tempId: "a", title: "A", intervalId: s1, storyPoints: 2 }]);
 
-    // Hold a lock that the load's read must wait for, past its budget.
+    // Hold a lock that the load's read must wait for, past its budget. This
+    // file runs in parallel with the other DB tests, so, as the migration
+    // tests that lock work_items: the lock is tried, never waited for
+    // (NOWAIT, retried while busy), lock_timeout bounds any later wait, and it
+    // is held only for this one short call.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     let c: BatchCapacity | null = null;
-    await prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE`;
-        c = await cap(owner, id, { loadTimeoutMs: 300 });
-      },
-      { timeout: 20_000, maxWait: 10_000 },
-    );
+    let elapsed = Infinity;
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      let locked = false;
+      try {
+        await prisma.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`LOCK TABLE work_items IN ACCESS EXCLUSIVE MODE NOWAIT`;
+            await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+            locked = true;
+            const t0 = Date.now();
+            c = await cap(owner, id, { loadTimeoutMs: 300 });
+            elapsed = Date.now() - t0;
+          },
+          { timeout: 20_000, maxWait: 10_000 },
+        );
+        break;
+      } catch (e) {
+        // Busy (lock_not_available): try again shortly.
+        if (locked || !/55P03|could not obtain lock/.test(String((e as Error)?.message ?? e))) throw e;
+        if (Date.now() > deadline) throw new Error("could not take the work_items lock in 20s");
+        await new Promise((r) => setTimeout(r, 20 + Math.random() * 60));
+      }
+    }
+    // loadTimeoutMs is honoured: well under the 5 s default budget.
+    expect(elapsed).toBeLessThan(2_000);
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[batch-capacity\] existing load timed out after 300 ms/));
+    warn.mockRestore();
     expect(c!.loadUnavailable).toBe(true);
     expect(sprintOf(c!, s1)!.total).toMatchObject({ before: null, added: 2, after: null, capacity: 9 });
   });

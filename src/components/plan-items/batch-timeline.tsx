@@ -7,14 +7,15 @@ import { cn } from "@/lib/utils";
 import type { Row } from "@/lib/work-items/batch/editor";
 import { dayString, timelineModel, type TimelineLane } from "@/lib/work-items/batch/timeline";
 import type { BatchRefs } from "./api";
+import type { RowRef } from "./batch-grid";
 
 export interface BatchTimelineProps {
   rows: Row[];
   refs: BatchRefs;
   /** The PI chosen on screen. Used only when it is a PI of this project. */
   piIntervalId: string | null;
-  /** Open the Items step on this row. */
-  onOpenRow: (tempId: string) => void;
+  /** Open the Items step on this row (its index in the plan, and its tempId). */
+  onOpenRow: (row: RowRef) => void;
 }
 
 const LABEL_WIDTH = "w-64";
@@ -106,7 +107,7 @@ export function BatchTimeline({ rows, refs, piIntervalId, onOpenRow }: BatchTime
                             aria-label={name}
                             title={name}
                             data-bar={lane.tempId}
-                            onClick={() => onOpenRow(lane.tempId)}
+                            onClick={() => onOpenRow({ index: lane.index, tempId: lane.tempId })}
                             className={cn(
                               "absolute top-2 h-5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                               warn ? "bg-[var(--status-review-text)]" : "bg-primary",
@@ -119,7 +120,7 @@ export function BatchTimeline({ rows, refs, piIntervalId, onOpenRow }: BatchTime
                             aria-label={name}
                             title={name}
                             data-bar={lane.tempId}
-                            onClick={() => onOpenRow(lane.tempId)}
+                            onClick={() => onOpenRow({ index: lane.index, tempId: lane.tempId })}
                             className={cn(
                               "absolute top-2.5 h-4 w-4 -translate-x-1/2 rotate-45 rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                               warn ? "bg-[var(--status-review-text)]" : "bg-primary",
@@ -146,12 +147,12 @@ export function BatchTimeline({ rows, refs, piIntervalId, onOpenRow }: BatchTime
         <p className="text-sm text-muted-foreground">No dated items yet.</p>
       )}
       <RowList title="Dates to fix" hint="The start date is after the due date." lanes={model.datesToFix} onOpenRow={onOpenRow} />
-      <RowList title="No dates" hint="Give these a start or due date, or a sprint, to place them." lanes={model.noDates} onOpenRow={onOpenRow} />
+      <RowList title="No dates" hint="Give these a start or due date to place them." lanes={model.noDates} onOpenRow={onOpenRow} />
     </div>
   );
 }
 
-function RowList({ title, hint, lanes, onOpenRow }: { title: string; hint: string; lanes: TimelineLane[]; onOpenRow: (tempId: string) => void }) {
+function RowList({ title, hint, lanes, onOpenRow }: { title: string; hint: string; lanes: TimelineLane[]; onOpenRow: (row: RowRef) => void }) {
   if (lanes.length === 0) return null;
   return (
     <section aria-label={title} className="space-y-1">
@@ -162,7 +163,7 @@ function RowList({ title, hint, lanes, onOpenRow }: { title: string; hint: strin
       <ul className="flex flex-wrap gap-1">
         {lanes.map((l) => (
           <li key={l.index}>
-            <Button size="xs" variant="outline" onClick={() => onOpenRow(l.tempId)}>
+            <Button size="xs" variant="outline" onClick={() => onOpenRow({ index: l.index, tempId: l.tempId })}>
               {l.label}
             </Button>
           </li>

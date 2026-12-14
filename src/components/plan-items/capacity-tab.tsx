@@ -45,7 +45,9 @@ export function CapacityTab({ orgId, projectId, batchId, unit, savedRevision, sa
   const [openedAt] = useState(() => Date.now());
   const q = useQuery({
     queryKey,
-    queryFn: () => getCapacity(orgId, projectId, batchId),
+    // The signal lets leaving the tab cancel the request, so reopening it
+    // starts a new one rather than waiting on the old answer.
+    queryFn: ({ signal }) => getCapacity(orgId, projectId, batchId, signal),
     enabled: saved,
     staleTime: 0,
     gcTime: 0,
@@ -74,18 +76,39 @@ export function CapacityTab({ orgId, projectId, batchId, unit, savedRevision, sa
       setReloading(false);
     }
   };
+  // After a 409: adopt the plan's real status; never ask for numbers again.
+  const reloadPlan = async () => {
+    setReloading(true);
+    try {
+      await onReload();
+    } finally {
+      setReloading(false);
+    }
+  };
 
   if (!saved) return <Status>{CHECKING}</Status>;
   if (q.isError) {
-    const forbidden = q.error instanceof FetchError && q.error.status === 403;
+    const status = q.error instanceof FetchError ? q.error.status : null;
+    if (status === 403) return <Status>You can&apos;t see capacity for this project.</Status>;
+    if (status === 404) return <Status>This plan wasn&apos;t found. It may have been discarded.</Status>;
+    if (status === 409) {
+      // Asking again would get the same answer: load the plan instead, so the
+      // page shows its real status (only if nothing here is unsaved).
+      return (
+        <Status>
+          This plan is no longer a draft.{" "}
+          <Button size="xs" variant="outline" disabled={reloading} onClick={() => void reloadPlan()}>
+            Reload plan
+          </Button>
+        </Status>
+      );
+    }
     return (
       <Status>
-        {forbidden ? "You can't see capacity for this project." : "Couldn't load capacity. "}
-        {forbidden ? null : (
-          <Button size="xs" variant="outline" onClick={() => void refetch()}>
-            Try again
-          </Button>
-        )}
+        Couldn&apos;t load capacity.{" "}
+        <Button size="xs" variant="outline" onClick={() => void refetch()}>
+          Try again
+        </Button>
       </Status>
     );
   }
@@ -134,7 +157,7 @@ function CapacityView({ data }: { data: BatchCapacity }) {
   return (
     <div className="space-y-4" data-capacity>
       <p className="text-sm text-muted-foreground">
-        Load is in {unitLabel}: every item in the sprint you can see, done or not. People are counted by primary assignee.
+        Load is in {unitLabel}: every item in the sprint you can see, done or not; archived items are not counted. People are counted by primary assignee.
       </p>
       {[...notes, ...counts].map((n) => (
         <p key={n} className="text-sm">
@@ -160,7 +183,7 @@ function SprintCapacity({ sprint, data }: { sprint: Sprint; data: BatchCapacity 
           caption={`People, ${sprint.name}`}
           head="Person"
           data={data}
-          rows={sprint.people.map((p) => ({ key: p.userId, name: p.name, n: p }))}
+          rows={sprint.people.map((p) => ({ key: p.userId, name: p.name, n: p, noCapacity: p.userId === "unassigned" }))}
         />
       ) : null}
       {sprint.teams ? (
@@ -172,6 +195,7 @@ function SprintCapacity({ sprint, data }: { sprint: Sprint; data: BatchCapacity 
             key: t.teamId,
             name: t.shared ? `${t.name} (shared)` : t.name,
             n: t,
+            noCapacity: t.teamId === "no_team",
             capacityNote: t.capacitySet === "some" ? `${t.setCount} of ${t.memberCount} set` : undefined,
           }))}
         />
@@ -191,7 +215,8 @@ function CapacityTable({
   caption: string;
   head: string;
   data: BatchCapacity;
-  rows: { key: string; name: string; n: Numbers; capacityNote?: string }[];
+  /** noCapacity: a row that can never have capacity (Unassigned, No team): "—" and no status. */
+  rows: { key: string; name: string; n: Numbers; capacityNote?: string; noCapacity?: boolean }[];
 }) {
   if (rows.length === 0) return null;
   return (
@@ -215,11 +240,13 @@ function CapacityTable({
               <td className="px-2 py-1.5 text-right tabular-nums">{show(r.n.added)}</td>
               <td className="px-2 py-1.5 text-right tabular-nums">{show(r.n.after)}</td>
               <td className="px-2 py-1.5 text-right tabular-nums">
-                {r.n.capacity === null ? "Not set" : data.hasTemplate ? String(r.n.capacity) : `${r.n.capacity} hours`}
+                {r.noCapacity ? "—" : r.n.capacity === null ? "Not set" : data.hasTemplate ? String(r.n.capacity) : `${r.n.capacity} hours`}
                 {r.capacityNote ? <span className="block text-xs text-muted-foreground">{r.capacityNote}</span> : null}
               </td>
               <td className={cn("px-2 py-1.5", r.n.over && "text-[var(--status-review-text)]")}>
-                {r.n.over === true ? (
+                {r.noCapacity ? (
+                  ""
+                ) : r.n.over === true ? (
                   <span className="inline-flex items-center gap-1">
                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
                     Over capacity
