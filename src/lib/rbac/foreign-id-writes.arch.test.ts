@@ -73,8 +73,9 @@ const NAMED = new Set([
   // A project: visible to the caller (team scoping and a key's ceiling), in the org.
   "requireProjectVisible", "requireProjectVisibleIf", "requireProjectRead", "requireProjectManage",
   "assertProjectRead", "assertProjectManage", "canAttachToProject",
-  // A team: one of this project's.
-  "teamProjectError",
+  // A team: one of this project's. teamItemScope looks the team up within the
+  // project, and a foreign team matches nothing.
+  "teamProjectError", "teamItemScope",
   // A person: a current member of the org.
   "assertAssigneesInOrg", "assignableMembersWhere", "assertOrgMember", "allOrgMembers", "editorProblem",
   "loadMemberAuthContext",
