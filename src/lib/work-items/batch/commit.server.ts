@@ -24,6 +24,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
+import { batchCorrelationId } from "@/lib/automation/batch-marker";
 import type { AuthContext } from "@/lib/rbac/check";
 import { ProblemError } from "@/lib/openapi/problem";
 import { requireAccessForEach } from "@/lib/abac/require-access";
@@ -149,7 +150,8 @@ async function commitOnce(
   if (first.check.hasErrors) throw new BatchCheckError(422, HAS_ERRORS, first.check.findings, first.hash);
   if (first.hash !== sent.reviewHash) throw new BatchCheckError(409, SOMETHING_CHANGED, first.check.findings, first.hash);
 
-  const meta: WriteMeta = { actorId: ctx.userId, source: "IMPORT" };
+  // The marker makes every automation run this commit starts count as one (batch-marker.ts).
+  const meta: WriteMeta = { actorId: ctx.userId, source: "IMPORT", correlationId: batchCorrelationId(batchId) };
   await observer.afterPreflight?.();
 
   const outcome = await prisma.$transaction(
