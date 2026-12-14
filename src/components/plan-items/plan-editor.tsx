@@ -23,7 +23,8 @@ import { findingsByRow, treeOrder, type Row } from "@/lib/work-items/batch/edito
 import { discardPlan, getPlan, savePlan, type BatchDetail } from "./api";
 import { PlanSetup } from "./plan-setup";
 import { BatchGrid } from "./batch-grid";
-import { ReviewTabs } from "./review-tabs";
+import { ReviewTabs, type ReviewTab } from "./review-tabs";
+import { CapacityTab } from "./capacity-tab";
 
 export interface PlanEditorProps {
   orgId: string;
@@ -53,8 +54,8 @@ type SaveState = "saved" | "dirty" | "saving" | "error";
  * and the refs. A save from another tab in between makes the server answer 409,
  * and the page reloads the plan rather than overwrite it.
  *
- * Nothing here creates a work item. Creating the plan's items comes in a later
- * change, with the review of the timeline and capacity.
+ * Nothing here creates a work item. Review previews the plan (a timeline and
+ * its effect on each sprint's capacity); creating the items comes later.
  */
 export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName, batchId, unit }: PlanEditorProps) {
   const router = useRouter();
@@ -81,6 +82,10 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   const [piIntervalId, setPiIntervalId] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("setup");
   const [saveState, setSaveState] = useState<SaveState>("saved");
+  // Kept across steps, so going back to Review opens the tab left open.
+  const [reviewTab, setReviewTab] = useState<ReviewTab>("list");
+  // A row to focus in Items once the grid is on screen (a Timeline bar's row).
+  const [focusRow, setFocusRow] = useState<string | null>(null);
 
   // Edits made since the plan was loaded or last saved. A save adopts the
   // server's copy of the rows only when nothing was typed while it ran.
@@ -89,6 +94,9 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   // loaded from the server): a save already running then must not subtract
   // its count, or edits made later would be lost or forgotten edits resent.
   const resets = useRef(0);
+  // Every edit, ever: only goes up. A reload adopts its answer only if no edit
+  // happened while it ran.
+  const editSeq = useRef(0);
   const inFlight = useRef<Promise<boolean> | null>(null);
   // What a save sends: the page's copy as of the last render.
   const latest = useRef({ rows, piIntervalId, server });
@@ -126,6 +134,29 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     adopt(fresh.data);
     return true;
   }, [adopt, refetchPlan]);
+
+  /**
+   * Load the plan again after another tab saved it, but only when this page
+   * has nothing to lose: no unsaved edit and no save running, at the click and
+   * again when the answer comes. False, adopting nothing, otherwise. Its own
+   * request, so the first-load effect never sees the answer.
+   */
+  const reloadIfUnchanged = useCallback(async (): Promise<boolean> => {
+    if (edits.current !== 0 || inFlight.current) return false;
+    const seq = editSeq.current;
+    const revision = latest.current.server?.revision;
+    let fresh: BatchDetail;
+    try {
+      fresh = await getPlan(orgId, projectId, batchId);
+    } catch (err) {
+      notifyError(err, "Couldn't reload the plan.");
+      return false;
+    }
+    if (editSeq.current !== seq || edits.current !== 0 || inFlight.current || latest.current.server?.revision !== revision) return false;
+    adopt(fresh);
+    qc.setQueryData(queryKey, fresh);
+    return true;
+  }, [adopt, batchId, orgId, projectId, qc, queryKey]);
 
   const save = useCallback(async (): Promise<boolean> => {
     // Wait until no save is running. Several callers can be waiting at once (the
@@ -212,6 +243,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
 
   const edit = useCallback((next: { rows?: Row[]; piIntervalId?: string | null }) => {
     edits.current += 1;
+    editSeq.current += 1;
     if (next.rows) setRows(next.rows);
     if (next.piIntervalId !== undefined) setPiIntervalId(next.piIntervalId);
     setSaveState("dirty");
@@ -339,6 +371,8 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
             unit={unit}
             findings={byRow}
             onChange={(next) => edit({ rows: next })}
+            focusTempId={focusRow}
+            onFocused={() => setFocusRow(null)}
           />
           <div className="flex justify-end">
             <Button onClick={() => goTo("review")}>Review</Button>
@@ -348,6 +382,24 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
         <ReviewTabs
           rows={rows}
           refs={server.refs}
+          piIntervalId={piIntervalId}
+          tab={reviewTab}
+          onTabChange={setReviewTab}
+          onOpenRow={(tempId) => {
+            setFocusRow(tempId);
+            goTo("items");
+          }}
+          capacity={
+            <CapacityTab
+              orgId={orgId}
+              projectId={projectId}
+              batchId={batchId}
+              unit={unit}
+              savedRevision={server.revision}
+              saved={saveState === "saved"}
+              onReload={reloadIfUnchanged}
+            />
+          }
           findings={server.findings}
           byRow={byRow}
           checking={saveState !== "saved"}

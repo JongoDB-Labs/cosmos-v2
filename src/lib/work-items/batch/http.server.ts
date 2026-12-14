@@ -31,3 +31,16 @@ export function saveRateLimit(request: Request, userId: string) {
     headers: { "Retry-After": String(result.retryAfter) },
   });
 }
+
+/**
+ * Capacity reads: 60 a minute per person, per app process. Each one reads the
+ * plan's sprints' items, so a tight loop is refused.
+ */
+export function capacityRateLimit(request: Request, userId: string) {
+  const result = rateLimit(getRateLimitKey(request, "work-item-batch.capacity", userId), { capacity: 60, refillPerSecond: 1 });
+  if (result.allowed) return null;
+  return problem(429, "rate_limited", "Too many requests. Wait a moment and try again.", {
+    request,
+    headers: { "Retry-After": String(result.retryAfter) },
+  });
+}

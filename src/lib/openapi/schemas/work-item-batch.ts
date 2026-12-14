@@ -165,3 +165,64 @@ export const SaveWorkItemBatchBody = z
     rows: BatchRows,
   })
   .strict();
+
+/**
+ * One line of the capacity view. `null` means unavailable (existing load the
+ * caller can't read) or not set (no capacity stored). `over` is null when it
+ * can't be told: no capacity, a team where not every member has capacity set,
+ * load unavailable, or a project with no template (capacity there is in hours).
+ */
+const CapacityNumbers = {
+  before: z.number().nullable(),
+  added: z.number(),
+  after: z.number().nullable(),
+  capacity: z.number().nullable(),
+  over: z.boolean().nullable(),
+};
+
+export const BatchCapacityPerson = z.object({
+  /** A project member's id, or one of the two buckets. */
+  userId: z.union([Uuid, z.literal("not_in_project"), z.literal("unassigned")]),
+  name: z.string(),
+  ...CapacityNumbers,
+});
+
+export const BatchCapacityTeam = z.object({
+  teamId: z.union([Uuid, z.literal("no_team")]),
+  name: z.string(),
+  /** Some of this team's work also counts for another team (a person on both). */
+  shared: z.boolean(),
+  /** How many of the team's current members have capacity set. */
+  capacitySet: z.enum(["all", "some", "none"]),
+  setCount: z.number().int(),
+  memberCount: z.number().int(),
+  ...CapacityNumbers,
+});
+
+export const WorkItemBatchCapacity = z
+  .object({
+    /** The stored draft's revision these numbers are for. */
+    revision: z.number().int(),
+    unit: z.enum(["points", "hours"]),
+    /** False: load is in points and capacity is as stored in sprint planning (hours); no over or under. */
+    hasTemplate: z.boolean(),
+    sprints: z.array(
+      z.object({
+        intervalId: Uuid,
+        name: z.string(),
+        total: z.object(CapacityNumbers),
+        /** Absent without project read access. */
+        people: z.array(BatchCapacityPerson).optional(),
+        teams: z.array(BatchCapacityTeam).optional(),
+      }),
+    ),
+    /** Rows with an estimate whose interval is the chosen PI itself. */
+    notCountedOnPi: z.number().int(),
+    /** Other rows with an estimate that add no load (no kept sprint, or a bad estimate). */
+    notCounted: z.number().int(),
+    /** Existing items could not be read: before, after and over are null. */
+    loadUnavailable: z.boolean(),
+    /** No project read access: no people or teams. */
+    peopleUnavailable: z.boolean(),
+  })
+  .meta({ id: "WorkItemBatchCapacity" });

@@ -1,16 +1,34 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { AlertCircle, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { BatchFinding } from "@/lib/openapi/schemas/work-item-batch";
 import { rowDepths, type Row } from "@/lib/work-items/batch/editor";
 import type { BatchRefs } from "./api";
+import { BatchTimeline } from "./batch-timeline";
+
+export const REVIEW_TABS = [
+  { key: "list", label: "List" },
+  { key: "timeline", label: "Timeline" },
+  { key: "capacity", label: "Capacity" },
+  { key: "problems", label: "Problems" },
+] as const;
+export type ReviewTab = (typeof REVIEW_TABS)[number]["key"];
 
 export interface ReviewTabsProps {
   rows: Row[];
   refs: BatchRefs;
+  /** The PI chosen on screen (the Timeline checks it against the refs). */
+  piIntervalId: string | null;
+  /** The open tab. Kept by the editor, so coming back to Review keeps it. */
+  tab: ReviewTab;
+  onTabChange: (tab: ReviewTab) => void;
+  /** Open the Items step on this row (a Timeline bar). */
+  onOpenRow: (tempId: string) => void;
+  /** The Capacity tab's content; it fetches its own numbers. */
+  capacity: ReactNode;
   findings: BatchFinding[];
   byRow: Map<string, BatchFinding[]>;
   /** True while edits are unsaved: the findings shown are from the last save. */
@@ -20,19 +38,44 @@ export interface ReviewTabsProps {
   onEditRows: () => void;
 }
 
-const TABS = [
-  { key: "list", label: "List" },
-  { key: "problems", label: "Problems" },
-] as const;
-type Tab = (typeof TABS)[number]["key"];
-
 /**
- * Step 3: the plan as a tree, and every problem the server found. Errors must
+ * Step 3: the plan as a tree, on a timeline, against each sprint's capacity,
+ * and every problem the server found. Errors must
  * be fixed before the plan's items can be created; warnings need a look.
  * The findings are the server's, from the last save.
  */
-export function ReviewTabs({ rows, refs, findings, byRow, checking, errors, warnings, onEditRows }: ReviewTabsProps) {
-  const [tab, setTab] = useState<Tab>("list");
+export function ReviewTabs({
+  rows,
+  refs,
+  piIntervalId,
+  tab,
+  onTabChange,
+  onOpenRow,
+  capacity,
+  findings,
+  byRow,
+  checking,
+  errors,
+  warnings,
+  onEditRows,
+}: ReviewTabsProps) {
+  const tabRefs = useRef(new Map<ReviewTab, HTMLButtonElement>());
+  // Arrow keys, Home and End move between tabs; only the selected tab is in the Tab order.
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const at = REVIEW_TABS.findIndex((t) => t.key === tab);
+    const last = REVIEW_TABS.length - 1;
+    const next =
+      e.key === "ArrowRight" ? (at + 1) % REVIEW_TABS.length
+      : e.key === "ArrowLeft" ? (at + last) % REVIEW_TABS.length
+      : e.key === "Home" ? 0
+      : e.key === "End" ? last
+      : null;
+    if (next === null) return;
+    e.preventDefault();
+    const key = REVIEW_TABS[next].key;
+    onTabChange(key);
+    tabRefs.current.get(key)?.focus();
+  };
   return (
     <div className="space-y-4">
       <p className="text-sm" role="status" aria-live="polite">
@@ -43,14 +86,21 @@ export function ReviewTabs({ rows, refs, findings, byRow, checking, errors, warn
             : `${errors} ${errors === 1 ? "problem" : "problems"} to fix, ${warnings} ${warnings === 1 ? "warning" : "warnings"} to check.`}
       </p>
       <div role="tablist" aria-label="Review" className="flex gap-1 border-b">
-        {TABS.map((t) => (
+        {REVIEW_TABS.map((t) => (
           <button
             key={t.key}
+            ref={(el) => {
+              if (el) tabRefs.current.set(t.key, el);
+              else tabRefs.current.delete(t.key);
+            }}
+            type="button"
             role="tab"
+            tabIndex={tab === t.key ? 0 : -1}
+            onKeyDown={onKeyDown}
             id={`review-tab-${t.key}`}
             aria-selected={tab === t.key}
             aria-controls={`review-panel-${t.key}`}
-            onClick={() => setTab(t.key)}
+            onClick={() => onTabChange(t.key)}
             className={cn(
               "-mb-px border-b-2 px-3 py-2 text-sm",
               tab === t.key ? "border-primary font-medium" : "border-transparent text-muted-foreground hover:text-foreground",
@@ -64,6 +114,10 @@ export function ReviewTabs({ rows, refs, findings, byRow, checking, errors, warn
       <div role="tabpanel" id={`review-panel-${tab}`} aria-labelledby={`review-tab-${tab}`}>
         {tab === "list" ? (
           <ReviewList rows={rows} refs={refs} byRow={byRow} />
+        ) : tab === "timeline" ? (
+          <BatchTimeline rows={rows} refs={refs} piIntervalId={piIntervalId} onOpenRow={onOpenRow} />
+        ) : tab === "capacity" ? (
+          capacity
         ) : (
           <ProblemList rows={rows} findings={findings} />
         )}
