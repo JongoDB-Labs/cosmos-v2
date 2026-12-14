@@ -11,12 +11,14 @@
  * Only the batch commit service may make one (batch-marker.arch.test.ts).
  */
 
+import { isUuid } from "@/lib/ids";
+
 /** Index of the UUID version digit in the canonical 36-character form. */
 const VERSION_AT = 14;
 export const BATCH_MARKER_VERSION = "8";
 
 export function batchCorrelationId(batchId: string): string {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) throw new Error("A batch id is a UUID.");
+  if (!isUuid(batchId)) throw new Error("A batch id is a UUID.");
   const id = batchId.toLowerCase();
   return id.slice(0, VERSION_AT) + BATCH_MARKER_VERSION + id.slice(VERSION_AT + 1);
 }

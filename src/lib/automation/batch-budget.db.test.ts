@@ -14,7 +14,7 @@ import type { BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
 import { createWorkItemRow } from "@/lib/work-items/write.server";
 import { makeBatchWorld, type BatchWorld } from "@/lib/work-items/batch/__tests__/world";
 import { processOutboxBatch } from "./outbox.server";
-import { runRulesForEvents, rulesRecentRuns, RULE_RUNS_PER_5_MIN, type RuleEvent } from "./engine.server";
+import { runRulesForEvents, rulesRecentRuns, RULE_RUNS_PER_5_MIN, ORG_RUNS_PER_HOUR, type RuleEvent } from "./engine.server";
 import { batchCorrelationId, isBatchCorrelation } from "./batch-marker";
 import type { AutomationSpec } from "./spec";
 
@@ -150,6 +150,37 @@ describe("the five-minute budget counts a plan as one run", () => {
     expect(await enabled(r.id)).toBe(false);
   }, 60_000);
 
+  it("a rule switched off by an ordinary event does not run for a later plan event in the same poll", async () => {
+    const { ids } = await commit(rows(2));
+    await settle();
+    const r = await rule(ON_CREATE_WITH_IMPORTS);
+    await pastRuns(r.id, RULE_RUNS_PER_5_MIN);
+    const planned: RuleEvent = { ...ordinary(ids[1]), source: "IMPORT", correlationId: batchCorrelationId(crypto.randomUUID()) };
+    await runRulesForEvents([ordinary(ids[0]), planned]);
+    expect(await enabled(r.id)).toBe(false);
+    // The 200 past runs and the ordinary event's THROTTLED run: no run for the plan event.
+    const runs = await runsOf(r.id);
+    expect(runs).toHaveLength(RULE_RUNS_PER_5_MIN + 1);
+    expect(runs.filter((x) => x.status === "THROTTLED")).toHaveLength(1);
+    expect((await prisma.workItem.findUniqueOrThrow({ where: { id: ids[1] } })).tags).not.toContain("seen");
+  }, 60_000);
+
+  it("a plan still counts toward the org's hourly cap: over it, the plan's runs are throttled and the rule stays on", async () => {
+    const filler = await rule(ON_CREATE, { enabled: false });
+    await prisma.automationRun.createMany({
+      data: Array.from({ length: ORG_RUNS_PER_HOUR }, () => ({
+        orgId: w.orgId, ruleId: filler.id, ruleRevision: 1, correlationId: crypto.randomUUID(), depth: 1, status: "SUCCESS" as const, durationMs: 1,
+      })),
+    });
+    const r = await rule(ON_CREATE_WITH_IMPORTS);
+    const { ids } = await commit(rows(2));
+    await settle();
+    const runs = (await runsOf(r.id)).filter((x) => x.status !== "SKIPPED_SELF");
+    expect(runs.map((x) => x.status)).toEqual(["THROTTLED", "THROTTLED"]);
+    expect(await enabled(r.id)).toBe(true);
+    for (const id of ids) expect((await prisma.workItem.findUniqueOrThrow({ where: { id } })).tags).not.toContain("seen");
+  }, 60_000);
+
   it("a rule that edits the plan's items (its own SKIPPED_SELF runs), a chained rule, and a chained parent-scope rule that edits an existing parent, count with the plan", async () => {
     const parent = (await createWorkItemRow(
       prisma,
@@ -206,14 +237,15 @@ describe("the five-minute budget counts a plan as one run", () => {
     expect(await enabled(r.id)).toBe(false);
   }, 60_000);
 
-  it("counts in SQL as isBatchCorrelation tells, for a version 4 and a version 8 id", async () => {
+  it("counts in SQL as isBatchCorrelation tells, for version 4 ids and two version 8 ids", async () => {
     const r = await rule(ON_CREATE);
     const v4 = crypto.randomUUID();
     const v8 = batchCorrelationId(crypto.randomUUID());
+    const otherV8 = batchCorrelationId(crypto.randomUUID());
     expect([isBatchCorrelation(v4), isBatchCorrelation(v8)]).toEqual([false, true]);
     const row = (correlationId: string) => ({ orgId: w.orgId, ruleId: r.id, ruleRevision: 1, correlationId, depth: 1, status: "SUCCESS" as const, durationMs: 1 });
-    await prisma.automationRun.createMany({ data: [row(v4), row(v4), row(v8), row(v8), row(v8)] });
-    // Two ordinary runs, each counted, plus one batch.
-    expect(await rulesRecentRuns(r.id, new Date(Date.now() - 60_000))).toBe(3);
+    await prisma.automationRun.createMany({ data: [row(v4), row(v4), row(v8), row(v8), row(v8), row(otherV8), row(otherV8)] });
+    // Two ordinary runs, each counted, plus two batches.
+    expect(await rulesRecentRuns(r.id, new Date(Date.now() - 60_000))).toBe(4);
   });
 });

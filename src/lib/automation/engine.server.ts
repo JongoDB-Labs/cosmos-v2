@@ -67,6 +67,8 @@ const RULE_SELECT = { id: true, orgId: true, projectId: true, name: true, spec: 
 export async function runRulesForEvents(events: readonly RuleEvent[], opts: { now?: () => Date } = {}): Promise<number> {
   const now = opts.now ?? (() => new Date());
   const rulesByOrg = new Map<string, Rule[]>();
+  // Rules switched off during this call: the cached lists above still hold them.
+  const switchedOff = new Set<string>();
   let runs = 0;
   for (const e of events) {
     if (e.source === "MIGRATION") continue;
@@ -80,19 +82,24 @@ export async function runRulesForEvents(events: readonly RuleEvent[], opts: { no
     const rules = rulesByOrg.get(e.orgId)!.filter((r) => r.projectId === e.projectId || r.projectId === null);
     rules.sort((a, b) => Number(a.projectId === null) - Number(b.projectId === null));
     for (const rule of rules) {
+      if (switchedOff.has(rule.id)) continue;
       const spec = automationSpecSchema.safeParse(rule.spec);
       if (!spec.success || !triggerMatches(spec.data.trigger, e)) continue;
       if (e.source === "IMPORT" && !spec.data.options.includeImports) continue;
       if (e.source === "AUTOMATION" && e.causedByRuleId !== rule.id && !rule.allowChain) continue;
-      if (await runForEvent(rule, spec.data, e, now)) runs++;
+      if (await runForEvent(rule, spec.data, e, now, switchedOff)) runs++;
     }
   }
   return runs;
 }
 
 /** Returns false when the rule had already run for this event. */
-async function runForEvent(rule: Rule, spec: AutomationSpec, e: RuleEvent, now: () => Date): Promise<boolean> {
+async function runForEvent(rule: Rule, spec: AutomationSpec, e: RuleEvent, now: () => Date, switchedOff: Set<string>): Promise<boolean> {
   const started = Date.now();
+  const switchOff = (reason: string) => {
+    switchedOff.add(rule.id);
+    return disable(rule, reason);
+  };
   const runId = await claimRun(rule, e.id, e.correlationId, e.depth + 1);
   if (!runId) return false;
   const finish = (status: AutomationRunStatus, extra: { itemsMatched?: number; actions?: ActionOutcome[]; note?: string } = {}) =>
@@ -105,19 +112,19 @@ async function runForEvent(rule: Rule, spec: AutomationSpec, e: RuleEvent, now: 
   if (e.depth + 1 > AUTOMATION_LIMITS.depth) {
     await finish("LOOP", { note: `Chain deeper than ${AUTOMATION_LIMITS.depth} automations.` });
     const loops = await prisma.automationRun.count({ where: { ruleId: rule.id, status: "LOOP", createdAt: { gte: new Date(now().getTime() - 3_600_000) } } });
-    if (loops >= LOOPS_BEFORE_DISABLE) await disable(rule, `It looped ${loops} times in an hour: its changes keep firing automations.`);
+    if (loops >= LOOPS_BEFORE_DISABLE) await switchOff(`It looped ${loops} times in an hour: its changes keep firing automations.`);
     return true;
   }
   const guard = await overBudget(rule, e.correlationId, now());
   if (guard) {
     await finish("THROTTLED", { note: guard.reason });
-    if (guard.disable) await disable(rule, guard.reason);
+    if (guard.disable) await switchOff(guard.reason);
     return true;
   }
   const ctx = await ruleContext(rule);
   if (!ctx) {
     await finish("FAILED", { note: "Its owner can no longer act for it." });
-    await disable(rule, "Its owner is no longer a member. Save the rule to take it over.");
+    await switchOff("Its owner is no longer a member. Save the rule to take it over.");
     return true;
   }
 
