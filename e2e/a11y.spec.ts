@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures/auth";
 import { runAxe, blocking } from "./fixtures/axe";
 import { openIssues, resetQueryLanguage, setQueryLanguage } from "./fixtures/work-items-query";
+import { test as planTest, PLAN_TITLES } from "./fixtures/plan-org";
 
 /**
  * Accessibility regression harness (ported from cosmos-prod). Signs in and runs
@@ -890,5 +891,52 @@ test.describe("a11y — settings/security headings", () => {
       found,
       found.map((v) => `  [${v.impact}] ${v.id} — ${v.help} @ ${v.targets.join(" | ")}`).join("\n"),
     ).toHaveLength(0);
+  });
+});
+
+/**
+ * Plan items: the Items step and each Review tab of a seeded draft. The shared
+ * test org has no draft, so this uses its own org (plan-org.ts). Each tab is
+ * scanned only once its own content is on screen: the bars, the capacity
+ * numbers.
+ */
+planTest.describe("a11y — plan items draft", () => {
+  planTest.use({ planOrgOptions: { withDraft: true } });
+
+  planTest("the Items step and every Review tab have no serious/critical axe violations", async ({ page, signInAs, planOrg }) => {
+    planTest.setTimeout(120_000);
+    await signInAs(EMAIL);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(`/${planOrg.orgSlug}/projects/${planOrg.projectKey}/plan-items/${planOrg.batchId}`, { waitUntil: "domcontentloaded" });
+
+    const scan = async (name: string) => {
+      await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0, { timeout: 20_000 });
+      const serious = blocking(await runAxe(page));
+      expect(
+        serious,
+        `serious/critical a11y violations on plan items ${name}:\n` +
+          serious.map((v) => `  [${v.impact}] ${v.id} — ${v.help} @ ${v.targets[0]}`).join("\n"),
+      ).toHaveLength(0);
+    };
+
+    await page.getByRole("button", { name: "2. Items" }).click({ timeout: 30_000 });
+    await expect(page.getByRole("textbox", { name: `Title, ${PLAN_TITLES.story}` })).toBeVisible();
+    await scan("Items");
+
+    await page.getByRole("button", { name: "3. Review" }).click();
+    await expect(page.getByRole("list", { name: "Planned items" })).toContainText(PLAN_TITLES.story);
+    await scan("Review: List");
+
+    await page.getByRole("tab", { name: "Timeline" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(`^${PLAN_TITLES.story}, `) })).toBeVisible();
+    await scan("Review: Timeline");
+
+    await page.getByRole("tab", { name: "Capacity" }).click();
+    await expect(page.getByRole("table", { name: "People, Sprint 1" })).toBeVisible({ timeout: 30_000 });
+    await scan("Review: Capacity");
+
+    await page.getByRole("tab", { name: /^Problems/ }).click();
+    await expect(page.getByRole("tabpanel")).toBeVisible();
+    await scan("Review: Problems");
   });
 });

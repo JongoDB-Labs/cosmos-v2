@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AlertCircle, AlertTriangle, ArrowLeftToLine, ArrowRightToLine, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,15 @@ export interface BatchGridProps {
   /** The server's findings, by row. */
   findings: Map<string, BatchFinding[]>;
   onChange: (rows: Row[]) => void;
+  /** Focus this row's title once the grid is on screen (opened from the Timeline). */
+  focusRow?: RowRef | null;
+  onFocused?: () => void;
+}
+
+/** A row by its index in the plan, with the tempId it had then. */
+export interface RowRef {
+  index: number;
+  tempId: string;
 }
 
 /** The sprints a row may use: the PI and its sprints when a PI is chosen, else every interval. */
@@ -49,7 +58,21 @@ export function sprintChoices(refs: BatchRefs, piIntervalId: string | null) {
  * Step 2: one row per item. Rows nest under the row above with Indent;
  * pasting several lines from a spreadsheet into a title adds one row per line.
  */
-export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange }: BatchGridProps) {
+export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange, focusRow, onFocused }: BatchGridProps) {
+  const tableRef = useRef<HTMLTableElement>(null);
+  useEffect(() => {
+    if (!focusRow) return;
+    // By index while that row still has the same tempId (a draft may repeat
+    // a tempId); else the first row with that tempId.
+    const trs = [...(tableRef.current?.querySelectorAll<HTMLTableRowElement>("tbody > tr[data-row]") ?? [])];
+    const tr = trs[focusRow.index]?.dataset.row === focusRow.tempId ? trs[focusRow.index] : trs.find((t) => t.dataset.row === focusRow.tempId);
+    const input = tr?.querySelector<HTMLInputElement>('input[aria-label^="Title, "]');
+    if (input) {
+      input.focus();
+      input.scrollIntoView?.({ block: "center" });
+    }
+    onFocused?.();
+  }, [focusRow, onFocused]);
   const depths = useMemo(() => rowDepths(rows), [rows]);
   const typeOptions: SearchableOption[] = useMemo(
     () => {
@@ -131,7 +154,7 @@ export function BatchGrid({ rows, refs, piIntervalId, unit, findings, onChange }
         Start, Due, Points, Hours, Priority) each column fills its field.
       </p>
       <div className="overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[1800px] table-fixed text-sm" aria-label="Planned items">
+        <table ref={tableRef} className="w-full min-w-[1800px] table-fixed text-sm" aria-label="Planned items">
           <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
             <tr>
               <th className="w-8 px-2 py-2" scope="col"><span className="sr-only">Checks</span></th>

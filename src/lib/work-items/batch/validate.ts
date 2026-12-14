@@ -181,7 +181,8 @@ export function depthOrder<R extends { tempId: string; parent: { tempId: string 
     .map((x) => x.r);
 }
 
-const isDay = (s: string) => {
+/** A real calendar day in `YYYY-MM-DD` form (the schema checks only the pattern). */
+export const isDay = (s: string) => {
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 };

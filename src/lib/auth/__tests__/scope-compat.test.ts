@@ -104,6 +104,7 @@ const SESSION_ONLY_ADMIN = new Set(["listSsoProvisionedAccounts", "clearSsoProvi
  * many items in the browser and checks them before any is created. Each
  * handler refuses a key with refuseApiKey before anything else, and gates the
  * session on ITEM_CREATE inside the drafts service, which the scan can't read.
+ * The plan's capacity view is the same, plus SPRINT_READ in its service.
  */
 const NEW_SESSION_ONLY = new Set([
   "listAgileOverlay",
@@ -114,6 +115,7 @@ const NEW_SESSION_ONLY = new Set([
   "getWorkItemBatch",
   "saveWorkItemBatch",
   "discardWorkItemBatch",
+  "getWorkItemBatchCapacity",
 ]);
 /**
  * Not an exception, a gap in what this test reads: these handlers gate a key
