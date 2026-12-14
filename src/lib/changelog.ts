@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.576.1",
+    date: "2026-12-14",
+    title: "Automation limits and items created together",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Automation rules now count a group of items created together as one run toward their rate limit.",
+      },
+    ],
+  },
+  {
     version: "2.576.0",
     date: "2026-12-14",
     title: "Preview planned items on a timeline and against capacity",
