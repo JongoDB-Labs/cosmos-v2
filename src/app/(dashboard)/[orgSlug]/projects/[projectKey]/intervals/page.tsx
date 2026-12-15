@@ -48,6 +48,7 @@ export default async function IntervalsPage({ params }: PageParams) {
       // Lets capacity planning open on the team this person LEADS rather than
       // on every member of the project.
       viewerUserId={ctx.userId}
+      orgSlug={orgSlug}
     />
   );
 }

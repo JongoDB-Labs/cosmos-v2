@@ -11,8 +11,8 @@ import { test, expect, PLAN_TITLES } from "./fixtures/plan-org";
  *  - Capacity: before 3, added 2, after 5, capacity 10 for the user.
  *  - Arrow keys move between the tabs; a bar opens Items on its row; going
  *    back to Review opens Timeline again.
- *  - Nothing can be created: no Create button, and the project still holds
- *    only the seeded item.
+ *  - Create is shown and never clicked: the project still holds only the
+ *    seeded item.
  */
 
 test.use({ planOrgOptions: { withDraft: true } });
@@ -23,7 +23,7 @@ async function box(l: Locator) {
   return b;
 }
 
-test("timeline bars line up with their sprint, capacity adds up, and nothing can be created", async ({ page, signInAs, planOrg }) => {
+test("timeline bars line up with their sprint, capacity adds up, and nothing is created without a click", async ({ page, signInAs, planOrg }) => {
   test.setTimeout(120_000);
   await signInAs(process.env.E2E_EMAIL ?? "alice@test.local");
   await page.goto(`/${planOrg.orgSlug}/projects/${planOrg.projectKey}/plan-items/${planOrg.batchId}`, { waitUntil: "domcontentloaded" });
@@ -66,8 +66,8 @@ test("timeline bars line up with their sprint, capacity adds up, and nothing can
   await page.getByRole("button", { name: "3. Review" }).click();
   await expect(page.getByRole("tab", { name: "Timeline" })).toHaveAttribute("aria-selected", "true");
 
-  // Nothing can be created.
-  await expect(page.getByRole("button", { name: /create/i })).toHaveCount(0);
+  // Create is offered, and never clicked here: nothing is created.
+  await expect(page.getByRole("button", { name: "Create 2 items" })).toBeVisible();
   expect(await planOrg.countItems()).toBe(1);
   const only = await planOrg.prisma.workItem.findFirstOrThrow({ where: { projectId: planOrg.projectId }, select: { id: true, title: true } });
   expect(only.id).toBe(planOrg.existingItemId);

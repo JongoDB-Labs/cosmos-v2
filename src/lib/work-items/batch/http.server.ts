@@ -44,3 +44,26 @@ export function capacityRateLimit(request: Request, userId: string) {
     headers: { "Retry-After": String(result.retryAfter) },
   });
 }
+
+/**
+ * Commits: 10 a minute per person, per app process. A commit holds the
+ * project's ticket lock, so a tight loop of them is refused.
+ */
+export function commitRateLimit(request: Request, userId: string) {
+  const result = rateLimit(getRateLimitKey(request, "work-item-batch.commit", userId), { capacity: 10, refillPerSecond: 10 / 60 });
+  if (result.allowed) return null;
+  return problem(429, "rate_limited", "Too many tries to create this plan. Wait a moment and try again.", {
+    request,
+    headers: { "Retry-After": String(result.retryAfter) },
+  });
+}
+
+/** Parent searches: 60 a minute per person, per app process (one per pause in typing). */
+export function parentsRateLimit(request: Request, userId: string) {
+  const result = rateLimit(getRateLimitKey(request, "work-item-batch.parents", userId), { capacity: 60, refillPerSecond: 1 });
+  if (result.allowed) return null;
+  return problem(429, "rate_limited", "Too many searches. Wait a moment and try again.", {
+    request,
+    headers: { "Retry-After": String(result.retryAfter) },
+  });
+}

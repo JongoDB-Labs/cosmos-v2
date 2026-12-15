@@ -14,6 +14,9 @@ import {
   removeRow,
   rowDepths,
   rowsFromPaste,
+  rowChecks,
+  refillDates,
+  fillMissingTeam,
   type Row,
 } from "./editor";
 
@@ -282,5 +285,100 @@ describe("rowsFromPaste", () => {
   it("puts pasted rows under the given parent", () => {
     const rows = rowsFromPaste("A\nB", refs, { tempId: "p" })!;
     expect(rows.every((x) => x.parent && "tempId" in x.parent && x.parent.tempId === "p")).toBe(true);
+  });
+});
+
+describe("rowChecks", () => {
+  const ok: Row = { tempId: "a", title: "Fine", workItemTypeId: "t" };
+  const fields = (row: Row) => rowChecks(row).map((c) => c.field);
+
+  it("a complete row has none", () => {
+    expect(rowChecks(ok)).toEqual([]);
+    expect(rowChecks({ ...ok, workItemTypeId: undefined, typeName: "Feature" })).toEqual([]);
+  });
+  it("title missing, blank or over 500", () => {
+    expect(fields({ ...ok, title: undefined })).toEqual(["title"]);
+    expect(fields({ ...ok, title: "   " })).toEqual(["title"]);
+    expect(fields({ ...ok, title: "x".repeat(501) })).toEqual(["title"]);
+    expect(fields({ ...ok, title: "x".repeat(500) })).toEqual([]);
+  });
+  it("type missing (no type and no type name)", () => {
+    expect(fields({ ...ok, workItemTypeId: undefined })).toEqual(["workItemTypeId"]);
+  });
+  it("start after due", () => {
+    expect(fields({ ...ok, startDate: "2027-02-02", dueDate: "2027-02-01" })).toEqual(["startDate"]);
+    expect(fields({ ...ok, startDate: "2027-02-01", dueDate: "2027-02-01" })).toEqual([]);
+    expect(fields({ ...ok, startDate: "2027-02-02" })).toEqual([]);
+  });
+  it("points and hours out of range", () => {
+    expect(fields({ ...ok, storyPoints: -1 })).toEqual(["storyPoints"]);
+    expect(fields({ ...ok, storyPoints: 1.5 })).toEqual(["storyPoints"]);
+    expect(fields({ ...ok, storyPoints: 1001 })).toEqual(["storyPoints"]);
+    expect(fields({ ...ok, storyPoints: 1000 })).toEqual([]);
+    expect(fields({ ...ok, estimateHours: -0.5 })).toEqual(["estimateHours"]);
+    expect(fields({ ...ok, estimateHours: 10_001 })).toEqual(["estimateHours"]);
+    expect(fields({ ...ok, estimateHours: 1.5 })).toEqual([]);
+  });
+  it("never the checks only the server can make (sprint, team, people, parents, tags)", () => {
+    expect(
+      rowChecks({
+        ...ok,
+        intervalId: "00000000-0000-4000-8000-000000000001",
+        teamId: "00000000-0000-4000-8000-000000000002",
+        assigneeIds: ["00000000-0000-4000-8000-000000000003"],
+        parent: { tempId: "missing" },
+        tags: ["Brand new"],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("refillDates", () => {
+  const sprint = { startDate: "2027-03-01T00:00:00.000Z", endDate: "2027-03-12T00:00:00.000Z" };
+  const rows: Row[] = [
+    { tempId: "a", title: "A" },
+    { tempId: "b", title: "B", intervalId: "s2", startDate: "2027-01-01", dueDate: "2027-01-10" },
+  ];
+  const offer = { tempId: "b", intervalId: "s2", startDate: "2027-01-01", dueDate: "2027-01-10" };
+
+  it("replaces both dates with the sprint's", () => {
+    expect(refillDates(rows, offer, sprint)![1]).toMatchObject({ startDate: "2027-03-01", dueDate: "2027-03-12" });
+  });
+  it("a row that only moved is still refilled", () => {
+    const moved = [rows[1], rows[0]];
+    expect(refillDates(moved, offer, sprint)![0]).toMatchObject({ tempId: "b", startDate: "2027-03-01", dueDate: "2027-03-12" });
+  });
+  it("does nothing after the row's sprint or dates changed, or after it was removed", () => {
+    expect(refillDates([rows[0], { ...rows[1], intervalId: "s3" }], offer, sprint)).toBeNull();
+    expect(refillDates([rows[0], { ...rows[1], startDate: "2027-01-02" }], offer, sprint)).toBeNull();
+    expect(refillDates([rows[0], { ...rows[1], dueDate: null }], offer, sprint)).toBeNull();
+    expect(refillDates([rows[0]], offer, sprint)).toBeNull();
+  });
+});
+
+describe("fillMissingTeam", () => {
+  it("fills only rows with no team", () => {
+    const next = fillMissingTeam([{ tempId: "a" }, { tempId: "b", teamId: "t1" }, { tempId: "c", teamId: null }], "t2")!;
+    expect(next.map((r) => r.teamId)).toEqual(["t2", "t1", "t2"]);
+  });
+  it("nothing to do when every row has one", () => {
+    expect(fillMissingTeam([{ tempId: "a", teamId: "t1" }], "t2")).toBeNull();
+  });
+});
+
+describe("rowsFromPaste with a sprint", () => {
+  const refs = {
+    types: [],
+    teams: [],
+    people: [],
+    intervals: [{ id: "s1", name: "Sprint 1", startDate: "2027-03-01T00:00:00.000Z", endDate: "2027-03-12T00:00:00.000Z" }],
+  };
+  it("a row naming a sprint keeps its pasted dates and fills only the empty ones from the sprint", () => {
+    const rows = rowsFromPaste("Title\tSprint\tStart\tDue\nOne\tSprint 1\t2027-03-03\t\nTwo\tSprint 1\t\t\nThree\t\t\t", refs)!;
+    expect(rows.map((r) => [r.title, r.startDate ?? null, r.dueDate ?? null])).toEqual([
+      ["One", "2027-03-03", "2027-03-12"],
+      ["Two", "2027-03-01", "2027-03-12"],
+      ["Three", null, null],
+    ]);
   });
 });

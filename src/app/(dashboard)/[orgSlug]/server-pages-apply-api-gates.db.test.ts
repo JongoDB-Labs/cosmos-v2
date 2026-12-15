@@ -54,6 +54,8 @@ vi.mock("@/app/(dashboard)/[orgSlug]/projects/[projectKey]/settings/project-sett
 vi.mock("@/components/mentions/mentioned-in", () => ({ MentionedIn: () => null }));
 vi.mock("@/components/finance/project-fee-terms", () => ({ ProjectFeeTerms: () => null }));
 vi.mock("@/components/import/import-wizard", () => ({ ImportWizard: () => null }));
+// next/link's module object refers to itself, which JSON.stringify cannot serialise.
+vi.mock("next/link", () => ({ default: () => null }));
 vi.mock("@/app/(dashboard)/[orgSlug]/team/team-table", () => ({ TeamTable: () => null }));
 vi.mock("@/app/(dashboard)/[orgSlug]/team/invite-member-button", () => ({ InviteMemberButton: () => null }));
 vi.mock("@/app/(dashboard)/[orgSlug]/team/account-request-queue", () => ({ AccountRequestQueue: () => null }));

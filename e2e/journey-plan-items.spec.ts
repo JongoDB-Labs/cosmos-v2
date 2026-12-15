@@ -6,7 +6,7 @@ import { test, expect } from "./fixtures/auth";
 /**
  * Plan items (draft editor): open the page by URL, start a plan, build an
  * Epic -> Feature -> Story tree, leave and come back: the draft is kept.
- * Nothing can be created from this page yet, so there is no Create button.
+ * The journey never clicks Create, so no work item exists at the end.
  *
  * Each attempt seeds its own org (CI retries against a shared database), so a
  * retry never finds a Feature type left behind by a failed attempt. The org
@@ -55,7 +55,7 @@ async function pickOption(page: Page, control: string, option: string) {
   await page.getByRole("option", { name: option, exact: true }).click();
 }
 
-test("draft a three-level plan, leave, come back: it is kept, and nothing can be created", async ({ page, signInAs }) => {
+test("draft a three-level plan, leave, come back: it is kept, and nothing is created", async ({ page, signInAs }) => {
   test.setTimeout(120_000);
   await signInAs(EMAIL);
 
@@ -110,10 +110,9 @@ test("draft a three-level plan, leave, come back: it is kept, and nothing can be
   expect(byTitle.get("Login feature")?.parent).toEqual({ tempId: byTitle.get("Platform epic")!.tempId });
   expect(byTitle.get("Sign-in story")?.parent).toEqual({ tempId: byTitle.get("Login feature")!.tempId });
 
-  // Review lists the tree; nothing on the page can create the items.
+  // Review lists the tree. Create is never clicked: no work item exists.
   await page.getByRole("button", { name: "3. Review" }).click();
   const list = page.getByRole("list", { name: "Planned items" });
-  for (const t of ["Platform epic", "Login feature", "Sign-in story"]) await expect(list.getByText(t)).toBeVisible();
-  await expect(page.getByRole("button", { name: /create/i })).toHaveCount(0);
+  for (const t of ["Platform epic", "Login feature", "Sign-in story"]) await expect(list.getByText(t, { exact: true })).toBeVisible();
   expect(await prisma.workItem.count({ where: { orgId } })).toBe(0);
 });

@@ -6,6 +6,8 @@ import { redirect, notFound } from "next/navigation";
 import { PageShell } from "@/components/ui/page-shell";
 import { ImportWizard } from "@/components/import/import-wizard";
 import { escapeLike } from "@/lib/query/like";
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
 
 type PageParams = { params: Promise<{ orgSlug: string; projectKey: string }> };
 
@@ -80,6 +82,12 @@ export default async function ProjectImportPage({ params }: PageParams) {
       title="Import"
       description={`Bring records into ${projectKey} from a CSV / Excel export`}
       maxWidth="5xl"
+      actions={
+        // Plan many work items at once, with a preview, instead of a file.
+        <Link href={`/${orgSlug}/projects/${projectKey}/plan-items`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+          Plan items
+        </Link>
+      }
     >
       <ImportWizard
         orgId={ctx.orgId}

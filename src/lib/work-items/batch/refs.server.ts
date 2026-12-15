@@ -39,6 +39,11 @@ export interface LoadedRefs {
   view: BatchRefsView;
   /** Existing parent ids the caller can read; a commit's reload is limited to them. */
   readableParentIds: string[];
+  /**
+   * With `withInitialStatus`: per type the rows name, the status a new item
+   * starts in (its key, as `refs.initialStatus`, and its name, for display).
+   */
+  startingStatus: Record<string, { key: string; name: string } | null>;
 }
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
@@ -156,9 +161,10 @@ export async function loadBatchRefs(
   ];
 
   let initialStatus: Record<string, string | null> | undefined;
+  const startingStatus: LoadedRefs["startingStatus"] = {};
   if (args.withInitialStatus) {
-    const live = new Set(
-      (await db.workflowStatus.findMany({ where: { projectId, archivedAt: null }, select: { key: true } })).map((s) => s.key),
+    const live = new Map(
+      (await db.workflowStatus.findMany({ where: { projectId, archivedAt: null }, select: { key: true, name: true } })).map((s) => [s.key, s.name]),
     );
     const resolve = workflowResolver(db as Prisma.TransactionClient, orgId, projectId);
     const typeIds = [...new Set(rows.map((r) => r.workItemTypeId).filter((id): id is string => !!id && refTypes.some((t) => t.id === id)))];
@@ -166,6 +172,7 @@ export async function loadBatchRefs(
     for (const id of typeIds) {
       const key = (await resolve(id)).compiled.initialStatus;
       initialStatus[id] = key && live.has(key) ? key : null;
+      startingStatus[id] = key && live.has(key) ? { key, name: live.get(key)! } : null;
     }
   }
 
@@ -213,5 +220,5 @@ export async function loadBatchRefs(
     parents,
   };
 
-  return { refs, view, readableParentIds: [...parentIds] };
+  return { refs, view, readableParentIds: [...parentIds], startingStatus };
 }

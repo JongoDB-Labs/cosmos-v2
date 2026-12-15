@@ -105,6 +105,9 @@ const SESSION_ONLY_ADMIN = new Set(["listSsoProvisionedAccounts", "clearSsoProvi
  * handler refuses a key with refuseApiKey before anything else, and gates the
  * session on ITEM_CREATE inside the drafts service, which the scan can't read.
  * The plan's capacity view is the same, plus SPRINT_READ in its service.
+ * Creating a plan's items and searching for an existing parent are the same
+ * too: Create checks every item's write rights in the commit service, and the
+ * parent search reads only what the session's item read scope allows.
  */
 const NEW_SESSION_ONLY = new Set([
   "listAgileOverlay",
@@ -116,6 +119,8 @@ const NEW_SESSION_ONLY = new Set([
   "saveWorkItemBatch",
   "discardWorkItemBatch",
   "getWorkItemBatchCapacity",
+  "commitWorkItemBatch",
+  "searchWorkItemBatchParents",
 ]);
 /**
  * Not an exception, a gap in what this test reads: these handlers gate a key

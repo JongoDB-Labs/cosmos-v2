@@ -6,7 +6,8 @@
  *  - Before the transaction: the request gate (browser only, project
  *    visible, ITEM_CREATE), the ITEM_CREATE policy check once per assignee,
  *    which existing parents the caller can read (CQL scope), and the full
- *    checks with the review hash.
+ *    checks with the review hash. A refusal there first reads the batch
+ *    again: if another submit committed it meanwhile, its result is the answer.
  *  - Inside it, on the locked batch row and before the project's ticket lock:
  *    the status and revision, the refs reloaded and the full checks and hash
  *    again (existing parents limited to those found readable before), and the
@@ -69,11 +70,13 @@ const SOMETHING_CHANGED = "Something changed. Review again.";
 const HAS_ERRORS = "Some items need fixing before they can be created.";
 
 /**
- * Hooks for the DB tests: after the checks before the transaction (to change
- * something in between), when the ticket lock was taken, and when the audit
- * insert starts.
+ * Hooks for the DB tests: after the batch is loaded and before its refs are
+ * (to hold a second request there), after the checks before the transaction
+ * (to change something in between), when the ticket lock was taken, and when
+ * the audit insert starts.
  */
 export interface CommitObserver {
+  beforeRefs?: () => Promise<void>;
   afterPreflight?: () => Promise<void>;
   onTicketLock?: () => void;
   onAuditStart?: () => void;
@@ -139,6 +142,7 @@ async function commitOnce(
     "ITEM_CREATE",
     rows.flatMap((r) => itemCreateRows(ctx.userId, projectId, [...new Set(r.assigneeIds ?? [])])),
   );
+  await observer.beforeRefs?.();
   const pre = await loadBatchRefs(prisma, ctx, {
     orgId,
     projectId,
@@ -147,8 +151,15 @@ async function commitOnce(
     withInitialStatus: true,
   });
   const first = checked(loaded.revision, validateBatch({ piIntervalId: loaded.piIntervalId, rows }, pre.refs));
-  if (first.check.hasErrors) throw new BatchCheckError(422, HAS_ERRORS, first.check.findings, first.hash);
-  if (first.hash !== sent.reviewHash) throw new BatchCheckError(409, SOMETHING_CHANGED, first.check.findings, first.hash);
+  if (first.check.hasErrors || first.hash !== sent.reviewHash) {
+    // Another submit may have committed this batch meanwhile: its new labels
+    // remove a "new tag" warning, so this one's hash no longer matches. Read
+    // the batch again first; if it is committed, answer with its result.
+    const now = await loadOwnBatch(prisma, ctx, key);
+    if (now.status === "COMMITTED") return { batchId, result: (now.result ?? {}) as BatchResult, alreadyCommitted: true };
+    if (first.check.hasErrors) throw new BatchCheckError(422, HAS_ERRORS, first.check.findings, first.hash);
+    throw new BatchCheckError(409, SOMETHING_CHANGED, first.check.findings, first.hash);
+  }
 
   // The marker makes every automation run this commit starts count as one (batch-marker.ts).
   const meta: WriteMeta = { actorId: ctx.userId, source: "IMPORT", correlationId: batchCorrelationId(batchId) };

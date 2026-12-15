@@ -24,7 +24,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/acme/projects/PLN/plan-items/b",
   useParams: () => ({ orgSlug: "acme" }),
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
 
 const ORG = "00000000-0000-4000-8000-0000000000a1";
@@ -55,6 +55,7 @@ function detail(over: Partial<BatchDetail> = {}): BatchDetail {
     committedAt: null,
     findings: [],
     reviewHash: "h",
+    startingStatus: {},
     refs: {
       types: [],
       teams: [],
