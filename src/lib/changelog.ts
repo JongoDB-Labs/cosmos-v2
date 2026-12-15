@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.576.3",
+    date: "2026-12-15",
+    title: "Library updates",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Updated many of the libraries the app is built on to their latest minor and patch releases, with their bug and security fixes. No change to how the app works.",
+      },
+    ],
+  },
+  {
     version: "2.576.2",
     date: "2026-12-15",
     title: "Automation limits and items created together",

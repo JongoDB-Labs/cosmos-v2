@@ -136,7 +136,9 @@ describe("Issues — Save as board placement", () => {
     // Wait for something only the LEGACY bar renders, so "no Save filter"
     // below cannot pass merely because cqlOn had not resolved yet.
     await screen.findByLabelText("Saved views");
-    expect(boardButton()).not.toBeNull();
+    // The board button waits on the facets, which can land after the legacy
+    // bar: wait for it rather than assert on the same tick.
+    await waitFor(() => expect(boardButton()).not.toBeNull());
     expect(screen.queryByRole("button", { name: "Save filter" })).toBeNull();
     // And the CQL schema was never even asked for.
     expect(vi.mocked(jsonFetch).mock.calls.some((c) => String(c[0]).endsWith("/cql/schema"))).toBe(false);
