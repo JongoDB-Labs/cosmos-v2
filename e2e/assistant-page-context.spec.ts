@@ -108,8 +108,13 @@ test.describe("assistant: page context", () => {
     const sent = await interceptSends(page);
     // With the query language on (the default for an org), the board's filter is a query.
     await setQueryLanguage(page.request, true);
+    // The chip's "1 filter" comes from the board's query check (query-language,
+    // then schema, then validate, one after another). On a slow dev server that
+    // chain can outlast a 5 s expect, so wait for the check before going on.
+    const validated = page.waitForResponse((r) => r.url().includes("/cql/validate") && r.ok(), { timeout: 60_000 });
     await page.goto(`${BOARDS}/kanban?cql=${encodeURIComponent('status = "To Do"')}`);
     await page.waitForSelector("main", { timeout: 30_000 });
+    await validated;
     const itemId = await openAndCloseCard(page);
     expect(itemId).toMatch(UUID);
 
