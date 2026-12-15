@@ -101,7 +101,7 @@
     "nuqs": "^2.10.3",
     "ofx-data-extractor": "^1.6.0",
     "openid-client": "^6.9.1",
-    "pdfkit": "^0.21.0",
+    "pdfkit": "^0.19.1",
     "pg": "^8.23.1",
     "prisma": "^7.10.1",
     "qrcode": "^1.5.4",
