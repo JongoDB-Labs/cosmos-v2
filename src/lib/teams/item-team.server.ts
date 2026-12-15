@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import type { TeamRoster } from "@/lib/query/env";
+import { teamWorkItemWhere } from "@/lib/teams/item-teams";
 
 import { TEAM_NOT_IN_PROJECT_MESSAGE } from "./team-messages";
 
@@ -61,4 +62,36 @@ export async function loadTeamRosters(
       },
     ]),
   );
+}
+
+/**
+ * USMCPO-65: a team's WORK on the sprint ceremonies (Planning and Review), by
+ * the same team rule as the board (`itemMatchesTeam`): items naming the team,
+ * plus team-less items assigned to its current members. Also returns the
+ * member ids, for the per-person halves (capacity, suggestions).
+ *
+ * null when no team is asked for ("All teams"). A team that does not exist, or
+ * is another project's, matches NOTHING: not `teamWorkItemWhere(teamId, [])`,
+ * which would still match old items left pointing at that foreign team.
+ */
+export async function teamItemScope(
+  db: Pick<Prisma.TransactionClient, "team">,
+  projectId: string,
+  teamId: string | null | undefined,
+): Promise<{ memberUserIds: string[]; where: Prisma.WorkItemWhereInput } | null> {
+  if (!teamId) return null;
+  const team = await db.team.findFirst({
+    where: { id: teamId, projectId },
+    select: {
+      // Current members only: a removed person is on no team, and a nested
+      // relation load does not pass through the removed-member extension.
+      members: {
+        where: { projectMember: { orgMember: { removedAt: null } } },
+        select: { projectMember: { select: { orgMember: { select: { userId: true } } } } },
+      },
+    },
+  });
+  if (!team) return { memberUserIds: [], where: { id: { in: [] } } };
+  const memberUserIds = [...new Set(team.members.map((m) => m.projectMember.orgMember.userId))];
+  return { memberUserIds, where: teamWorkItemWhere(teamId, memberUserIds) };
 }

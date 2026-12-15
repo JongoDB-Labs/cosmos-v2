@@ -29,7 +29,7 @@ export const ceremonyTools: ToolDefinition[] = [
         projectId,
         intervalId: { type: "string", description: "Sprint (interval) ID. Optional; defaults as described." },
         boardId: { type: "string", description: "Ceremony board ID. Optional; omit to list the boards." },
-        teamId: { type: "string", description: "Optional team ID: scope the review's work to that team's members" },
+        teamId: { type: "string", description: "Optional team ID: scope the review to that team's work (items on the team, plus team-less items assigned to its members)" },
       },
       required: ["projectId"],
     },

@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.576.1",
+    date: "2026-12-14",
+    title: "Planning and Review count an item's own team",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Sprint Planning and Sprint Review filtered by team now count an item's own team, as the board does. Items on the team count even when assigned to someone else, and Review no longer lists items from another project.",
+      },
+    ],
+  },
+  {
     version: "2.576.0",
     date: "2026-12-14",
     title: "Preview planned items on a timeline and against capacity",
