@@ -1,4 +1,4 @@
-import { BoardType, CeremonyKind } from "@prisma/client";
+import { BoardType, CeremonyKind, type Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { logAudit } from "@/lib/audit";
@@ -13,6 +13,7 @@ import type { BoardLike } from "@/lib/rbac/board-visibility";
 import { computeSprintReview } from "@/lib/intervals/sprint-review";
 import { loadStatusCategories } from "@/lib/boards/status-categories.server";
 import { resolveCarriedItems } from "@/lib/intervals/ceremony-carried";
+import { teamItemScope } from "@/lib/teams/item-team.server";
 import { shippedItems, statusLabelFor } from "@/lib/intervals/ceremony-payload";
 import { computeNextSprintDefaults } from "@/lib/intervals/next-sprint";
 import { nextPlannedSprint } from "@/lib/intervals/carry-forward-target";
@@ -226,29 +227,11 @@ export async function getCeremonyPayload(
   // lead running their own retro should not be reading another team's numbers
   // back to the room.
   //
-  // A team's WORK is whatever its members are assigned — items carry no team
-  // of their own. Narrowed by `assigneeId`, the same key the planning endpoint
-  // and the velocity suggestions use, so every panel counts the same people.
-  let teamUserIds: string[] | null = null;
-  if (query.teamId) {
-    const team = await prisma.team.findFirst({
-      where: { id: query.teamId, projectId },
-      select: {
-        // Current members only, as in planning: a removed person is on no team.
-        members: {
-          where: { projectMember: { orgMember: { removedAt: null } } },
-          select: {
-            projectMember: { select: { orgMember: { select: { userId: true } } } },
-          },
-        },
-      },
-    });
-    // Unknown team → NOBODY, never a silent fall back to the whole project.
-    teamUserIds = (team?.members ?? []).map(
-      (m) => m.projectMember.orgMember.userId,
-    );
-  }
-  const teamItemFilter = teamUserIds ? { assigneeId: { in: teamUserIds } } : {};
+  // A team's WORK is the board's team rule (itemMatchesTeam): items naming the
+  // team, plus team-less items assigned to its current members. An unknown or
+  // foreign team → NOTHING, never a silent fall back to the whole project.
+  const teamScope = await teamItemScope(prisma, projectId, query.teamId);
+  const teamWhere: Prisma.WorkItemWhereInput = teamScope?.where ?? {};
 
   const [interval, board] = await Promise.all([
     prisma.interval.findFirst({
@@ -261,9 +244,10 @@ export async function getCeremonyPayload(
           // Everything downstream — metrics, what shipped, what carries —
           // derives from this list, so scoping it here scopes the whole
           // review at once rather than in four places that could disagree.
-          // The org's own items (an older, unchecked write may have left
-          // another org's item pointing at this sprint), then the team.
-          where: { orgId, ...teamItemFilter },
+          // This project's own items (an older, unchecked write may have left
+          // another org's or project's item pointing at this sprint), then
+          // the team.
+          where: { AND: [{ orgId, projectId }, teamWhere] },
           select: {
             id: true,
             ticketNumber: true,
@@ -335,7 +319,7 @@ export async function getCeremonyPayload(
           // recorded report, which spans the whole sprint — so without this a
           // team's review would list other squads' carry-forward beside its
           // own metrics.
-          where: { id: { in: carried.itemIds }, orgId, ...teamItemFilter },
+          where: { AND: [{ id: { in: carried.itemIds }, orgId, projectId }, teamWhere] },
           select: {
             id: true,
             ticketNumber: true,

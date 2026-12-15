@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { getAuthContext } from "@/lib/auth/session";
 import { requireProjectRead } from "@/lib/rbac/require-project-read";
+import { teamItemScope } from "@/lib/teams/item-team.server";
 import { success, handleApiError } from "@/lib/api-helpers";
 import {
   capacityUnitForSector,
@@ -53,47 +54,24 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // Capacity and committed are scoped TOGETHER or not at all. Scoping one and
     // not the other would measure a team's hours against the whole project's
     // commitment and report a headroom that is confidently wrong, which is worse
-    // than one that is plainly absent.
+    // than one that is plainly absent. Capacity is the team's current members;
+    // committed is the team's WORK by the board's team rule (itemMatchesTeam).
+    // A team that does not exist, or belongs to another project, scopes to
+    // NOBODY rather than falling back to the whole project.
     const teamId = request.nextUrl.searchParams.get("teamId");
-    let teamUserIds: string[] | null = null;
-    if (teamId) {
-      const team = await prisma.team.findFirst({
-        where: { id: teamId, projectId },
-        select: {
-          // Current members only: a removed person is on no team (the team
-          // rule, lib/teams/item-team.server.ts), and a nested relation load
-          // does not pass through the removed-member extension.
-          members: {
-            where: { projectMember: { orgMember: { removedAt: null } } },
-            select: {
-              projectMember: { select: { orgMember: { select: { userId: true } } } },
-            },
-          },
-        },
-      });
-      // A team that does not exist, or belongs to another project, scopes to
-      // NOBODY rather than falling back to the whole project — failing open here
-      // would put every squad back in the room, which is the bug being fixed.
-      teamUserIds = (team?.members ?? []).map(
-        (m) => m.projectMember.orgMember.userId,
-      );
-    }
+    const teamScope = await teamItemScope(prisma, projectId, teamId);
+    const teamUserIds = teamScope?.memberUserIds ?? null;
     const scopedToTeam = <T,>(map: Record<string, T>): Record<string, T> => {
       if (!teamUserIds) return map;
       const allow = new Set(teamUserIds);
       return Object.fromEntries(Object.entries(map).filter(([u]) => allow.has(u)));
     };
 
-    // Committed scope: everything currently pulled into the sprint. Narrowed by
-    // the OWNER (`assigneeId`) — the same key the velocity suggestions below
-    // use, so both halves of the panel count the same people.
+    // Committed scope: everything currently pulled into the sprint, narrowed to
+    // the team's work: items naming the team, plus team-less items assigned to
+    // its people (USMCPO-65; the same rule as the board's team filter).
     const items = await prisma.workItem.findMany({
-      where: {
-        orgId,
-        projectId,
-        intervalId,
-        ...(teamUserIds ? { assigneeId: { in: teamUserIds } } : {}),
-      },
+      where: { AND: [{ orgId, projectId, intervalId }, teamScope?.where ?? {}] },
       select: { storyPoints: true, originalEstimate: true },
     });
     const committed = {
@@ -152,7 +130,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       unit,
       goal: interval.goal ?? "",
       committed,
-      // Both keyed by userId, both narrowed to the same roster as `committed`.
+      // Both keyed by userId, both narrowed to the team's current members
+      // (`committed` is the team's work, by the team rule above).
       current: scopedToTeam(current),
       suggestions: scopedToTeam(suggestions),
       defaultCapacity:
