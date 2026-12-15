@@ -154,6 +154,8 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   // First load, and every reload after a conflict.
   useEffect(() => {
     if (plan.data && (!server || plan.data.revision !== server.revision || plan.data.status !== server.status)) {
+      // Created is final: a late answer from before Create never undoes it.
+      if (server?.status === "COMMITTED" && plan.data.status !== "COMMITTED") return;
       if (edits.current === 0 || !server) adopt(plan.data);
     }
     // Only a new answer from the server should replace the page's copy.
@@ -199,7 +201,15 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
       notifyError(err, "Couldn't reload the plan.");
       return false;
     }
-    if (editSeq.current !== seq || edits.current !== 0 || inFlight.current || latest.current.server?.revision !== revision) return false;
+    if (
+      frozenRef.current ||
+      editSeq.current !== seq ||
+      edits.current !== 0 ||
+      inFlight.current ||
+      latest.current.server?.revision !== revision ||
+      latest.current.server?.status !== "DRAFT"
+    )
+      return false;
     adopt(fresh);
     qc.setQueryData(queryKey, fresh);
     return true;
@@ -358,10 +368,16 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     setRefusal(null);
     try {
       const out = await commitPlan(orgId, projectId, batchId, { revision: snap.revision, reviewHash: snap.reviewHash });
-      const done: BatchDetail = { ...snap, status: "COMMITTED", result: out.result, committedAt: snap.committedAt ?? new Date().toISOString() };
-      adopt(done);
-      qc.setQueryData(queryKey, done);
       void qc.invalidateQueries({ queryKey: listKey });
+      // Another tab may have created a newer version of this plan: its rows,
+      // not this page's copy, go with the result. Load the stored plan.
+      const stored = out.alreadyCommitted ? await reloadPlan() : null;
+      if (latest.current.server?.status !== "COMMITTED") {
+        const done: BatchDetail = { ...snap, status: "COMMITTED", result: out.result, committedAt: snap.committedAt ?? new Date().toISOString() };
+        adopt(done);
+        qc.setQueryData(queryKey, done);
+        if (stored === "failed") toast.error("These items were created earlier. Reload the page to see the full list.");
+      }
       frozenRef.current = false;
       setPhase("idle");
     } catch (err) {
@@ -415,7 +431,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
       const after = await discardMutation.mutateAsync(latest.current.server?.revision ?? server.revision);
       if (after.status === "COMMITTED") {
         // Its items were created meanwhile: show them, never "discarded".
-        await reloadPlan();
+        if ((await reloadPlan()) === "failed") toast.error("This plan's items were already created. Reload the page to see them.");
         return;
       }
       edits.current = 0;

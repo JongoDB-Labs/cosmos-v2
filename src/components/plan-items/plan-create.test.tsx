@@ -16,7 +16,10 @@
 //     "This plan was discarded";
 //   - the List and the Create count follow the server's rows (in tree order),
 //     not the page's copy;
-//   - a save or discard answered with a created plan shows Done;
+//   - a save or discard answered with a created plan shows Done; a discard
+//     whose reload then fails says the items were created;
+//   - a network error allows a retry; an "already created" answer shows the
+//     stored plan's rows (another tab's newer version), or says to reload;
 //   - each List row shows every value Create writes.
 import { describe, it, expect, vi, afterEach, beforeEach, beforeAll } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from "@testing-library/react";
@@ -315,7 +318,7 @@ describe("Create's answers", () => {
     await waitFor(() => expect(createButton()).toBeEnabled());
   });
 
-  it("a network error or a 429 leaves the plan as it was and allows a retry", async () => {
+  it("a 429 leaves the plan as it was and allows a retry", async () => {
     const f = mockFetch({
       get: [{ status: 200, body: detail() }],
       commit: [{ status: 429, body: { status: 429, code: "rate_limited", detail: "Too many tries to create this plan." } }, { status: 200, body: { batchId: BATCH, result: RESULT, alreadyCommitted: true } }],
@@ -327,6 +330,60 @@ describe("Create's answers", () => {
     expect(f.of("get")).toHaveLength(1);
     fireEvent.click(createButton());
     await screen.findByRole("heading", { name: "Done" });
+  });
+});
+
+describe("Create's other answers", () => {
+  it("a network error leaves the plan as it was and allows a retry", async () => {
+    const offline = Promise.reject(new TypeError("Failed to fetch"));
+    offline.catch(() => undefined);
+    const f = mockFetch({
+      get: [{ status: 200, body: detail() }],
+      commit: [offline, { status: 200, body: { batchId: BATCH, result: RESULT, alreadyCommitted: false } }],
+    });
+    wrap(editor());
+    fireEvent.click(await openReview());
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(f.of("get")).toHaveLength(1);
+    expect(createButton()).toBeEnabled();
+    fireEvent.click(createButton());
+    await screen.findByRole("heading", { name: "Done" });
+  });
+
+  it("an answer that another request created the plan shows the stored plan's rows, not this page's copy", async () => {
+    const stored = detail({
+      status: "COMMITTED",
+      revision: 4,
+      reviewHash: "",
+      rows: [
+        { tempId: "e", title: "Epic renamed", workItemTypeId: EPIC },
+        { tempId: "x", title: "Added in another tab", workItemTypeId: STORY, parent: { tempId: "e" } },
+      ],
+      result: { e: { id: ITEM_E, ticketNumber: 11 }, x: { id: ITEM_S, ticketNumber: 13 } },
+    });
+    mockFetch({
+      get: [{ status: 200, body: detail() }, { status: 200, body: stored }],
+      commit: [{ status: 200, body: { batchId: BATCH, result: stored.result, alreadyCommitted: true } }],
+    });
+    wrap(editor());
+    fireEvent.click(await openReview());
+    await screen.findByRole("heading", { name: "Done" });
+    const done = screen.getByRole("list", { name: "Created items" });
+    expect(within(done).getByRole("link", { name: "PLN-13" })).toBeInTheDocument();
+    expect(done).toHaveTextContent("Epic renamed");
+    expect(done).toHaveTextContent("Added in another tab");
+    expect(screen.getByText("2 items were created in PLN.")).toBeInTheDocument();
+  });
+
+  it("if that stored plan can't be loaded, Done shows the result with this page's rows and says to reload", async () => {
+    mockFetch({
+      get: [{ status: 200, body: detail() }, { status: 500, body: {} }],
+      commit: [{ status: 200, body: { batchId: BATCH, result: RESULT, alreadyCommitted: true } }],
+    });
+    wrap(editor());
+    fireEvent.click(await openReview());
+    await screen.findByRole("heading", { name: "Done" });
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/created earlier.*Reload the page/));
   });
 });
 
@@ -404,7 +461,7 @@ describe("Review shows the server's plan", () => {
             rows: [
               {
                 tempId: "s", title: "Story one", workItemTypeId: STORY, parent: { itemId: PARENT }, teamId: TEAM, priority: "HIGH",
-                tags: ["ui", "Q1"], startDate: "2027-01-05", dueDate: "2027-01-10", storyPoints: 3, intervalId: SPRINT, assigneeIds: [USER],
+                tags: ["ui", "Q1"], startDate: "2027-01-05", dueDate: "2027-01-10", storyPoints: 3, estimateHours: 2, intervalId: SPRINT, assigneeIds: [USER],
                 description: "First line\nSecond line",
               },
               { tempId: "e", title: "Epic one", workItemTypeId: EPIC },
@@ -423,7 +480,7 @@ describe("Review shows the server's plan", () => {
     expect(story).toHaveTextContent("Priority: High");
     expect(story).toHaveTextContent("Tags: ui, Q1");
     expect(story).toHaveTextContent("Dates: 2027-01-05 – 2027-01-10");
-    expect(story).toHaveTextContent("Estimate: 3 points");
+    expect(story).toHaveTextContent("Estimate: 3 points · 2 hours");
     expect(story).toHaveTextContent("Sprint: Sprint 1");
     expect(story).toHaveTextContent("Assignees: Ann");
     expect(story).toHaveTextContent("Starts in To Do");
@@ -457,6 +514,18 @@ describe("A created plan always shows Done", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Discard plan" }));
     fireEvent.click(await screen.findByRole("button", { name: /discard this plan/i }));
     await screen.findByRole("heading", { name: "Done" });
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("a discard answered with a created plan whose reload fails says the items were created", async () => {
+    mockFetch({
+      get: [{ status: 200, body: detail() }, { status: 500, body: {} }],
+      del: [{ status: 200, body: { ...detail({ status: "COMMITTED" }), rows: undefined } }],
+    });
+    wrap(editor());
+    fireEvent.click(await screen.findByRole("button", { name: "Discard plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: /discard this plan/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/already created/)));
     expect(toast.success).not.toHaveBeenCalled();
   });
 

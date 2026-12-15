@@ -257,6 +257,24 @@ describe("BatchGrid existing parent", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear parent, First" }));
     expect(onChange.mock.calls.at(-1)![0][0].parent).toBeNull();
   });
+
+  it("a row moved under an existing item takes its own rows along, and the tree is redrawn", async () => {
+    const find = vi.fn(async () => [{ id: ITEM, ticketNumber: 12, title: "Payments", workItemTypeId: EPIC }]);
+    const onChange = vi.fn();
+    const initial: Row[] = [
+      { tempId: "a", title: "A" },
+      { tempId: "b", title: "B", parent: { tempId: "a" } },
+      { tempId: "c", title: "C", parent: { tempId: "b" } },
+      { tempId: "d", title: "D", parent: { tempId: "a" } },
+    ];
+    withQuery(<Live initial={initial} parentSearch={{ batchId: "b", find }} projectKey="PLN" onChange={onChange} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Find existing parent, B" }), { target: { value: "12" } });
+    fireEvent.click(await screen.findByRole("button", { name: /PLN-12 Payments/ }));
+    const next: Row[] = onChange.mock.calls.at(-1)![0];
+    // D stays under A, so it is drawn right after A, not inside B's rows.
+    expect(next.map((r) => r.tempId)).toEqual(["a", "d", "b", "c"]);
+    expect(next.find((r) => r.tempId === "b")!.parent).toEqual({ itemId: ITEM });
+  });
 });
 
 describe("BatchGrid while frozen", () => {

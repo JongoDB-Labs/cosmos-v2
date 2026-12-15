@@ -200,10 +200,10 @@ function ReviewList({
               })()
             : (rowTitle.get(r.parent.tempId) ?? "A row of this plan");
         const status = r.workItemTypeId ? startingStatus[r.workItemTypeId] : undefined;
-        const estimate =
-          unit === "points"
-            ? r.storyPoints != null ? `${r.storyPoints} ${r.storyPoints === 1 ? "point" : "points"}` : null
-            : r.estimateHours != null ? `${r.estimateHours} ${r.estimateHours === 1 ? "hour" : "hours"}` : null;
+        // Both units when both are set: Create writes each one.
+        const points = r.storyPoints != null ? `${r.storyPoints} ${r.storyPoints === 1 ? "point" : "points"}` : null;
+        const hours = r.estimateHours != null ? `${r.estimateHours} ${r.estimateHours === 1 ? "hour" : "hours"}` : null;
+        const estimate = (unit === "points" ? [points, hours] : [hours, points]).filter(Boolean).join(" · ") || null;
         const dates = r.startDate || r.dueDate ? `${r.startDate ?? "…"} – ${r.dueDate ?? "…"}` : null;
         const description = (r.description ?? "").trim();
         return (

@@ -26,6 +26,7 @@ import {
   rowChecks,
   rowDepths,
   rowsFromPaste,
+  treeOrder,
   type RefillOffer,
   type RowCheck,
   type Row,
@@ -208,7 +209,11 @@ export function BatchGrid({
 
   const pickParent = (index: number, p: BatchParent | null) => {
     if (p) setPicked((m) => new Map(m).set(p.id, p));
-    update(index, { parent: p ? { itemId: p.id } : null });
+    // The row (with its own rows) leaves its old parent: redraw the tree, so
+    // Indent and Outdent work on what the grid shows.
+    const next = [...rows];
+    next[index] = { ...rows[index], parent: p ? { itemId: p.id } : null };
+    onChange(treeOrder(next));
   };
 
   const checksOf = (row: Row) => {
