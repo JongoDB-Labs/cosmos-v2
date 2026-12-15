@@ -147,7 +147,8 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     // PROJECT_MANAGE. Sending back the stored value unchanged (a client
     // round-tripping the whole settings object) is not a change: it is
     // dropped, never refused and never written. So a non-manager's PUT can
-    // never write the key, and a stale echo can never flip it back.
+    // never write the key, and a non-manager's stale echo can never flip it
+    // back. A manager's stale value is not an echo: it is written.
     const settingsIn = data.settings ? { ...data.settings } : undefined;
     if (settingsIn && Object.hasOwn(settingsIn, "teamLayout")) {
       const next = settingsIn.teamLayout;
@@ -205,9 +206,11 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
         ...(data.disabledBoardTypes !== undefined && { disabledBoardTypes: data.disabledBoardTypes }),
       });
       // One transaction: if the second step fails (a number clash, say) the
-      // merge is rolled back. Prisma's batch defaults are 2 s / 5 s; past
-      // these limits it gives up, rolls back and the caller gets a 503
-      // (handleApiError), the same limits as the work-item batch commit.
+      // merge is rolled back. Limits: 10 s to start, 30 s in all (Prisma's
+      // batch defaults are 2 s / 5 s), the same as the work-item batch
+      // commit. A save still running after 30 s is rolled back and the caller
+      // gets a 503 (handleApiError) once its current statement ends: a
+      // statement waiting on a row lock is not cut short.
       [, updated] = await prisma.$transaction(
         [
           prisma.$executeRaw(Prisma.sql`
