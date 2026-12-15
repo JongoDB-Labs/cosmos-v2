@@ -19,8 +19,9 @@ import { FetchError } from "@/lib/query/json-fetcher";
 import { notifyError } from "@/lib/errors/notify";
 import { cn } from "@/lib/utils";
 import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
-import { findingsByRow, treeOrder, type Row } from "@/lib/work-items/batch/editor";
-import { discardPlan, getPlan, savePlan, type BatchDetail } from "./api";
+import { entityUrl } from "@/lib/mentions/urls";
+import { findingsByRow, refillDates, rowDepths, treeOrder, type RefillOffer, type Row } from "@/lib/work-items/batch/editor";
+import { commitPlan, discardPlan, getPlan, savePlan, searchParents, type BatchDetail } from "./api";
 import { PlanSetup } from "./plan-setup";
 import { BatchGrid, type RowRef } from "./batch-grid";
 import { ReviewTabs, type ReviewTab } from "./review-tabs";
@@ -48,14 +49,30 @@ type Step = (typeof STEPS)[number]["key"];
 
 type SaveState = "saved" | "dirty" | "saving" | "error";
 
+/** What a reload found: the plan, no answer (failed), or no plan (discarded or gone). */
+type Reloaded = "ok" | "failed" | "gone";
+
+/** While Create runs, and until the reload after a refusal settles, the page is frozen. */
+type CreatePhase = "idle" | "creating" | "reconciling";
+
+/** Shown under a refusal of Create by a permission. */
+export const CREATE_FORBIDDEN_HINT = "You can't create these items as planned. Check the assignees, or ask an admin.";
+
+/** "Story" -> "Stories", "Epic" -> "Epics". */
+function plural(n: number, word: string) {
+  if (n === 1) return word;
+  return /[^aeiou]y$/i.test(word) ? `${word.slice(0, -1)}ies` : `${word}s`;
+}
+
 /**
  * The draft plan editor. The server owns the plan: every save sends the
  * revision the page holds and gets back the saved rows, the server's findings
  * and the refs. A save from another tab in between makes the server answer 409,
  * and the page reloads the plan rather than overwrite it.
  *
- * Nothing here creates a work item. Review previews the plan (a timeline and
- * its effect on each sprint's capacity); creating the items comes later.
+ * Review is the confirmation: it shows the server's last answer for the plan,
+ * and Create sends that answer's revision and review hash. Nothing exists in
+ * the project before that click; the server creates all the items or none.
  */
 export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName, batchId, unit }: PlanEditorProps) {
   const router = useRouter();
@@ -86,6 +103,22 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   const [reviewTab, setReviewTab] = useState<ReviewTab>("list");
   // A row to focus in Items once the grid is on screen (a Timeline bar's row).
   const [focusRow, setFocusRow] = useState<RowRef | null>(null);
+  // Every row check shows once a save has come back.
+  const [savedOnce, setSavedOnce] = useState(false);
+
+  // Create. The warnings tick holds the review hash it was given for, so a new
+  // answer (every save changes the revision, so the hash) clears it.
+  const [tick, setTick] = useState<string | null>(null);
+  const [phase, setPhase] = useState<CreatePhase>("idle");
+  const frozen = phase !== "idle";
+  const frozenRef = useRef(false);
+  // Answers adopted so far: a 403 keeps Create off until the next one.
+  const [answers, setAnswers] = useState(0);
+  const [refusal, setRefusal] = useState<{ message: string; forbidden: boolean; atAnswer: number } | null>(null);
+  // A reload after a refused Create failed: the page stays frozen until Retry works.
+  const [reloadFailed, setReloadFailed] = useState(false);
+  // The plan was discarded, or is gone, as a reload found it.
+  const [gone, setGone] = useState(false);
 
   // Edits made since the plan was loaded or last saved. A save adopts the
   // server's copy of the rows only when nothing was typed while it ran.
@@ -112,6 +145,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     setServer(detail);
     setRows(ordered);
     setPiIntervalId(detail.piIntervalId);
+    setAnswers((n) => n + 1);
     resets.current += 1;
     edits.current = 0;
     setSaveState("saved");
@@ -126,14 +160,27 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan.data]);
 
-  /** Load the plan again after a conflict. False, keeping the page's copy, when that fails. */
+  /**
+   * Load the plan again after a conflict. "failed" keeps the page's copy;
+   * "gone" (a 404) means the plan was discarded or no longer exists, and the
+   * page says so rather than offering to try again.
+   */
   const refetchPlan = plan.refetch;
-  const reload = useCallback(async (): Promise<boolean> => {
+  const reloadPlan = useCallback(async (): Promise<Reloaded> => {
     const fresh = await refetchPlan();
-    if (fresh.isError || !fresh.data) return false;
+    if (fresh.error instanceof FetchError && fresh.error.status === 404) {
+      setGone(true);
+      return "gone";
+    }
+    if (fresh.isError || !fresh.data) return "failed";
     adopt(fresh.data);
-    return true;
+    if (fresh.data.status === "DISCARDED") {
+      setGone(true);
+      return "gone";
+    }
+    return "ok";
   }, [adopt, refetchPlan]);
+  const reload = useCallback(async (): Promise<boolean> => (await reloadPlan()) !== "failed", [reloadPlan]);
 
   /**
    * Load the plan again after another tab saved it, but only when this page
@@ -142,7 +189,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
    * request, so the first-load effect never sees the answer.
    */
   const reloadIfUnchanged = useCallback(async (): Promise<boolean> => {
-    if (edits.current !== 0 || inFlight.current) return false;
+    if (frozenRef.current || edits.current !== 0 || inFlight.current) return false;
     const seq = editSeq.current;
     const revision = latest.current.server?.revision;
     let fresh: BatchDetail;
@@ -175,6 +222,12 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
           piIntervalId: sendPi,
           rows: sendRows,
         });
+        if (detail.status === "COMMITTED") {
+          // The plan's items were created meanwhile (another tab): show them.
+          adopt(detail);
+          qc.setQueryData(queryKey, detail);
+          return true;
+        }
         if (detail.revision !== base.revision + 1) {
           // Someone saved again between this save and its answer: what came
           // back is not only ours. Reload rather than build on it.
@@ -182,6 +235,8 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
         }
         latest.current = { ...latest.current, server: detail };
         setServer(detail);
+        setAnswers((n) => n + 1);
+        setSavedOnce(true);
         qc.setQueryData(queryKey, detail);
         if (resets.current !== resetsAtSend) {
           // The count was reset while saving; it now holds only edits made since.
@@ -219,7 +274,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
     } finally {
       if (inFlight.current === run) inFlight.current = null;
     }
-  }, [qc, queryKey, reload, sendSave]);
+  }, [adopt, qc, queryKey, reload, sendSave]);
 
   // Leaving the page (a link, or the browser's Back button) before the
   // autosave pause ends still saves what was typed.
@@ -242,6 +297,8 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   }, [rows, piIntervalId, saveState, save]);
 
   const edit = useCallback((next: { rows?: Row[]; piIntervalId?: string | null }) => {
+    // Nothing changes while Create runs (the grid is disabled too).
+    if (frozenRef.current) return;
     edits.current += 1;
     editSeq.current += 1;
     if (next.rows) setRows(next.rows);
@@ -257,15 +314,110 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   }, []);
 
   const goTo = (next: Step) => {
+    if (frozenRef.current) return;
     if (saveState === "dirty") void save();
     setStep(next);
   };
 
+  /**
+   * Refill dates: replace the row's dates with its sprint's, only if the row
+   * (found by tempId in the current rows) still has the offered sprint and
+   * dates. A toast's button can't be disabled once shown, so a click while
+   * Create runs does nothing here.
+   */
+  const refill = useCallback(
+    (offer: RefillOffer) => {
+      if (frozenRef.current) return;
+      const { rows: now, server: srv } = latest.current;
+      const sprint = srv?.refs.intervals.find((i) => i.id === offer.intervalId);
+      const next = refillDates(now, offer, sprint);
+      if (next) edit({ rows: next });
+    },
+    [edit],
+  );
+  const offerRefill = useCallback(
+    (offer: RefillOffer) => {
+      toast.info("This row kept its dates.", {
+        description: "Use the new sprint's dates instead?",
+        action: { label: "Refill dates", onClick: () => refill(offer) },
+      });
+    },
+    [refill],
+  );
+
+  const parentSearch = useMemo(
+    () => ({ batchId, find: (q: string, signal?: AbortSignal) => searchParents(orgId, projectId, batchId, q, signal) }),
+    [batchId, orgId, projectId],
+  );
+
+  const create = async () => {
+    const snap = latest.current.server;
+    if (!snap || frozenRef.current) return;
+    frozenRef.current = true;
+    setPhase("creating");
+    setRefusal(null);
+    try {
+      const out = await commitPlan(orgId, projectId, batchId, { revision: snap.revision, reviewHash: snap.reviewHash });
+      const done: BatchDetail = { ...snap, status: "COMMITTED", result: out.result, committedAt: snap.committedAt ?? new Date().toISOString() };
+      adopt(done);
+      qc.setQueryData(queryKey, done);
+      void qc.invalidateQueries({ queryKey: listKey });
+      frozenRef.current = false;
+      setPhase("idle");
+    } catch (err) {
+      const status = err instanceof FetchError ? err.status : null;
+      if (status === 409 || status === 422) {
+        // The plan changed, or has errors now: show the server's latest. Create
+        // stays off until that reload has arrived.
+        setTick(null);
+        setPhase("reconciling");
+        const got = await reloadPlan();
+        if (got === "failed") {
+          setReloadFailed(true);
+          return;
+        }
+        frozenRef.current = false;
+        setPhase("idle");
+        if (got === "ok") toast.error("This plan changed. Review it again.");
+        return;
+      }
+      if (status === 404) {
+        setGone(true);
+        frozenRef.current = false;
+        setPhase("idle");
+        return;
+      }
+      // 403: a policy refuses one of the assignees, or access changed. Other
+      // failures (network, too many tries) leave the plan as it was; a retry
+      // is safe, since the server answers a created plan with its result.
+      setRefusal({
+        message: err instanceof Error && err.message ? err.message : "Couldn't create the items.",
+        forbidden: status === 403,
+        atAnswer: answers,
+      });
+      frozenRef.current = false;
+      setPhase("idle");
+    }
+  };
+
+  const retryReload = async () => {
+    const got = await reloadPlan();
+    if (got === "failed") return;
+    setReloadFailed(false);
+    frozenRef.current = false;
+    setPhase("idle");
+  };
+
   const discard = async () => {
-    if (!server) return;
+    if (!server || frozenRef.current) return;
     while (inFlight.current) await inFlight.current;
     try {
-      await discardMutation.mutateAsync(latest.current.server?.revision ?? server.revision);
+      const after = await discardMutation.mutateAsync(latest.current.server?.revision ?? server.revision);
+      if (after.status === "COMMITTED") {
+        // Its items were created meanwhile: show them, never "discarded".
+        await reloadPlan();
+        return;
+      }
       edits.current = 0;
       setSaveState("saved");
       // Forget the cached draft, so going Back loads the discarded plan, not an editable copy.
@@ -286,8 +438,22 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   };
 
   const byRow = useMemo(() => findingsByRow(server?.findings ?? []), [server?.findings]);
+  // What Review shows and Create sends: the server's last answer, in tree order.
+  const reviewedRows = useMemo(() => treeOrder(server?.rows ?? []), [server?.rows]);
   const backHref = `/${orgSlug}/projects/${projectKey}/plan-items`;
+  const listKey = useOrgQueryKey("work-item-batches", projectId);
 
+  if (gone) {
+    return (
+      <PageShell title="Plan items">
+        <EmptyState
+          title="This plan was discarded"
+          description="It no longer exists, or it was discarded in another tab or window."
+          action={<Link href={backHref} className="text-sm underline">Back to your plans</Link>}
+        />
+      </PageShell>
+    );
+  }
   if (plan.isPending && !server) return <PageSkeleton />;
   if (!server) {
     const notFound = plan.error instanceof FetchError && (plan.error.status === 404 || plan.error.status === 403);
@@ -305,17 +471,25 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
   const errors = server.findings.filter((f) => f.level === "error").length;
   const warnings = server.findings.length - errors;
 
+  if (server.status === "COMMITTED") {
+    return <PlanDone server={server} orgSlug={orgSlug} projectKey={projectKey} projectName={projectName} backHref={backHref} />;
+  }
   if (server.status !== "DRAFT") {
     return (
       <PageShell title="Plan items">
         <EmptyState
-          title={server.status === "DISCARDED" ? "This plan was discarded" : "This plan's items were created"}
+          title="This plan was discarded"
           description="It can no longer be edited."
           action={<Link href={backHref} className="text-sm underline">Back to your plans</Link>}
         />
       </PageShell>
     );
   }
+
+  const ticked = warnings === 0 || tick === server.reviewHash;
+  const blocked = refusal?.forbidden === true && refusal.atAnswer === answers;
+  const canCreate =
+    reviewedRows.length > 0 && errors === 0 && saveState === "saved" && ticked && !frozen && !blocked && !reloadFailed;
 
   return (
     <PageShell
@@ -326,7 +500,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
       actions={
         <div className="flex items-center gap-3">
           <SaveStatus state={saveState} onRetry={() => void save()} />
-          <ConfirmButton variant="destructive" size="sm" onConfirm={() => void discard()} confirmLabel="Discard this plan?">
+          <ConfirmButton variant="destructive" size="sm" onConfirm={() => void discard()} confirmLabel="Discard this plan?" disabled={frozen}>
             Discard plan
           </ConfirmButton>
         </div>
@@ -345,6 +519,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
                   variant={step === s.key ? "default" : "ghost"}
                   size="sm"
                   aria-current={step === s.key ? "step" : undefined}
+                  disabled={frozen}
                   onClick={() => goTo(s.key)}
                 >
                   {i + 1}. {s.label}
@@ -361,6 +536,9 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
           piIntervalId={piIntervalId}
           onPiChange={(id) => edit({ piIntervalId: id })}
           onNext={() => goTo("items")}
+          rows={rows}
+          onRowsChange={(next) => edit({ rows: next })}
+          frozen={frozen}
         />
       ) : step === "items" ? (
         <div className="space-y-3">
@@ -373,14 +551,25 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
             onChange={(next) => edit({ rows: next })}
             focusRow={focusRow}
             onFocused={() => setFocusRow(null)}
+            revealChecks={savedOnce}
+            frozen={frozen}
+            onRefillOffer={offerRefill}
+            parentSearch={parentSearch}
+            projectKey={projectKey}
           />
           <div className="flex justify-end">
-            <Button onClick={() => goTo("review")}>Review</Button>
+            <Button onClick={() => goTo("review")} disabled={frozen}>Review</Button>
           </div>
         </div>
       ) : (
+        <div className="space-y-6">
         <ReviewTabs
           rows={rows}
+          reviewedRows={reviewedRows}
+          startingStatus={server.startingStatus}
+          projectKey={projectKey}
+          unit={unit}
+          frozen={frozen}
           refs={server.refs}
           piIntervalId={piIntervalId}
           tab={reviewTab}
@@ -398,6 +587,7 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
               savedRevision={server.revision}
               saved={saveState === "saved"}
               onReload={reloadIfUnchanged}
+              frozen={frozen}
             />
           }
           findings={server.findings}
@@ -407,7 +597,158 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
           warnings={warnings}
           onEditRows={() => goTo("items")}
         />
+        <CreatePanel
+          rows={reviewedRows}
+          refs={server.refs}
+          projectKey={projectKey}
+          warnings={warnings}
+          errors={errors}
+          checking={saveState !== "saved"}
+          ticked={tick === server.reviewHash}
+          onTick={(on) => setTick(on ? server.reviewHash : null)}
+          canCreate={canCreate}
+          phase={phase}
+          refusal={refusal}
+          reloadFailed={reloadFailed}
+          onCreate={() => void create()}
+          onRetry={() => void retryReload()}
+        />
+        </div>
       )}
+    </PageShell>
+  );
+}
+
+/**
+ * The confirmation: what Create will make, the warnings tick, and the button.
+ * Everything here is from the server's last answer for the plan.
+ */
+function CreatePanel({
+  rows,
+  refs,
+  projectKey,
+  warnings,
+  errors,
+  checking,
+  ticked,
+  onTick,
+  canCreate,
+  phase,
+  refusal,
+  reloadFailed,
+  onCreate,
+  onRetry,
+}: {
+  rows: Row[];
+  refs: BatchDetail["refs"];
+  projectKey: string;
+  warnings: number;
+  errors: number;
+  checking: boolean;
+  ticked: boolean;
+  onTick: (on: boolean) => void;
+  canCreate: boolean;
+  phase: CreatePhase;
+  refusal: { message: string; forbidden: boolean } | null;
+  reloadFailed: boolean;
+  onCreate: () => void;
+  onRetry: () => void;
+}) {
+  const typeName = new Map(refs.types.map((t) => [t.id, t.name]));
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const name = (r.workItemTypeId ? typeName.get(r.workItemTypeId) : r.typeName) ?? "Untyped";
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const n = rows.length;
+  const parts = [...counts].map(([name, k]) => `${k} ${plural(k, name)}`).join(", ");
+  const label = `Create ${n} ${n === 1 ? "item" : "items"}`;
+  return (
+    <section aria-label="Create" className="space-y-3 rounded-md border p-4">
+      <p className="text-sm font-medium">
+        {label}
+        {parts ? `: ${parts}` : ""} in {projectKey}.
+      </p>
+      <p className="text-sm text-muted-foreground">Nothing is created until you click {label}. All of them are created, or none.</p>
+      {errors > 0 ? (
+        <p className="text-sm text-[var(--status-critical-text)]">Fix the problems first.</p>
+      ) : null}
+      {warnings > 0 ? (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={ticked}
+            disabled={phase !== "idle" || checking}
+            onChange={(e) => onTick(e.target.checked)}
+          />
+          I&apos;ve checked the {warnings} {warnings === 1 ? "warning" : "warnings"}
+        </label>
+      ) : null}
+      {refusal ? (
+        <div role="alert" className="text-sm text-[var(--status-critical-text)]">
+          <p>{refusal.message}</p>
+          {refusal.forbidden ? <p>{CREATE_FORBIDDEN_HINT}</p> : null}
+        </div>
+      ) : null}
+      {reloadFailed ? (
+        <p role="alert" className="flex items-center gap-2 text-sm text-[var(--status-critical-text)]">
+          This plan changed, and it couldn&apos;t be loaded again.
+          <Button size="xs" variant="outline" onClick={onRetry}>Retry</Button>
+        </p>
+      ) : null}
+      <div className="flex items-center gap-3">
+        <Button onClick={onCreate} disabled={!canCreate}>
+          {phase === "creating" ? "Creating…" : label}
+        </Button>
+        <span className="text-sm text-muted-foreground" role="status" aria-live="polite">
+          {phase === "creating" ? "Creating…" : phase === "reconciling" ? "Loading the latest plan…" : ""}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/** The plan's items, created: ticket keys with links, from the stored result. */
+function PlanDone({
+  server,
+  orgSlug,
+  projectKey,
+  projectName,
+  backHref,
+}: {
+  server: BatchDetail;
+  orgSlug: string;
+  projectKey: string;
+  projectName: string;
+  backHref: string;
+}) {
+  const rows = treeOrder(server.rows);
+  const depths = rowDepths(rows);
+  const typeName = new Map(server.refs.types.map((t) => [t.id, t.name]));
+  const result = server.result ?? {};
+  const made = rows.filter((r) => result[r.tempId]);
+  return (
+    <PageShell title={`Plan items: ${projectName}`} description={`${made.length} ${made.length === 1 ? "item was" : "items were"} created in ${projectKey}.`}>
+      <div className="space-y-4">
+        <h2 className="text-lg font-semibold">Done</h2>
+        <ul className="divide-y rounded-md border" aria-label="Created items">
+          {made.map((r) => {
+            const item = result[r.tempId];
+            const key = `${projectKey}-${item.ticketNumber}`;
+            const type = r.workItemTypeId ? typeName.get(r.workItemTypeId) : undefined;
+            return (
+              <li key={r.tempId} className="flex items-baseline gap-3 px-3 py-2" style={{ paddingLeft: `${0.75 + (depths.get(r.tempId) ?? 0) * 1.5}rem` }}>
+                <Link href={entityUrl("workItem", { orgSlug, id: item.id })!} className="font-medium underline">
+                  {key}
+                </Link>
+                <span>{(r.title ?? "").trim()}</span>
+                {type ? <span className="text-xs uppercase tracking-wide text-muted-foreground">{type}</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+        <Link href={backHref} className="text-sm underline">Back to your plans</Link>
+      </div>
     </PageShell>
   );
 }

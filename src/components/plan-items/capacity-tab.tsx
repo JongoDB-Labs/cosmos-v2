@@ -25,6 +25,8 @@ export interface CapacityTabProps {
    * meanwhile. True when the page took the new plan.
    */
   onReload: () => Promise<boolean>;
+  /** True while the plan's items are being created: Reload does nothing. */
+  frozen?: boolean;
 }
 
 type Numbers = BatchCapacity["sprints"][number]["total"];
@@ -39,7 +41,7 @@ const CHECKING = "Checking your latest changes…";
  * the plan as saved: from an answer received since the tab opened, for the
  * page's saved revision, with no save pending.
  */
-export function CapacityTab({ orgId, projectId, batchId, unit, savedRevision, saved, onReload }: CapacityTabProps) {
+export function CapacityTab({ orgId, projectId, batchId, unit, savedRevision, saved, onReload, frozen = false }: CapacityTabProps) {
   const queryKey = useOrgQueryKey("work-item-batch-capacity", batchId, savedRevision);
   // Answers from before this opening of the tab are never shown.
   const [openedAt] = useState(() => Date.now());
@@ -97,7 +99,7 @@ export function CapacityTab({ orgId, projectId, batchId, unit, savedRevision, sa
       return (
         <Status>
           This plan is no longer a draft.{" "}
-          <Button size="xs" variant="outline" disabled={reloading} onClick={() => void reloadPlan()}>
+          <Button size="xs" variant="outline" disabled={reloading || frozen} onClick={() => void reloadPlan()}>
             Reload plan
           </Button>
         </Status>
@@ -117,7 +119,7 @@ export function CapacityTab({ orgId, projectId, batchId, unit, savedRevision, sa
     return (
       <Status>
         This plan changed in another tab or window.{" "}
-        <Button size="xs" variant="outline" disabled={reloading} onClick={() => void reload()}>
+        <Button size="xs" variant="outline" disabled={reloading || frozen} onClick={() => void reload()}>
           Reload
         </Button>
       </Status>

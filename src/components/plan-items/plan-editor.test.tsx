@@ -6,7 +6,7 @@
 //   - the page then shows what the server stored (a type named in words becomes the type);
 //   - a save queued behind a running save sends the revision that save got back;
 //   - a 409 (saved from another tab) reloads the plan instead of overwriting it;
-//   - nothing on the page offers to create the items.
+//   - Review shows Create; the journey here never clicks it, so no commit request is sent.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -20,7 +20,7 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/acme/projects/PLN/plan-items/b",
   useParams: () => ({ orgSlug: "acme" }),
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
 
 const ORG = "00000000-0000-4000-8000-0000000000a1";
@@ -45,6 +45,7 @@ function detail(over: Partial<BatchDetail> = {}): BatchDetail {
     committedAt: null,
     findings: [],
     reviewHash: "h",
+    startingStatus: {},
     refs: {
       types: [{ id: EPIC, key: "plan.epic", name: "Epic", defaultParentTypeKey: null }],
       teams: [],
@@ -110,7 +111,9 @@ describe("PlanEditor saves", () => {
     await waitFor(() => expect(screen.getAllByText("All changes saved").length).toBeGreaterThan(0));
     // The stored row's type shows in Review.
     expect(screen.getByRole("list", { name: "Planned items" })).toHaveTextContent("Epic");
-    expect(screen.queryByRole("button", { name: /create/i })).toBeNull();
+    // Create is shown, and never clicked here: no commit request is sent.
+    expect(screen.getByRole("button", { name: "Create 1 item" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/commit"))).toHaveLength(0);
   });
 
   it("saves after a pause in typing, once", async () => {

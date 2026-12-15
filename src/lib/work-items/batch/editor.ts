@@ -9,12 +9,15 @@
 import type { BatchFinding, BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
 import {
   BATCH_DESCRIPTION_MAX,
+  BATCH_HOURS_MAX,
   BATCH_MAX_ASSIGNEES,
   BATCH_MAX_TAGS,
+  BATCH_POINTS_MAX,
   BATCH_TAG_MAX,
   BATCH_TITLE_MAX,
 } from "@/lib/openapi/schemas/work-item-batch";
 import { matrixToObjects } from "@/lib/import/parse-file";
+import { datesFromInterval } from "@/lib/intervals/fill-dates";
 
 export type Row = BatchRowDraft;
 
@@ -179,7 +182,8 @@ export interface PasteRefs {
   types: readonly { id: string; key: string; name: string }[];
   teams: readonly { id: string; name: string }[];
   people: readonly { userId: string; displayName: string }[];
-  intervals: readonly { id: string; name: string }[];
+  /** With dates, a pasted row naming a sprint gets its empty dates from it. */
+  intervals: readonly { id: string; name: string; startDate?: string; endDate?: string }[];
 }
 
 /** Header names a pasted sheet may use, folded to lower case without spaces. */
@@ -422,8 +426,83 @@ export function rowsFromPaste(text: string, refs: PasteRefs, parent: Row["parent
         }
       }
     });
-    if (Object.keys(row).length > 2) out.push(row);
+    if (Object.keys(row).length > 2) {
+      // A named sprint fills the dates left empty; pasted dates are kept.
+      const sprint = row.intervalId ? refs.intervals.find((i) => i.id === row.intervalId) : undefined;
+      Object.assign(row, datesFromInterval({ startDate: row.startDate ?? "", dueDate: row.dueDate ?? "" }, sprint));
+      out.push(row);
+    }
   }
   // Not capped here: the grid adds what fits and says how many did not.
   return out;
+}
+
+/** A problem the browser can see in a row by itself, with no server data. */
+export interface RowCheck {
+  /** The field it is about, named as the server's findings name it. */
+  field: "title" | "workItemTypeId" | "startDate" | "storyPoints" | "estimateHours";
+  message: string;
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * The checks a row needs no server data for: title, type, dates in order,
+ * estimates in range. Shown as the person types; they never decide what
+ * blocks Create (the server's findings do).
+ */
+export function rowChecks(row: Row): RowCheck[] {
+  const out: RowCheck[] = [];
+  const title = (row.title ?? "").trim();
+  if (!title) out.push({ field: "title", message: "Give this item a title." });
+  else if (title.length > BATCH_TITLE_MAX) out.push({ field: "title", message: `Titles can be at most ${BATCH_TITLE_MAX} characters.` });
+  if (!row.workItemTypeId && !row.typeName) out.push({ field: "workItemTypeId", message: "Pick a type." });
+  if (row.startDate && row.dueDate && DAY.test(row.startDate) && DAY.test(row.dueDate) && row.startDate > row.dueDate) {
+    out.push({ field: "startDate", message: "The start date is after the due date." });
+  }
+  const points = row.storyPoints ?? null;
+  if (points !== null && (!Number.isInteger(points) || points < 0 || points > BATCH_POINTS_MAX)) {
+    out.push({ field: "storyPoints", message: `Story points must be a whole number from 0 to ${BATCH_POINTS_MAX}.` });
+  }
+  const hours = row.estimateHours ?? null;
+  if (hours !== null && (!Number.isFinite(hours) || hours < 0 || hours > BATCH_HOURS_MAX)) {
+    out.push({ field: "estimateHours", message: `Hours must be from 0 to ${BATCH_HOURS_MAX}.` });
+  }
+  return out;
+}
+
+/** What a Refill dates offer holds: the row, its new sprint, and its dates when offered. */
+export interface RefillOffer {
+  tempId: string;
+  intervalId: string;
+  startDate: string | null;
+  dueDate: string | null;
+}
+
+/**
+ * Replace a row's dates with its sprint's, if the row (found by tempId, so a
+ * row that moved still counts) still has the offered sprint and dates.
+ * Null, changing nothing, when it doesn't, or when it is gone.
+ */
+export function refillDates(
+  rows: readonly Row[],
+  offer: RefillOffer,
+  sprint: { startDate?: string | null; endDate?: string | null } | undefined,
+): Row[] | null {
+  const index = rows.findIndex((r) => r.tempId === offer.tempId);
+  const row = rows[index];
+  if (!row || !sprint) return null;
+  if ((row.intervalId ?? null) !== offer.intervalId) return null;
+  if ((row.startDate ?? null) !== offer.startDate || (row.dueDate ?? null) !== offer.dueDate) return null;
+  // datesFromInterval never overwrites a set date, so ask it with both empty.
+  const fill = datesFromInterval({ startDate: "", dueDate: "" }, sprint);
+  const next = [...rows];
+  next[index] = { ...row, startDate: fill.startDate ?? null, dueDate: fill.dueDate ?? null };
+  return next;
+}
+
+/** Give every row with no team this team, as one edit. Null when no row lacks one. */
+export function fillMissingTeam(rows: readonly Row[], teamId: string): Row[] | null {
+  if (!rows.some((r) => !r.teamId)) return null;
+  return rows.map((r) => (r.teamId ? r : { ...r, teamId }));
 }

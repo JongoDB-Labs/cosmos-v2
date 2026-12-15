@@ -168,9 +168,13 @@ async function seed(prisma: PrismaClient, opts: PlanOrgOptions, made: { orgId?: 
   return out;
 }
 
-/** Delete the seeded item (its status reference does not cascade), then the org. Throws if either fails. */
+/**
+ * Delete every work item of the org first (the seeded one and any Create
+ * made: their status reference does not cascade), then the org. Throws if
+ * either fails.
+ */
 async function teardown(prisma: PrismaClient, made: { orgId?: string; itemId?: string }) {
-  if (made.itemId) await prisma.workItem.deleteMany({ where: { id: made.itemId } });
+  if (made.orgId) await prisma.workItem.deleteMany({ where: { orgId: made.orgId } });
   if (made.orgId) await prisma.organization.delete({ where: { id: made.orgId } });
 }
 

@@ -47,6 +47,8 @@ export interface BatchDetail extends BatchSummary {
   findings: BatchFinding[];
   reviewHash: string;
   refs: BatchRefsView;
+  /** Per type the rows use: the status its items start in (display name included). */
+  startingStatus: Record<string, { key: string; name: string } | null>;
 }
 
 const rowsOf = (b: { rows: Prisma.JsonValue }) => (b.rows ?? []) as unknown as BatchRowDraft[];
@@ -85,6 +87,7 @@ async function detail(ctx: AuthContext, b: BatchRow): Promise<BatchDetail> {
     findings: check?.findings ?? [],
     reviewHash: check ? reviewHash(b.revision, check) : "",
     refs: loaded.view,
+    startingStatus: loaded.startingStatus,
   };
 }
 

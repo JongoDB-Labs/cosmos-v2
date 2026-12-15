@@ -4,7 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { formatDateStable } from "@/lib/format/stable-date";
+import type { Row } from "@/lib/work-items/batch/editor";
 import type { BatchRefs } from "./api";
+import { DefaultTeam } from "./batch-grid";
 
 const NO_PI = "__none__";
 
@@ -13,13 +15,17 @@ export interface PlanSetupProps {
   piIntervalId: string | null;
   onPiChange: (id: string | null) => void;
   onNext: () => void;
+  /** The plan's rows, for the default team. */
+  rows: Row[];
+  onRowsChange: (rows: Row[]) => void;
+  frozen?: boolean;
 }
 
 const isPi = (kind: string) => kind === "PROGRAM_INCREMENT";
 const day = (iso: string) => formatDateStable(iso.slice(0, 10));
 
 /** Step 1: pick the PI, see its sprints, and see which types the plan can use. */
-export function PlanSetup({ refs, piIntervalId, onPiChange, onNext }: PlanSetupProps) {
+export function PlanSetup({ refs, piIntervalId, onPiChange, onNext, rows, onRowsChange, frozen = false }: PlanSetupProps) {
   const pis = refs.intervals.filter((i) => isPi(i.kind));
   const pi = refs.intervals.find((i) => i.id === piIntervalId) ?? null;
   const sprints = pi ? refs.intervals.filter((i) => i.parentId === pi.id) : [];
@@ -37,6 +43,7 @@ export function PlanSetup({ refs, piIntervalId, onPiChange, onNext }: PlanSetupP
               id="plan-pi"
               aria-label="Program increment"
               value={piIntervalId ?? NO_PI}
+              disabled={frozen}
               onValueChange={(v) => onPiChange(!v || v === NO_PI ? null : v)}
               options={[
                 { value: NO_PI, label: "No PI" },
@@ -70,6 +77,14 @@ export function PlanSetup({ refs, piIntervalId, onPiChange, onNext }: PlanSetupP
         ) : null}
       </section>
 
+      {refs.projectAccess && refs.teams.length > 0 ? (
+        <section className="space-y-2">
+          <h2 className="text-sm font-medium">Team</h2>
+          <p className="text-sm text-muted-foreground">Give every row that has no team the same team. Rows added later start with none.</p>
+          <DefaultTeam rows={rows} refs={refs} onChange={onRowsChange} disabled={frozen} />
+        </section>
+      ) : null}
+
       <section className="space-y-2">
         <h2 className="text-sm font-medium">Types you can use</h2>
         <p className="text-sm text-muted-foreground">{refs.types.map((t) => t.name).join(", ") || "None"}</p>
@@ -80,7 +95,7 @@ export function PlanSetup({ refs, piIntervalId, onPiChange, onNext }: PlanSetupP
         ) : null}
       </section>
 
-      <Button onClick={onNext}>Next: items</Button>
+      <Button onClick={onNext} disabled={frozen}>Next: items</Button>
     </div>
   );
 }

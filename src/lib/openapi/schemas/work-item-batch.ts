@@ -148,6 +148,12 @@ export const WorkItemBatchDetail = WorkItemBatchSummary.extend({
   /** The server's hash of what a commit of this revision would write and warn about. */
   reviewHash: z.string(),
   refs: BatchRefsView,
+  /**
+   * Per type the rows use: the status a new item of that type starts in, or
+   * null when the project has none it can start in. The key is what a commit
+   * writes (and the review hash covers); the name is for display.
+   */
+  startingStatus: z.record(z.string(), z.object({ key: z.string(), name: z.string() }).nullable()),
 }).meta({ id: "WorkItemBatchDetail" });
 
 export const CreateWorkItemBatchBody = z
@@ -165,6 +171,39 @@ export const SaveWorkItemBatchBody = z
     rows: BatchRows,
   })
   .strict();
+
+export const CommitWorkItemBatchBody = z
+  .object({
+    /** The revision the person reviewed. */
+    revision: z.number().int().min(0),
+    /** The review hash the page showed with that revision. */
+    reviewHash: z.string().min(1).max(128),
+  })
+  .strict();
+
+export const WorkItemBatchCommitResult = z
+  .object({
+    batchId: Uuid,
+    /** tempId -> created item. */
+    result: z.record(z.string(), BatchResultEntry),
+    /** True when an earlier request had already created the items: this is its result. */
+    alreadyCommitted: z.boolean(),
+  })
+  .meta({ id: "WorkItemBatchCommitResult" });
+
+/** Longest parent search text. */
+export const BATCH_PARENT_QUERY_MAX = 100;
+/** Most parent search results. */
+export const BATCH_PARENT_RESULTS_MAX = 20;
+
+export const WorkItemBatchParent = z
+  .object({
+    id: Uuid,
+    ticketNumber: z.number().int(),
+    title: z.string(),
+    workItemTypeId: Uuid,
+  })
+  .meta({ id: "WorkItemBatchParent" });
 
 /**
  * One line of the capacity view. `null` means unavailable (existing load the

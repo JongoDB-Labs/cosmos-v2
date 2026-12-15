@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -120,11 +121,14 @@ interface IntervalsWorkspaceProps {
   defaultKind?: string;
   /** Who is looking — so capacity can default to the team they lead. */
   viewerUserId?: string;
+  /** For the link to plan many items at once. */
+  orgSlug?: string;
 }
 
-export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind = "SPRINT", viewerUserId = "" }: IntervalsWorkspaceProps) {
+export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind = "SPRINT", viewerUserId = "", orgSlug }: IntervalsWorkspaceProps) {
   const { can } = usePermissions();
   const canCreate = can(Permission.SPRINT_CREATE);
+  const canPlanItems = !!orgSlug && can(Permission.ITEM_CREATE);
   const canUpdate = can(Permission.SPRINT_UPDATE);
   const canComplete = can(Permission.SPRINT_COMPLETE);
 
@@ -549,12 +553,19 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
             Plan and track sprints, phases, and iterations.
           </p>
         </div>
-        {canCreate && (
-          <Button size="sm" onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4 mr-1" />
-            New interval
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {canPlanItems && (
+            <Link href={`/${orgSlug}/projects/${projectKey}/plan-items`} className={buttonVariants({ variant: "outline", size: "sm" })}>
+              Plan items
+            </Link>
+          )}
+          {canCreate && (
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <Plus className="h-4 w-4 mr-1" />
+              New interval
+            </Button>
+          )}
+        </div>
       </div>
 
       {intervals.length === 0 ? (
