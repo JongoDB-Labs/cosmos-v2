@@ -90,7 +90,7 @@
     "file-type": "^22.3.0",
     "framer-motion": "^14.9.0",
     "google-auth-library": "^11.4.0",
-    "googleapis": "^189.0.0",
+    "googleapis": "^191.0.0",
     "ipaddr.js": "^2.5.0",
     "lexical": "^0.54.0",
     "lucide-react": "^1.91.0",
