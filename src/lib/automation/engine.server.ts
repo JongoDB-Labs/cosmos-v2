@@ -8,7 +8,9 @@
  *     automation's change fires another rule only if that rule allows chains.
  *   - A chain deeper than AUTOMATION_LIMITS.depth is a LOOP; a rule that loops
  *     three times in an hour, or runs more than RULE_RUNS_PER_5_MIN times in
- *     five minutes, is switched off and its owner told.
+ *     five minutes, is switched off and its owner told. All the runs one
+ *     batch of new work items starts (batch-marker.ts) count as one run
+ *     there, and a batch run is never stopped by that count.
  *   - An org runs at most ORG_RUNS_PER_HOUR rules an hour; past that a run is
  *     THROTTLED (recorded, not retried).
  *   - The rule runs as its owner, loaded fresh, capped at the save-time mask
@@ -33,6 +35,7 @@ import { AUTOMATION_LIMITS, automationSpecSchema, type AutomationSpec } from "./
 import { scheduleDue, triggerMatches } from "./trigger";
 import { automationUserId, ruleContext } from "./principal.server";
 import { runActions, type ActionOutcome } from "./actions.server";
+import { BATCH_MARKER_VERSION, isBatchCorrelation } from "./batch-marker";
 
 export const RULE_RUNS_PER_5_MIN = 200;
 export const ORG_RUNS_PER_HOUR = 5_000;
@@ -64,6 +67,8 @@ const RULE_SELECT = { id: true, orgId: true, projectId: true, name: true, spec: 
 export async function runRulesForEvents(events: readonly RuleEvent[], opts: { now?: () => Date } = {}): Promise<number> {
   const now = opts.now ?? (() => new Date());
   const rulesByOrg = new Map<string, Rule[]>();
+  // Rules switched off during this call: the cached lists above still hold them.
+  const switchedOff = new Set<string>();
   let runs = 0;
   for (const e of events) {
     if (e.source === "MIGRATION") continue;
@@ -77,19 +82,24 @@ export async function runRulesForEvents(events: readonly RuleEvent[], opts: { no
     const rules = rulesByOrg.get(e.orgId)!.filter((r) => r.projectId === e.projectId || r.projectId === null);
     rules.sort((a, b) => Number(a.projectId === null) - Number(b.projectId === null));
     for (const rule of rules) {
+      if (switchedOff.has(rule.id)) continue;
       const spec = automationSpecSchema.safeParse(rule.spec);
       if (!spec.success || !triggerMatches(spec.data.trigger, e)) continue;
       if (e.source === "IMPORT" && !spec.data.options.includeImports) continue;
       if (e.source === "AUTOMATION" && e.causedByRuleId !== rule.id && !rule.allowChain) continue;
-      if (await runForEvent(rule, spec.data, e, now)) runs++;
+      if (await runForEvent(rule, spec.data, e, now, switchedOff)) runs++;
     }
   }
   return runs;
 }
 
 /** Returns false when the rule had already run for this event. */
-async function runForEvent(rule: Rule, spec: AutomationSpec, e: RuleEvent, now: () => Date): Promise<boolean> {
+async function runForEvent(rule: Rule, spec: AutomationSpec, e: RuleEvent, now: () => Date, switchedOff: Set<string>): Promise<boolean> {
   const started = Date.now();
+  const switchOff = (reason: string) => {
+    switchedOff.add(rule.id);
+    return disable(rule, reason);
+  };
   const runId = await claimRun(rule, e.id, e.correlationId, e.depth + 1);
   if (!runId) return false;
   const finish = (status: AutomationRunStatus, extra: { itemsMatched?: number; actions?: ActionOutcome[]; note?: string } = {}) =>
@@ -102,19 +112,19 @@ async function runForEvent(rule: Rule, spec: AutomationSpec, e: RuleEvent, now: 
   if (e.depth + 1 > AUTOMATION_LIMITS.depth) {
     await finish("LOOP", { note: `Chain deeper than ${AUTOMATION_LIMITS.depth} automations.` });
     const loops = await prisma.automationRun.count({ where: { ruleId: rule.id, status: "LOOP", createdAt: { gte: new Date(now().getTime() - 3_600_000) } } });
-    if (loops >= LOOPS_BEFORE_DISABLE) await disable(rule, `It looped ${loops} times in an hour: its changes keep firing automations.`);
+    if (loops >= LOOPS_BEFORE_DISABLE) await switchOff(`It looped ${loops} times in an hour: its changes keep firing automations.`);
     return true;
   }
-  const guard = await overBudget(rule, now());
+  const guard = await overBudget(rule, e.correlationId, now());
   if (guard) {
     await finish("THROTTLED", { note: guard.reason });
-    if (guard.disable) await disable(rule, guard.reason);
+    if (guard.disable) await switchOff(guard.reason);
     return true;
   }
   const ctx = await ruleContext(rule);
   if (!ctx) {
     await finish("FAILED", { note: "Its owner can no longer act for it." });
-    await disable(rule, "Its owner is no longer a member. Save the rule to take it over.");
+    await switchOff("Its owner is no longer a member. Save the rule to take it over.");
     return true;
   }
 
@@ -178,7 +188,7 @@ async function runScheduled(rule: Rule, spec: AutomationSpec, cql: string, now: 
   if (!runId) return;
   const finish = (status: AutomationRunStatus, extra: { itemsMatched?: number; actions?: ActionOutcome[]; note?: string } = {}) =>
     finishRun(rule, runId, status, started, extra);
-  const guard = await overBudget(rule, now());
+  const guard = await overBudget(rule, correlationId, now());
   if (guard) return void (await finish("THROTTLED", { note: guard.reason }));
   const ctx = await ruleContext(rule);
   if (!ctx) {
@@ -254,13 +264,31 @@ async function finishRun(
   });
 }
 
-async function overBudget(rule: Rule, now: Date): Promise<{ reason: string; disable: boolean } | null> {
-  const recent = await prisma.automationRun.count({ where: { ruleId: rule.id, createdAt: { gte: new Date(now.getTime() - 5 * 60_000) } } });
-  // The claimed row for this run is one of them.
-  if (recent > RULE_RUNS_PER_5_MIN) return { reason: `It ran more than ${RULE_RUNS_PER_5_MIN} times in five minutes.`, disable: true };
+async function overBudget(rule: Rule, correlationId: string, now: Date): Promise<{ reason: string; disable: boolean } | null> {
+  // A batch's runs are one run: it is counted when the next ordinary run comes.
+  if (!isBatchCorrelation(correlationId)) {
+    const recent = await rulesRecentRuns(rule.id, new Date(now.getTime() - 5 * 60_000));
+    // The claimed row for this run is one of them.
+    if (recent > RULE_RUNS_PER_5_MIN) return { reason: `It ran more than ${RULE_RUNS_PER_5_MIN} times in five minutes.`, disable: true };
+  }
   const org = await prisma.automationRun.count({ where: { orgId: rule.orgId, createdAt: { gte: new Date(now.getTime() - 3_600_000) } } });
   if (org > ORG_RUNS_PER_HOUR) return { reason: `The organization ran more than ${ORG_RUNS_PER_HOUR} automations this hour.`, disable: false };
   return null;
+}
+
+/**
+ * The rule's runs since `since`, each batch's runs counted once: the runs
+ * whose correlation id is not a batch marker, plus the distinct markers.
+ * The digit test is isBatchCorrelation's, in SQL; a DB test holds them equal.
+ */
+export async function rulesRecentRuns(ruleId: string, since: Date): Promise<number> {
+  const [row] = await prisma.$queryRaw<{ n: bigint }[]>`
+    SELECT count(*) FILTER (WHERE substr(correlation_id::text, 15, 1) <> ${BATCH_MARKER_VERSION})
+         + count(DISTINCT correlation_id) FILTER (WHERE substr(correlation_id::text, 15, 1) = ${BATCH_MARKER_VERSION}) AS n
+    FROM automation_runs
+    WHERE rule_id = ${ruleId}::uuid AND created_at >= ${since}
+  `;
+  return Number(row?.n ?? 0);
 }
 
 async function scopeIds(subjectId: string, scope: AutomationSpec["scope"]): Promise<string[]> {
