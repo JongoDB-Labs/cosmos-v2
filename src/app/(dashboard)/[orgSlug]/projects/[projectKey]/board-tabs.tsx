@@ -4,8 +4,8 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { Plus, Users, Trash2, Star, Pencil, ChevronLeft, ChevronRight, EyeOff, Eye, LayoutDashboard } from "lucide-react";
-import { rendersSavedWidgets } from "@/lib/boards/board-types";
+import { Plus, Users, Star, Pencil, ChevronLeft, ChevronRight, EyeOff, Eye } from "lucide-react";
+import { useBoardActions } from "@/components/projects/board-actions";
 import {
   DndContext,
   DragEndEvent,
@@ -171,17 +171,26 @@ export function ProjectBoardTabs({
   const handleUnhide = (id: string) =>
     patchTabPrefs({ hiddenBoardIds: hiddenBoardIds.filter((x) => x !== id) });
 
-  const [boardToDelete, setBoardToDelete] = useState<BoardTab | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [settingDefault, setSettingDefault] = useState(false);
   const [settingProjectDefault, setSettingProjectDefault] = useState(false);
-  // Rename works for BOTH kinds: a board (PUT name — SHARED) or a feature tab
-  // (patchTabPrefs featureTabLabels — PER USER). `tabToRename` holds whichever
-  // the actor opened the dialog on.
+  // Feature-tab rename (per-user label). A board's rename and delete, with
+  // their dialogs, live in `useBoardActions`, shared with the Team layout header.
   const [tabToRename, setTabToRename] = useState<Tab | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [moving, setMoving] = useState(false);
+
+  const projectBase = `/${orgSlug}/projects/${projectKey}`;
+  const boardActions = useBoardActions({
+    orgId,
+    projectId,
+    base: projectBase,
+    // Deleted the board we're viewing: move to another board, or the project root.
+    onDeletedCurrent: (board) => {
+      const next = boards.find((b) => b.id !== board.id);
+      router.push(next ? `${projectBase}/boards/${next.slug ?? next.id}` : projectBase);
+    },
+  });
 
   const newBoardHref = `/${orgSlug}/projects/${projectKey}/boards/new`;
   const membersHref = `/${orgSlug}/projects/${projectKey}/members`;
@@ -504,9 +513,8 @@ export function ProjectBoardTabs({
     }
   }
 
-  // Rename a tab. Board → PUT board.name (SHARED — it's the board row, managers
-  // only). Feature → write per-user featureTabLabels[key]. Opens via the tab ⋯
-  // menu → shared dialog.
+  // Rename a FEATURE tab: write per-user featureTabLabels[key]. (A board's
+  // rename is in `useBoardActions`.) Opens via the tab ⋯ menu.
   async function handleRename() {
     const tab = tabToRename;
     if (!tab) return;
@@ -517,26 +525,14 @@ export function ProjectBoardTabs({
     }
     setRenaming(true);
     try {
-      if (tab.kind === "board") {
-        const res = await fetch(
-          `/api/v1/orgs/${orgId}/projects/${projectId}/boards/${tab.board!.id}`,
-          {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name }),
-          },
-        );
-        if (!res.ok) throw await fetchErrorOf(res);
-      } else {
-        const res = await fetch(`/api/v1/orgs/${orgId}/projects/${projectId}/tab-prefs`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            featureTabLabels: { ...featureTabLabels, [tab.feature!.feature]: name },
-          }),
-        });
-        if (!res.ok) throw await fetchErrorOf(res);
-      }
+      const res = await fetch(`/api/v1/orgs/${orgId}/projects/${projectId}/tab-prefs`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          featureTabLabels: { ...featureTabLabels, [tab.feature!.feature]: name },
+        }),
+      });
+      if (!res.ok) throw await fetchErrorOf(res);
       toast.success(`Renamed to "${name}".`);
       setTabToRename(null);
       router.refresh();
@@ -544,38 +540,6 @@ export function ProjectBoardTabs({
       notifyError(err, "Couldn't rename the tab.");
     } finally {
       setRenaming(false);
-    }
-  }
-
-  async function handleDeleteBoard() {
-    const board = boardToDelete;
-    if (!board) return;
-    setDeleting(true);
-    try {
-      const res = await fetch(
-        `/api/v1/orgs/${orgId}/projects/${projectId}/boards/${board.id}`,
-        { method: "DELETE" },
-      );
-      if (!res.ok) throw await fetchErrorOf(res);
-      toast.success(`Deleted "${board.name}".`);
-      setBoardToDelete(null);
-      // If we just deleted the board we're viewing, move to another board (or the
-      // project root); otherwise just refresh the tab list. The current URL may be
-      // the slug (canonical) or a legacy id link — match either.
-      const base = `/${orgSlug}/projects/${projectKey}/boards`;
-      if (pathname === `${base}/${board.slug ?? board.id}` || pathname === `${base}/${board.id}`) {
-        const next = boards.find((b) => b.id !== board.id);
-        router.push(
-          next
-            ? `${base}/${next.slug ?? next.id}`
-            : `/${orgSlug}/projects/${projectKey}`,
-        );
-      }
-      router.refresh();
-    } catch (err) {
-      notifyError(err, "Couldn't delete the board.");
-    } finally {
-      setDeleting(false);
     }
   }
 
@@ -587,71 +551,14 @@ export function ProjectBoardTabs({
     const isDefault = tab.token === effectiveDefaultToken;
     const isBoard = tab.kind === "board";
 
-    // Group 1: rename + set-default. A board rename is manager-gated; a feature
-    // rename (per-user label) is open to everyone.
-    const renameItems = [];
-    // Managing THIS board: the project's board managers, or the person who
-    // made it. Everything below that changes the shared board row asks this.
-    const mayChangeBoard =
-      isBoard && (canManageBoards || ownedBoardIds.includes(tab.board!.id));
-    if (isBoard) {
-      if (mayChangeBoard) {
-        renameItems.push({
-          label: "Rename board",
-          icon: Pencil,
-          onClick: () => {
-            setRenameValue(tab.label);
-            setTabToRename(tab);
-          },
-        });
-        // The widget builder's only way in. Three conditions, each load-bearing:
-        //
-        //  - `mayChangeBoard` — the SAME flag Rename/Delete use: the board
-        //    managers flag derived once in `layout.tsx` (BOARD_DELETE &&
-        //    canManageBoardsInProject || canManageProject), or this person
-        //    made the board (`ownedBoardIds`, from `canManageOwnBoard`).
-        //    Deriving it a second time here is how a board hidden in one place
-        //    reappears in another; the layout's own comment says so.
-        //    Restructuring a shared board row is the same authority as
-        //    renaming one, and the builder's Save goes to the board PUT, which
-        //    gates on BOARD_UPDATE, a project manager, or the board's creator.
-        //  - `rendersSavedWidgets(type)` — only DASHBOARD/PORTFOLIO/PROGRAM
-        //    draw `config.widgets`. The builder would happily SAVE a layout
-        //    onto a Kanban board that no view would ever show, and a one-click
-        //    path to that is worse than no path.
-        //  - the board's `id`, not its slug — the board page canonicalises
-        //    UUID→slug, so a user's URL is the slug and `<slug>/builder` was
-        //    the one form never exercised. (`builder/page.tsx` resolves both
-        //    now; this link does not depend on that.)
-        if (rendersSavedWidgets(tab.board!.type)) {
-          renameItems.push({
-            // Names the board, so the row's accessible name (which for a menu
-            // item IS its visible text) identifies the target on its own —
-            // WCAG 2.5.3, and useful when a screen reader reads the row out of
-            // the menu's context.
-            label: `Edit layout: ${tab.label}`,
-            icon: LayoutDashboard,
-            onClick: () =>
-              router.push(
-                `/${orgSlug}/projects/${projectKey}/boards/${tab.board!.id}/builder`,
-              ),
-          });
-        }
-      }
-      // Everyone who can see a dashboard may arrange it for THEMSELVES. Saved
-      // to their own row (`…/my-layout`), so it changes nothing anyone else
-      // sees — which is why it needs no board-management right at all.
-      if (rendersSavedWidgets(tab.board!.type)) {
-        renameItems.push({
-          label: `Edit my layout: ${tab.label}`,
-          icon: LayoutDashboard,
-          onClick: () =>
-            router.push(
-              `/${orgSlug}/projects/${projectKey}/boards/${tab.board!.id}/builder?view=mine`,
-            ),
-        });
-      }
-    } else {
+    // Group 1: the board's own items (rename, edit layout, edit my layout;
+    // gated in `useBoardActions`) or the per-user feature rename, then
+    // set-default.
+    const boardItems = isBoard
+      ? boardActions.itemsFor(tab.board!, { canManageBoards, ownedBoardIds })
+      : { edit: [], destructive: [] };
+    const renameItems = [...boardItems.edit];
+    if (!isBoard) {
       renameItems.push({
         label: "Rename tab",
         icon: Pencil,
@@ -691,14 +598,8 @@ export function ProjectBoardTabs({
         onClick: () => handleHide(tab),
       },
     ];
-    if (mayChangeBoard) {
-      hideItems.push({
-        label: "Delete board",
-        icon: Trash2,
-        variant: "destructive" as const,
-        onClick: () => setBoardToDelete(tab.board!),
-      });
-    }
+    // Delete board (board managers or its maker), where it has always sat.
+    hideItems.push(...boardItems.destructive);
 
     const groups: ActionMenuGroup[] = [];
     if (renameItems.length > 0) groups.push({ items: renameItems });
@@ -833,40 +734,7 @@ export function ProjectBoardTabs({
         )}
       </Link>
 
-      <Dialog
-        open={boardToDelete !== null}
-        onOpenChange={(o) => {
-          if (!o) setBoardToDelete(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Delete board?</DialogTitle>
-            <DialogDescription>
-              This deletes the board{" "}
-              {boardToDelete ? `"${boardToDelete.name}"` : ""} and its column
-              configuration. Work items are kept — they just stop showing on this
-              board. This cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setBoardToDelete(null)}
-              disabled={deleting}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={handleDeleteBoard}
-              disabled={deleting}
-            >
-              {deleting ? "Deleting…" : "Delete board"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {boardActions.dialogs}
 
       <Dialog
         open={tabToRename !== null}
@@ -876,14 +744,8 @@ export function ProjectBoardTabs({
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>
-              {tabToRename?.kind === "board" ? "Rename board" : "Rename tab"}
-            </DialogTitle>
-            <DialogDescription>
-              {tabToRename?.kind === "board"
-                ? "Give this board a new name."
-                : "Give this tab a new label (just for you)."}
-            </DialogDescription>
+            <DialogTitle>Rename tab</DialogTitle>
+            <DialogDescription>Give this tab a new label (just for you).</DialogDescription>
           </DialogHeader>
           <Input
             value={renameValue}
@@ -891,7 +753,7 @@ export function ProjectBoardTabs({
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleRename();
             }}
-            placeholder={tabToRename?.kind === "board" ? "Board name" : "Tab label"}
+            placeholder="Tab label"
             maxLength={100}
             autoFocus
           />

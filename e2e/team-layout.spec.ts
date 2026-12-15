@@ -1,0 +1,314 @@
+import { test, expect } from "./fixtures/auth";
+import type { Browser, Page } from "@playwright/test";
+
+/**
+ * USMCPO-58 1b-i — Team layout navigation, end to end.
+ *
+ * A fresh project per run, seeded through the v1 API as Alice (org ADMIN, so
+ * she can manage it): three teams A, B, C; Bob and Carol are plain project
+ * MEMBERs on A and B only. Boards: SCRUM for A, B, C and a shared one, a
+ * BACKLOG for A, a SPRINT_REVIEW for B, and a KANBAN for C. The project's own
+ * default is C's KANBAN (a non-slot board, so skipping it is visible).
+ *
+ * Journey: Bob tailors the old strip; Alice turns Team layout on in settings
+ * (Bob sees no toggle); Bob never sees C's boards, uses the picker and More;
+ * Carol (no default) lands on the Sprint slot's board; Alice creates the
+ * Dashboard board from its empty slot; Alice turns it off and Bob's old strip,
+ * hidden tab and landing page are back exactly.
+ *
+ * Serial: each step builds on the last. Mutating; runs in the CI e2e job.
+ */
+
+const ORG = process.env.E2E_ORG_SLUG ?? "test-org";
+const STAMP = Date.now().toString().slice(-6);
+const KEY = `TL${STAMP}`;
+const BASE = `/${ORG}/projects/${KEY}`;
+
+test.describe.configure({ mode: "serial" });
+
+type Json = Record<string, unknown>;
+const unwrap = <T>(body: unknown): T =>
+  (body && typeof body === "object" && !Array.isArray(body) && "data" in body ? (body as { data: T }).data : body) as T;
+
+async function signedIn(browser: Browser, baseURL: string | undefined, email: string): Promise<Page> {
+  const base = baseURL ?? "http://localhost:3000";
+  const context = await browser.newContext({ baseURL: base });
+  const page = await context.newPage();
+  const r = await page.request.post(`${base}/api/testenv/sign-in`, { data: { email }, headers: { Origin: base } });
+  if (!r.ok()) throw new Error(`sign-in ${email}: ${r.status()}`);
+  return page;
+}
+
+let origin = "http://localhost:3000";
+async function api<T = Json>(page: Page, method: string, url: string, data?: unknown): Promise<T> {
+  const res = await page.request.fetch(url, { method, data, headers: { Origin: origin } });
+  if (!res.ok()) throw new Error(`${method} ${url}: ${res.status()} ${await res.text()}`);
+  return unwrap<T>(await res.json().catch(() => null));
+}
+
+let alice: Page;
+let bob: Page;
+let carol: Page;
+const ids: Record<string, string> = {};
+const slugs: Record<string, string> = {};
+let oldStrip: string[] = [];
+let oldLanding = "";
+
+const nav = (page: Page) => page.getByRole("navigation", { name: "Project tabs" });
+const teamPicker = (page: Page) => page.getByRole("combobox", { name: "Team" });
+async function pickTeam(page: Page, name: string) {
+  await teamPicker(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+}
+async function openMore(page: Page) {
+  await nav(page).getByRole("button", { name: /^More/ }).click();
+  return page.getByRole("menu");
+}
+/** The old strip's tab labels, in order (each tab has a "Tab actions for <label>" kebab). */
+async function oldStripLabels(page: Page): Promise<string[]> {
+  const kebabs = page.getByRole("button", { name: /^Tab actions for / });
+  await expect(kebabs.first()).toBeVisible({ timeout: 30_000 });
+  return (await kebabs.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? ""))).map((l) =>
+    l.replace(/^Tab actions for /, ""),
+  );
+}
+async function landing(page: Page): Promise<string> {
+  await page.goto(BASE, { waitUntil: "domcontentloaded" });
+  await page.waitForURL((u) => u.pathname !== BASE, { timeout: 30_000 });
+  return new URL(page.url()).pathname;
+}
+
+test.beforeAll(async ({ browser, baseURL }) => {
+  test.setTimeout(180_000);
+  origin = baseURL ?? origin;
+  alice = await signedIn(browser, baseURL, "alice@test.local");
+  bob = await signedIn(browser, baseURL, "bob@test.local");
+  carol = await signedIn(browser, baseURL, "carol@test.local");
+
+  const orgs = await api<{ id: string; slug: string }[]>(alice, "GET", "/api/v1/orgs");
+  const orgId = orgs.find((o) => o.slug === ORG)!.id;
+  const project = await api<{ id: string }>(alice, "POST", `/api/v1/orgs/${orgId}/projects`, { name: `Team layout ${STAMP}`, key: KEY });
+  const P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
+  ids.org = orgId;
+  ids.project = project.id;
+  await api(alice, "PUT", P, { enabledFeatures: ["goal"] });
+
+  const members = await api<{ id: string; user: { email: string } }[]>(alice, "GET", `/api/v1/orgs/${orgId}/members`);
+  const om = (email: string) => members.find((m) => m.user.email === email)!.id;
+  for (const email of ["bob@test.local", "carol@test.local"]) {
+    await api(alice, "PUT", `${P}/members`, { orgMemberId: om(email), role: "MEMBER" });
+  }
+  const pms = await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`);
+  const pm = (email: string) => pms.find((m) => m.email === email)!.id;
+
+  for (const [k, name] of [["A", "Alpha"], ["B", "Bravo"], ["C", "Charlie"]] as const) {
+    ids[k] = (await api<{ id: string }>(alice, "POST", `${P}/teams`, { name })).id;
+  }
+  for (const t of ["A", "B"]) {
+    for (const email of ["bob@test.local", "carol@test.local"]) {
+      await api(alice, "POST", `${P}/teams/${ids[t]}`, { projectMemberId: pm(email) });
+    }
+  }
+
+  // Boards first, then their team (board PUT).
+  const boards: [string, string, string, string | null][] = [
+    ["sprintA", "Sprint Alpha", "SCRUM", "A"],
+    ["sprintB", "Sprint Bravo", "SCRUM", "B"],
+    ["sprintShared", "Sprint Shared", "SCRUM", null],
+    ["sprintC", "Sprint Charlie", "SCRUM", "C"],
+    ["backlogA", "Backlog Alpha", "BACKLOG", "A"],
+    ["reviewB", "Review Bravo", "SPRINT_REVIEW", "B"],
+    ["kanbanC", "Kanban Charlie", "KANBAN", "C"],
+  ];
+  for (const [k, name, type, team] of boards) {
+    const b = await api<{ id: string; slug: string }>(alice, "POST", `${P}/boards`, { name, type });
+    ids[k] = b.id;
+    slugs[k] = b.slug;
+    if (team) await api(alice, "PUT", `${P}/boards/${b.id}`, { teamId: ids[team] });
+  }
+  await api(alice, "PUT", P, { settings: { defaultTab: `board:${ids.kanbanC}` } });
+
+  // Bob tailors his old strip: one tab moved, one board hidden, his own default.
+  await api(bob, "PUT", `${P}/tab-prefs`, {
+    tabOrder: [`board:${ids.sprintB}`],
+    hiddenBoardIds: [ids.backlogA],
+    defaultTab: "feature:goal",
+  });
+});
+
+test.afterAll(async () => {
+  for (const p of [alice, bob, carol]) await p?.context().close();
+});
+
+test("switch off: Bob's tailored old strip is recorded", async () => {
+  test.setTimeout(120_000);
+  oldLanding = await landing(bob);
+  expect(oldLanding).toBe(`${BASE}/goals`);
+  oldStrip = await oldStripLabels(bob);
+  expect(oldStrip[0]).toBe("Sprint Bravo");
+  expect(oldStrip).not.toContain("Backlog Alpha");
+  expect(oldStrip).not.toContain("Sprint Charlie");
+  await expect(bob.getByText("Hidden (1)")).toBeVisible();
+  // No Team layout header while the switch is off.
+  await expect(nav(bob)).toHaveCount(0);
+});
+
+test("only the manager sees the toggle; turning it on shows the 7-tab header", async () => {
+  test.setTimeout(120_000);
+  await bob.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
+  await expect(bob.getByRole("heading", { name: "Project Settings" })).toBeVisible({ timeout: 30_000 });
+  await expect(bob.getByRole("switch", { name: "Use Team layout" })).toHaveCount(0);
+
+  await alice.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
+  const toggle = alice.getByRole("switch", { name: "Use Team layout" });
+  await expect(toggle).toBeVisible({ timeout: 30_000 });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
+});
+
+test("Bob: 7 tabs, C's boards nowhere, and a direct URL to C's board is not found", async () => {
+  test.setTimeout(120_000);
+  // His own default (Goals) still wins.
+  expect(await landing(bob)).toBe(`${BASE}/goals`);
+  const header = nav(bob);
+  await expect(header).toBeVisible({ timeout: 30_000 });
+  const TABS = ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Roadmap & Goals", "More", "Members"];
+  const labels = (await header.locator("a, button").allTextContents()).map((l) => l.trim()).filter((l) => TABS.includes(l));
+  expect(labels).toEqual([
+    "Backlog",
+    "Sprint",
+    "Planning",
+    "Review & Retro",
+    "Dashboard",
+    "Roadmap & Goals",
+    "More",
+    "Members",
+  ]);
+  await expect(header).not.toContainText("Charlie");
+  const more = await openMore(bob);
+  await expect(more).toBeVisible();
+  await expect(more).not.toContainText("Sprint Charlie");
+  await expect(more).not.toContainText("Kanban Charlie");
+  await expect(more.getByRole("menuitem", { name: /^Hidden/ })).toHaveCount(0);
+  await bob.keyboard.press("Escape");
+
+  await bob.goto(`${BASE}/boards/${slugs.sprintC}`, { waitUntil: "domcontentloaded" });
+  await expect(bob.getByText("This page could not be found")).toBeVisible({ timeout: 30_000 });
+  // No board content and no tab for it. (The breadcrumb echoes the URL's own
+  // slug, which says nothing the viewer did not type.)
+  const outsideBreadcrumb = await bob
+    .getByText("Sprint Charlie")
+    .evaluateAll((els) => els.filter((e) => !e.closest('nav[aria-label="Breadcrumb"]')).length);
+  expect(outsideBreadcrumb).toBe(0);
+});
+
+test("Carol (no default) lands on the Sprint slot's board, never on C's KANBAN default", async () => {
+  test.setTimeout(120_000);
+  const at = await landing(carol);
+  expect(at).toBe(`${BASE}/boards/${slugs.sprintShared}`);
+  expect(at).not.toContain(slugs.kanbanC);
+});
+
+test("Bob: the picker chooses which boards the slots open", async () => {
+  test.setTimeout(180_000);
+  await bob.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  const sprintTab = nav(bob).getByRole("link", { name: "Sprint", exact: true });
+  await expect(sprintTab).toBeVisible({ timeout: 30_000 });
+
+  // C: Bob may not see C's board, so the shared one, with no fallback note.
+  await pickTeam(bob, "Charlie");
+  await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintShared}`);
+  await sprintTab.click();
+  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintShared}`, { timeout: 30_000 });
+  await expect(bob.getByText(/No board for|No shared board/)).toHaveCount(0);
+
+  // A from the Sprint page: the page moves to A's board.
+  await pickTeam(bob, "Alpha");
+  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintA}`, { timeout: 30_000 });
+  await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintA}`);
+
+  // B on the Sprint page: the page moves to B's board.
+  await pickTeam(bob, "Bravo");
+  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintB}`, { timeout: 30_000 });
+  await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible();
+
+  // Backlog with B: only A's board exists, so it shows with the fallback note.
+  await nav(bob).getByRole("link", { name: "Backlog", exact: true }).click();
+  await bob.waitForURL(`**${BASE}/boards/${slugs.backlogA}`, { timeout: 30_000 });
+  await expect(bob.getByText("No board for Bravo; showing Alpha's board")).toBeVisible({ timeout: 30_000 });
+
+  // The choice is saved: a reload keeps B.
+  await bob.reload({ waitUntil: "domcontentloaded" });
+  await expect(teamPicker(bob)).toContainText("Bravo", { timeout: 30_000 });
+});
+
+test("Bob: More hide and reorder survive a reload", async () => {
+  test.setTimeout(120_000);
+  await bob.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await expect(nav(bob)).toBeVisible({ timeout: 30_000 });
+  const entries = async () => {
+    const menu = await openMore(bob);
+    await expect(menu.locator("a[role=menuitem]").first()).toBeVisible();
+    const names = await menu.locator("a[role=menuitem]").allTextContents();
+    await bob.keyboard.press("Escape");
+    return names;
+  };
+  const before = await entries();
+  expect(before.length).toBeGreaterThanOrEqual(3);
+
+  const menu = await openMore(bob);
+  await menu.getByRole("menuitem", { name: "Arrange More…" }).click();
+  const dialog = bob.getByRole("dialog", { name: "Arrange More" });
+  await expect(dialog).toBeVisible();
+  const saved = (method: string) =>
+    bob.waitForResponse((r) => r.url().endsWith("/tab-prefs") && r.request().method() === method && r.ok());
+  let wait = saved("PUT");
+  await dialog.getByRole("button", { name: `Move ${before[1]} up` }).click();
+  await wait;
+  wait = saved("PUT");
+  await dialog.getByRole("button", { name: `Hide ${before[2]}` }).click();
+  await wait;
+  await bob.keyboard.press("Escape");
+
+  await bob.reload({ waitUntil: "domcontentloaded" });
+  await expect(nav(bob)).toBeVisible({ timeout: 30_000 });
+  const after = await entries();
+  expect(after.slice(0, 2)).toEqual([before[1], before[0]]);
+  expect(after).not.toContain(before[2]);
+  const m = await openMore(bob);
+  await expect(m.getByRole("menuitem", { name: /^Hidden \(1\)/ })).toBeVisible();
+  await bob.keyboard.press("Escape");
+});
+
+test("Alice: Create on the empty Dashboard slot lands on the new board and the tab links to it", async () => {
+  test.setTimeout(120_000);
+  await alice.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  const dashTab = nav(alice).getByRole("link", { name: "Dashboard", exact: true });
+  await expect(dashTab).toHaveAttribute("href", `${BASE}/slot/dashboard`, { timeout: 30_000 });
+  await dashTab.click();
+  await alice.waitForURL(`**${BASE}/slot/dashboard`, { timeout: 30_000 });
+  await expect(alice.getByText("No board you can see for this tab.")).toBeVisible({ timeout: 30_000 });
+  await alice.getByRole("button", { name: "Create Dashboard board" }).click();
+  await alice.waitForURL(new RegExp(`${BASE}/boards/[^/]+$`), { timeout: 30_000 });
+  const boardPath = new URL(alice.url()).pathname;
+  await expect(dashTab).toHaveAttribute("href", boardPath, { timeout: 30_000 });
+});
+
+test("switch off: Bob's old strip, hidden tab and landing page are back exactly", async () => {
+  test.setTimeout(120_000);
+  await alice.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
+  const toggle = alice.getByRole("switch", { name: "Use Team layout" });
+  await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(nav(alice)).toHaveCount(0, { timeout: 30_000 });
+
+  expect(await landing(bob)).toBe(oldLanding);
+  // The Dashboard board made during the test is the only difference allowed.
+  const now = (await oldStripLabels(bob)).filter((l) => l !== "Dashboard");
+  expect(now).toEqual(oldStrip);
+  await expect(bob.getByText("Hidden (1)")).toBeVisible();
+  await expect(nav(bob)).toHaveCount(0);
+});

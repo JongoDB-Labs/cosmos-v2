@@ -8,6 +8,9 @@ import { MentionedIn } from "@/components/mentions/mentioned-in";
 import { ProjectFeeTerms } from "@/components/finance/project-fee-terms";
 import { hasPermission, Permission } from "@/lib/rbac/permissions";
 import { escapeLike } from "@/lib/query/like";
+import { isTeamLayout } from "@/lib/projects/team-layout";
+import { canAdministerProject } from "@/lib/rbac/require-project-manage";
+import { canManageProject } from "@/lib/rbac/scope";
 
 type PageParams = { params: Promise<{ orgSlug: string; projectKey: string }> };
 
@@ -41,6 +44,16 @@ export default async function ProjectSettingsPage({ params }: PageParams) {
   });
 
   if (!project || !(await canReadProject(ctx, project.id))) notFound();
+
+  // Team layout (USMCPO-58). The toggle shows exactly when the project PUT
+  // would accept the change: its general gate (`canAdministerProject`, as
+  // `requireProjectManage`) AND the `teamLayout` gate itself (a manager of this
+  // project or an org admin, never an API key).
+  const teamLayout = isTeamLayout(project);
+  const canManageTeamLayout =
+    !ctx.isApiKey &&
+    (await canAdministerProject(ctx, project.id, Permission.PROJECT_UPDATE)) &&
+    (await canManageProject(ctx, project.id, Permission.PROJECT_MANAGE));
 
   // Only the boards this person may see, as the board strip, the board page and
   // the boards API already narrow them. Listing every board here named a team's
@@ -84,6 +97,8 @@ export default async function ProjectSettingsPage({ params }: PageParams) {
         hiddenBoardIds={hiddenBoardIds}
         teamScopedAccess={project.teamScopedAccess}
         closingRule={closingRuleChoice}
+        teamLayout={teamLayout}
+        canManageTeamLayout={canManageTeamLayout}
       />
       {/* Finance data: only for those who can read it (the route gates it too). */}
       {hasPermission(ctx.permissions, Permission.FINANCE_READ) && (

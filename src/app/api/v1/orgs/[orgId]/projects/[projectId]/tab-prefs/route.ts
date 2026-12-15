@@ -6,6 +6,8 @@ import { requireProjectRead } from "@/lib/rbac/require-project-read";
 import { success, handleApiError, readJsonBody } from "@/lib/api-helpers";
 import { Prisma } from "@prisma/client";
 import { escapeLike } from "@/lib/query/like";
+import { problem } from "@/lib/openapi/problem";
+import { ALL_TEAMS } from "@/lib/teams/ceremony-team-scope";
 
 type RouteParams = { params: Promise<{ orgId: string; projectId: string }> };
 
@@ -24,6 +26,14 @@ const tabPrefsSchema = z.object({
   featureTabLabels: z.record(z.string(), z.string()).optional(),
   // Nullable so a user can CLEAR their own default (fall back to the project's).
   defaultTab: z.string().nullish(),
+  // Team layout (USMCPO-58). The header's team: one of this project's teams,
+  // All teams, or null to go back to the default.
+  teamId: z.union([z.literal(ALL_TEAMS), z.string().uuid()]).nullish(),
+  standup: z.boolean().optional(),
+  // More menu tokens (`board:<id>` / `feature:<key>`). The cap is far above any
+  // project's board and feature count; it only bounds the row size.
+  layoutHiddenIds: z.array(z.string().max(200)).max(2000).optional(),
+  layoutMoreOrder: z.array(z.string().max(200)).max(2000).optional(),
 });
 
 /**
@@ -75,6 +85,15 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     const body = await readJsonBody(request);
     const patch = tabPrefsSchema.parse(body);
 
+    // A team id must be a team of THIS project, checked before anything is written.
+    if (patch.teamId && patch.teamId !== ALL_TEAMS) {
+      const team = await prisma.team.findFirst({
+        where: { id: patch.teamId, projectId: project.id, orgId: org.id },
+        select: { id: true },
+      });
+      if (!team) return problem(400, "invalid_request", "That team is not in this project.", { request });
+    }
+
     // Load the caller's existing prefs so we can merge (upsert can't read the
     // current JSON value to merge against).
     const existing = await prisma.userPreferences.findUnique({
@@ -102,6 +121,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     if (patch.hiddenFeatureTabs !== undefined) mergedProject.hiddenFeatureTabs = patch.hiddenFeatureTabs;
     if (patch.featureTabLabels !== undefined) mergedProject.featureTabLabels = patch.featureTabLabels;
     if (patch.defaultTab !== undefined) mergedProject.defaultTab = patch.defaultTab;
+    if (patch.teamId !== undefined) mergedProject.teamId = patch.teamId;
+    if (patch.standup !== undefined) mergedProject.standup = patch.standup;
+    if (patch.layoutHiddenIds !== undefined) mergedProject.layoutHiddenIds = patch.layoutHiddenIds;
+    if (patch.layoutMoreOrder !== undefined) mergedProject.layoutMoreOrder = patch.layoutMoreOrder;
 
     const nextPrefs = { ...allPrefs, [project.id]: mergedProject };
 

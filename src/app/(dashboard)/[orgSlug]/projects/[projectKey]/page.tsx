@@ -4,6 +4,8 @@ import { canReadProject } from "@/lib/rbac/project-access";
 import { redirect, notFound } from "next/navigation";
 import { PageShell } from "@/components/ui/page-shell";
 import { escapeLike } from "@/lib/query/like";
+import { FEATURE_ROUTES, isTeamLayout, layoutTabs } from "@/lib/projects/team-layout";
+import { loadTeamLayoutInput } from "@/lib/projects/team-layout.server";
 
 type PageParams = {
   params: Promise<{ orgSlug: string; projectKey: string }>;
@@ -31,6 +33,14 @@ export default async function ProjectPage({ params }: PageParams) {
 
   if (!project || !(await canReadProject(ctx, project.id))) notFound();
 
+  // Team layout (USMCPO-58): land on the user's default, the project's, else
+  // the Sprint slot, among the boards this viewer may open. A default that is a
+  // board of a slot type opens that slot's board for the header team.
+  if (isTeamLayout(project)) {
+    const { tabsInput } = await loadTeamLayoutInput(ctx, project, `/${orgSlug}/projects/${projectKey}`);
+    redirect(layoutTabs(tabsInput).defaultHref);
+  }
+
   const settings = (project.settings as Record<string, unknown> | null) ?? {};
 
   // Per-user tab prefs (order / hidden / default) now override the project's
@@ -54,18 +64,8 @@ export default async function ProjectPage({ params }: PageParams) {
       ? (allTabPrefs[project.id] as Record<string, unknown>)
       : {};
 
-  // Map a feature-tab key to its route segment. Used to honor a feature tab set
-  // as the default (e.g. land on PM Dashboard).
-  const FEATURE_ROUTES: Record<string, string> = {
-    "pm-dashboard": "pm-dashboard",
-    okr: "okrs",
-    goal: "goals",
-    kpi: "kpis",
-    milestone: "milestones",
-    roadmap: "roadmap",
-    files: "files",
-    interval: "intervals",
-  };
+  // A feature-tab key's route segment (`FEATURE_ROUTES`, team-layout.ts) is
+  // used to honor a feature tab set as the default (e.g. land on PM Dashboard).
 
   // Effective hidden-feature set for the redirect check: the user's own list
   // wins, else the project baseline. A default pointing at a hidden feature is

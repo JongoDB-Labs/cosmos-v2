@@ -228,6 +228,7 @@ const INLINE: Record<string, Record<string, string>> = {
   [`${API}projects/[projectId]/documents/[docId]/convert/route.ts`]: { blockId: "a block inside this document's content, not a row" },
   [`${API}projects/[projectId]/tab-prefs/route.ts`]: {
     hiddenBoardIds: "the caller's own tab preference: it hides matching tabs, and an id that isn't one matches nothing",
+    layoutHiddenIds: "the caller's own tab preference: it hides matching tabs, and an id that isn't one matches nothing",
   },
   [`${API}projects/[projectId]/work-items/[itemId]/route.ts`]: { boardId: IGNORED_BOARD, cascadeSkipIds: SKIP_LIST },
   [`${API}projects/[projectId]/work-items/import/route.ts`]: {
