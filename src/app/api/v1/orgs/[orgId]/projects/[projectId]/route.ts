@@ -19,6 +19,8 @@ import { orgContext } from "@/lib/openapi/org-context";
 import { getProject, updateProject } from "./route.contract";
 import { boardForReader } from "@/lib/boards/board-dto";
 import { avatarSrcs, withAvatar } from "@/lib/users/avatar-srcs.server";
+import { isPlainObject } from "@/lib/projects/team-layout";
+import { isDeepStrictEqual } from "node:util";
 
 // Project features that drive the optional board tabs (see board-tabs.tsx).
 // Toggleable from Project Settings; validated here so only known flags persist.
@@ -139,43 +141,87 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       return problem(403, "forbidden", "Only a project manager or org admin can change who this project's calendar is visible to.", { request });
     }
 
+    // Team layout (USMCPO-58) changes how the whole project is laid out for
+    // everyone, so it takes the same project-manager gate as the two above,
+    // and an API key can never change it, even if a future scope grants
+    // PROJECT_MANAGE. Sending back the stored value unchanged (a client
+    // round-tripping the whole settings object) is not a change: it is
+    // dropped, never refused and never written. So a non-manager's PUT can
+    // never write the key, and a stale echo can never flip it back.
+    const settingsIn = data.settings ? { ...data.settings } : undefined;
+    if (settingsIn && Object.hasOwn(settingsIn, "teamLayout")) {
+      const next = settingsIn.teamLayout;
+      const storedRaw = isPlainObject(existing.settings) ? existing.settings.teamLayout : undefined;
+      const isEcho = isDeepStrictEqual(next, storedRaw) || (next === false && storedRaw === undefined);
+      if (!isEcho) {
+        if (ctx.isApiKey || !(await canManageProject(ctx, projectId, Permission.PROJECT_MANAGE))) {
+          return problem(403, "forbidden", "Only a project manager or org admin can turn Team layout on or off.", { request });
+        }
+        if (typeof next !== "boolean") {
+          return problem(400, "invalid_request", "teamLayout must be true or false.", { request });
+        }
+      } else {
+        delete settingsIn.teamLayout;
+      }
+    }
+
     if (data.number && data.number !== existing.number) {
       const taken = await prisma.project.findFirst({ where: { orgId, number: data.number, id: { not: projectId } }, select: { id: true } });
       if (taken) return problem(409, "conflict", "Project number already exists", { request });
     }
 
-    const updated = await prisma.project.update({
-      where: { id: projectId },
-      data: {
-        ...(data.name !== undefined && { name: data.name }),
-        ...(data.description !== undefined && { description: data.description ?? "" }),
-        // MERGE settings (don't clobber): a partial patch like
-        // `{ settings: { defaultBoardId } }` keeps every other setting intact.
-        ...((data.settings !== undefined || data.disabledBoardTypes !== undefined) && {
-          settings: stripLegacyKeys({
-            ...((existing.settings as Record<string, unknown> | null) ?? {}),
-            ...data.settings,
-            ...(data.disabledBoardTypes !== undefined && {
-              disabledBoardTypes: data.disabledBoardTypes,
-            }),
-          }) as Prisma.InputJsonValue,
-        }),
-        ...(data.clientId !== undefined && { clientId: data.clientId }),
-        ...(data.status !== undefined && { status: data.status }),
-        ...(data.archived !== undefined && { archived: data.archived }),
-        ...(data.enabledFeatures !== undefined && { enabledFeatures: data.enabledFeatures }),
-        ...(data.krLinkTypeId !== undefined && { krLinkTypeId: data.krLinkTypeId }),
-        ...(data.objectiveLinkTypeId !== undefined && {
-          objectiveLinkTypeId: data.objectiveLinkTypeId,
-        }),
-        ...(data.teamScopedAccess !== undefined && { teamScopedAccess: data.teamScopedAccess }),
-        ...(data.eventVisibility !== undefined && { eventVisibility: data.eventVisibility }),
-        ...(data.number !== undefined && { number: data.number }),
-      },
-      include: {
-        _count: { select: { boards: true, intervals: true, members: { where: { orgMember: { removedAt: null } } } } },
-      },
-    });
+    const projectData = {
+      ...(data.name !== undefined && { name: data.name }),
+      ...(data.description !== undefined && { description: data.description ?? "" }),
+      ...(data.clientId !== undefined && { clientId: data.clientId }),
+      ...(data.status !== undefined && { status: data.status }),
+      ...(data.archived !== undefined && { archived: data.archived }),
+      ...(data.enabledFeatures !== undefined && { enabledFeatures: data.enabledFeatures }),
+      ...(data.krLinkTypeId !== undefined && { krLinkTypeId: data.krLinkTypeId }),
+      ...(data.objectiveLinkTypeId !== undefined && {
+        objectiveLinkTypeId: data.objectiveLinkTypeId,
+      }),
+      ...(data.teamScopedAccess !== undefined && { teamScopedAccess: data.teamScopedAccess }),
+      ...(data.eventVisibility !== undefined && { eventVisibility: data.eventVisibility }),
+      ...(data.number !== undefined && { number: data.number }),
+    };
+    const include = {
+      _count: { select: { boards: true, intervals: true, members: { where: { orgMember: { removedAt: null } } } } },
+    } satisfies Prisma.ProjectInclude;
+
+    let updated;
+    if (data.settings === undefined && data.disabledBoardTypes === undefined) {
+      updated = await prisma.project.update({ where: { id: projectId }, data: projectData, include });
+    } else {
+      // MERGE settings (don't clobber): a partial patch like
+      // `{ settings: { defaultBoardId } }` keeps every other setting intact.
+      // The merge runs IN the database, in one statement, so a key another
+      // caller wrote after our read above is kept rather than overwritten
+      // with our stale copy. Top-level merge, right side wins, like the old
+      // JS spread; a stored `status` goes (see stripLegacyKeys); stored
+      // settings that are not an object are treated as `{}`.
+      const patch = stripLegacyKeys({
+        ...settingsIn,
+        ...(data.disabledBoardTypes !== undefined && { disabledBoardTypes: data.disabledBoardTypes }),
+      });
+      // One transaction: if the second step fails (a number clash, say) the
+      // merge is rolled back. Prisma's batch defaults are 2 s / 5 s; past
+      // these limits it gives up, rolls back and the caller gets a 503
+      // (handleApiError), the same limits as the work-item batch commit.
+      [, updated] = await prisma.$transaction(
+        [
+          prisma.$executeRaw(Prisma.sql`
+            UPDATE projects
+               SET settings = (COALESCE(CASE WHEN jsonb_typeof(settings) = 'object' THEN settings END, '{}'::jsonb) - 'status')
+                              || ${JSON.stringify(patch)}::jsonb
+             WHERE id = ${projectId}::uuid AND org_id = ${orgId}::uuid`),
+          // Written by Prisma, not now() in SQL: updated_at is a timestamp
+          // without time zone, and Prisma writes it in UTC, as before.
+          prisma.project.update({ where: { id: projectId }, data: { ...projectData, updatedAt: new Date() }, include }),
+        ],
+        { maxWait: 10_000, timeout: 30_000 },
+      );
+    }
 
     await logAudit({
       orgId,
