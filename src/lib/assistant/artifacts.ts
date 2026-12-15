@@ -22,6 +22,7 @@
 import type { EntityType } from "@/lib/mentions/refs";
 import { ENTITY_LABEL, ENTITY_PREFIX } from "@/lib/mentions/refs";
 import { entityUrl } from "@/lib/mentions/urls";
+import { isUuid } from "@/lib/ids";
 
 export type ArtifactAction = "created" | "updated" | "deleted";
 
@@ -264,8 +265,8 @@ export interface DraftArtifact {
   groups: { type: string; titles: string[] }[];
 }
 
-const DRAFT_TOOL = "draft_work_item_batch";
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The tool that saves a draft plan. It applies nothing; only the user's Create click does. */
+export const DRAFT_TOOL = "draft_work_item_batch";
 const PROJECT_KEY_RE = /^[A-Za-z0-9]+$/;
 
 function draftGroups(v: unknown): DraftArtifact["groups"] {
@@ -289,7 +290,7 @@ export function toolCallToDraftArtifact(
   if (tc.name !== DRAFT_TOOL) return null;
   const result = asRecord(tc.result);
   if (!result || result.error !== undefined) return null;
-  const batchId = typeof result.batchId === "string" && UUID_RE.test(result.batchId) ? result.batchId : null;
+  const batchId = isUuid(result.batchId) ? result.batchId : null;
   const card = asRecord(result.card);
   const projectKey = card && typeof card.projectKey === "string" && PROJECT_KEY_RE.test(card.projectKey) ? card.projectKey : null;
   if (!batchId || !projectKey) return null;

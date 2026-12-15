@@ -352,7 +352,11 @@ describe("toolLimitReply — a draft is never counted as an applied action", () 
   it("only drafts, one saved: says a draft was saved and nothing created", async () => {
     const { toolLimitReply } = await import("../agent-loop");
     const ok = { batchId: "b", revision: 1 };
-    expect(toolLimitReply([{ name: "draft_work_item_batch", result: ok }])).toMatch(/draft.*Nothing was created/s);
+    const t = toolLimitReply([{ name: "draft_work_item_batch", result: ok }]);
+    expect(t).toMatch(/draft.*Nothing was created/s);
+    // The next turn can't find this draft, so the reply never offers to continue it.
+    expect(t).not.toMatch(/continue/i);
+    expect(t).toContain("Open the draft");
   });
   it("only drafts, all refused: the plain limit text", async () => {
     const { toolLimitReply } = await import("../agent-loop");
@@ -367,5 +371,6 @@ describe("toolLimitReply — a draft is never counted as an applied action", () 
     ]);
     expect(t).toMatch(/^I applied 1 action /);
     expect(t).toContain("nothing in the draft was created");
+    expect(t).toContain("Open the draft to review it and add the rest there.");
   });
 });

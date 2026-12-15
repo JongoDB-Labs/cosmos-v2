@@ -31,6 +31,8 @@ export const BATCH_MAX_BODY_BYTES = 2 * 1024 * 1024;
  * limit, so the page can always save a draft Cosmo made.
  */
 export const BATCH_MAX_STORED_BYTES = 1.5 * 1024 * 1024;
+/** Most rows one Cosmo call may send. A bigger plan goes in chunks into one draft. */
+export const DRAFT_CHUNK_MAX = 40;
 
 /** A calendar day, as the date pickers hold it. Stored as UTC midnight. */
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-31");

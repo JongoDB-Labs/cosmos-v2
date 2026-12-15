@@ -1,4 +1,5 @@
 import { connectorToolDefs } from "./connectors";
+import { DRAFT_CHUNK_MAX } from "@/lib/openapi/schemas/work-item-batch";
 import { workItemTools } from "./tools/work-items";
 import { cqlTools } from "./tools/cql";
 import { noteTools } from "./tools/notes";
@@ -114,7 +115,7 @@ export const cosmosTools: ToolDefinition[] = [
   {
     name: "create_work_item",
     description:
-      "Create a new work item. Pass `type` (e.g. 'task', 'story', 'bug', 'epic' — sector-aware lookup) OR a specific `workItemTypeId`. `columnKey` defaults to 'todo'. Returns `assigneeName` alongside `assigneeId` — report the NAME back to the user. For more than 3 items, or when the user wants to review first, use `draft_work_item_batch` instead.",
+      "Create a new work item. Pass `type` (e.g. 'task', 'story', 'bug', 'epic' — sector-aware lookup) OR a specific `workItemTypeId`. `columnKey` defaults to 'todo'. Returns `assigneeName` alongside `assigneeId` — report the NAME back to the user. If `draft_work_item_batch` is in your tools, use it instead for more than 3 items, or when the user wants to review first.",
     input_schema: {
       type: "object",
       properties: {
@@ -143,7 +144,7 @@ export const cosmosTools: ToolDefinition[] = [
     name: "draft_work_item_batch",
     description:
       "Draft a plan of many work items for the user to review. It creates NO work items: the user opens the draft, reviews it (timeline, capacity, checks) and clicks Create. " +
-      "Send at most 40 rows per call. For a larger plan, send the first chunk without batchId, then each next chunk with the batchId and revision the previous call returned, so every chunk lands in one draft. Send parents before their children. " +
+      `Send at most ${DRAFT_CHUNK_MAX} rows per call. For a larger plan, send the first chunk without batchId, then each next chunk with the batchId and revision the previous call returned, so every chunk lands in one draft. Send parents before their children. ` +
       "Each row needs a unique tempId (unique across the whole draft); a row names its parent by that tempId, or by an existing item's id. " +
       "Ask the user which PI and team to use when that is unclear. " +
       "When done, say how many items you drafted and that nothing is created until they review it and click Create. Never say the items were created.",
@@ -156,7 +157,7 @@ export const cosmosTools: ToolDefinition[] = [
         revision: { type: "number", description: "The revision the previous call returned. Required with batchId." },
         rows: {
           type: "array",
-          maxItems: 40,
+          maxItems: DRAFT_CHUNK_MAX,
           description: "The items, parents first.",
           items: {
             type: "object",

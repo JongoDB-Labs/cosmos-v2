@@ -60,6 +60,7 @@ function pastTenseLabel(name: string | undefined): string {
     "Updating work item": "Updated work item",
     "Deleting work item": "Deleted work item",
     "Listing work items": "Listed work items",
+    "Drafting work items": "Drafted work items",
     "Creating OKR": "Created OKR",
     "Updating OKR": "Updated OKR",
     "Listing OKRs": "Listed OKRs",

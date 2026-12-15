@@ -16,6 +16,7 @@ import type { TenantClass } from "./egress";
 import { conservativeCeiling, effectiveCeiling, maxByRank, rankOf } from "@/lib/classification/effective";
 import type { ClassificationLevel } from "@prisma/client";
 import type { AuthContext } from "@/lib/rbac/check";
+import { DRAFT_TOOL } from "@/lib/assistant/artifacts";
 
 /** Native tools that send their arguments outside Cosmos. */
 const OUTSIDE_NATIVE_TOOLS: ReadonlySet<string> = new Set(["fetch_url", "fetch_found_url"]);
@@ -77,21 +78,20 @@ function isRefusal(result: unknown): boolean {
   return result !== null && typeof result === "object" && !Array.isArray(result) && typeof (result as { error?: unknown }).error === "string";
 }
 
-/** The tool that saves a draft plan; it applies nothing. */
-const DRAFT_TOOL = "draft_work_item_batch";
-
 /**
  * The reply when a run ends at the tool-call limit. A draft call applied
  * nothing, so it is never counted as an applied action; when a draft was saved
- * the reply says so, and that nothing was created.
+ * the reply says so, and that nothing was created. It never offers to continue
+ * the draft: the next turn's prompt is message text only, so the model would
+ * not have the draft's id and would start a second one.
  */
 export function toolLimitReply(toolCalls: readonly { name: string; result: unknown }[]): string {
   const applied = toolCalls.filter((c) => c.name !== DRAFT_TOOL).length;
   const drafted = toolCalls.some((c) => c.name === DRAFT_TOOL && !isRefusal(c.result));
-  const draftNote = "I saved part of the plan as a draft (shown above) but reached the tool-call limit. Nothing was created. Tell me to continue, or open the draft to finish it.";
+  const draftNote = "I saved part of the plan as a draft (shown above) but reached the tool-call limit. Nothing was created. Open the draft to review it and add the rest there.";
   if (applied > 0) {
     const text = `I applied ${applied} action${applied === 1 ? "" : "s"} (shown above) but reached the tool-call limit before I could wrap up. They were applied — tell me to continue and I'll pick up where I left off, or narrow the request.`;
-    return drafted ? `${text} I also saved part of the plan as a draft; nothing in the draft was created.` : text;
+    return drafted ? `${text} I also saved part of the plan as a draft; nothing in the draft was created. Open the draft to review it and add the rest there.` : text;
   }
   if (drafted) return draftNote;
   return "I couldn't complete that within the tool-call budget — please narrow the request.";

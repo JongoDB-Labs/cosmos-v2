@@ -141,8 +141,9 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "Drafting a plan works only in the assistant panel. Nothing was saved.",
   "That PI is not in this project. Nothing was saved.",
   "That draft was already created or discarded. Start a new draft. Nothing was saved.",
-  "The draft changed on its page. Ask the user to finish it there, or start a new draft. Nothing was saved.",
   "The draft would be too large (over 1.5 MB). Shorten the descriptions or start a second draft. Nothing was saved.",
+  "That revision is not the draft's current one. Use the revision from your latest result for this draft. If you did, the draft was changed on its page: ask the user to finish it there. Nothing was saved.",
+  "A row holds a character that can't be saved (a NUL or a broken Unicode character). Remove it and send the rows again. Nothing was saved.",
   "Too many draft calls in a minute. Wait a minute, then try again. Nothing was saved.",
   "You have 20 open drafts in this project. Ask the user to finish or discard one first. Nothing was saved.",
 ]);

@@ -23,6 +23,7 @@ vi.mock("../policy", () => ({
 }));
 
 import { prisma } from "@/lib/db/client";
+import { logAudit } from "@/lib/audit";
 import { memberToolCtx } from "@/lib/testing/tool-auth";
 import { createFixtureWorkItem, ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
 import { createBatch } from "@/lib/work-items/batch/drafts.server";
@@ -37,7 +38,7 @@ const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const k = stamp.slice(-4).toUpperCase();
 const users: string[] = [];
 let orgId = "", projectId = "", projectKey = "";
-let otherProjectId = "", hiddenProjectId = "", archivedProjectId = "", deniedProjectId = "";
+let otherProjectId = "", hiddenProjectId = "", archivedProjectId = "", deniedProjectId = "", capProjectId = "";
 let ownerId = "", memberId = "", viewerId = "";
 let owner: ToolContext, member: ToolContext, viewer: ToolContext;
 let featureTypeId = "", epicId = "", otherPiId = "";
@@ -49,7 +50,8 @@ const REFUSE = {
   rate: "Too many draft calls in a minute. Wait a minute, then try again. Nothing was saved.",
   notFound: "Draft not found. Start a new draft without batchId. Nothing was saved.",
   closed: "That draft was already created or discarded. Start a new draft. Nothing was saved.",
-  changed: "The draft changed on its page. Ask the user to finish it there, or start a new draft. Nothing was saved.",
+  changed: "That revision is not the draft's current one. Use the revision from your latest result for this draft. If you did, the draft was changed on its page: ask the user to finish it there. Nothing was saved.",
+  unsavable: "A row holds a character that can't be saved (a NUL or a broken Unicode character). Remove it and send the rows again. Nothing was saved.",
   clash: "A tempId in these rows repeats, or is already in the draft. Use new tempIds. Nothing was saved.",
   rows: "A draft can hold at most 250 items. Start a second draft for the rest. Nothing was saved.",
   size: "The draft would be too large (over 1.5 MB). Shorten the descriptions or start a second draft. Nothing was saved.",
@@ -138,7 +140,9 @@ beforeAll(async () => {
   hiddenProjectId = (await prisma.project.create({ data: { orgId, name: "Hidden", key: `HID${k}`, teamScopedAccess: true } })).id;
   archivedProjectId = (await prisma.project.create({ data: { orgId, name: "Old", key: `OLD${k}`, archived: true } })).id;
   deniedProjectId = (await prisma.project.create({ data: { orgId, name: "Denied", key: `DEN${k}` } })).id;
-  for (const p of [projectId, otherProjectId, hiddenProjectId, archivedProjectId, deniedProjectId]) await ensureFixtureStatuses(p);
+  // Its own project, so the open-drafts cap test counts only its own drafts.
+  capProjectId = (await prisma.project.create({ data: { orgId, name: "Cap", key: `CAP${k}` } })).id;
+  for (const p of [projectId, otherProjectId, hiddenProjectId, archivedProjectId, deniedProjectId, capProjectId]) await ensureFixtureStatuses(p);
   // The member may not create items in `deniedProjectId`, and may not read `otherProjectId` at all.
   await prisma.orgMember.update({
     where: { orgId_userId: { orgId, userId: memberId } },
@@ -254,12 +258,35 @@ describe("who may draft where", () => {
     expect((await draft({ projectId, batchId: randomUUID(), rows: rows(1) }, as(owner))).error).toMatch(/^Invalid input:/);
   });
 
-  it("a policy that denies the work_items domain: the tool is not offered", async () => {
+  it("a policy that denies the work_items domain: the call is blocked by that policy, no draft", async () => {
     h.policy.deniedDomains = ["work_items"];
     const before = await batchCount();
     const { seen } = await run(await conversation(), [{ name: "draft_work_item_batch", input: { projectId, rows: rows(1) } }]);
-    expect(seen[0].error).toBeDefined();
+    expect(seen[0].error).toMatch(/work_items/);
     expect(await batchCount()).toBe(before);
+  });
+
+  it("20 open drafts in the project: the drafts text, no 21st draft", async () => {
+    for (let i = 0; i < 20; i++) await createBatch(owner.auth, { orgId, projectId: capProjectId }, { rows: rows(1) }, "WIZARD");
+    const before = await batchCount({ projectId: capProjectId });
+    expect(await draft({ projectId: capProjectId, rows: rows(1) }, as(owner))).toEqual({ error: REFUSE.drafts });
+    expect(await batchCount({ projectId: capProjectId })).toBe(before);
+  });
+
+  // Drafts in `otherProjectId`, so the main project stays under the open-drafts cap.
+  it("a NUL or a lone surrogate in a row: the unsavable text, no draft, no append", async () => {
+    const conv = randomUUID();
+    const before = await batchCount();
+    expect(await draft({ projectId, rows: [{ tempId: "n", title: "a\u0000b" }] }, as(owner, conv))).toEqual({ error: REFUSE.unsavable });
+    expect(await draft({ projectId, rows: [{ tempId: "n", title: "a\uD800b" }] }, as(owner, conv))).toEqual({ error: REFUSE.unsavable });
+    expect(await draft({ projectId, rows: [{ tempId: "n", description: "\uDC00" }] }, as(owner, conv))).toEqual({ error: REFUSE.unsavable });
+    expect(await batchCount()).toBe(before);
+    // A whole pair (an emoji) is fine.
+    const d = await draft({ projectId: otherProjectId, rows: [{ tempId: "e", title: "ship \u{1F680}" }] }, as(owner, conv));
+    expect(d.error).toBeUndefined();
+    const out = await draft({ projectId: otherProjectId, batchId: d.batchId, revision: d.revision, rows: [{ tempId: "f", title: "x\u0000" }] }, as(owner, conv));
+    expect(out).toEqual({ error: REFUSE.unsavable });
+    expect(((await stored(d.batchId as string)).rows as unknown[]).length).toBe(1);
   });
 });
 
@@ -375,6 +402,19 @@ describe("through the agent loop", () => {
     expect(res.toolCalls).toHaveLength(3);
   });
 
+  it("a saved draft writes the drafted audit event; a refused call writes none", async () => {
+    const audit = vi.mocked(logAudit);
+    audit.mockClear();
+    const { seen } = await run(await conversation(), [
+      { name: "draft_work_item_batch", input: { projectId: otherProjectId, rows: rows(1) } },
+      { name: "draft_work_item_batch", input: { projectId: archivedProjectId, rows: rows(1) } },
+    ]);
+    expect(seen.map((s) => s.error === undefined)).toEqual([true, false]);
+    const drafted = audit.mock.calls.map((c) => c[0] as { action: string; entityId?: string }).filter((a) => a.action === "assistant.work_item_batch.drafted");
+    expect(drafted).toHaveLength(1);
+    expect(drafted[0].entityId).toBe(seen[0].batchId);
+  });
+
   describe("under withheld egress", () => {
     let classification = "";
     beforeAll(async () => {
@@ -419,6 +459,7 @@ describe("through the agent loop", () => {
     ], { maxIterations: 2 });
     expect(ok.res.text).toContain("Nothing was created.");
     expect(ok.res.text).not.toContain("They were applied");
+    expect(ok.res.text).not.toMatch(/continue/i);
 
     const refused = await run(await conversation(), [
       { name: "draft_work_item_batch", input: { projectId: archivedProjectId, rows: rows(1) } },

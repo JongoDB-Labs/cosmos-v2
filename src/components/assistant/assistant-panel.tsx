@@ -1753,14 +1753,6 @@ function MessageBubble({
 }
 
 // =============================================================================
-// ArtifactCard — an entity Cosmo created/updated/deleted, surfaced inline as a
-// clickable card that deep-links to the entity (mirrors the v1 okr-dashboard
-// ToolCallBadge, upgraded from a static label to a real link). CUI-blind: it
-// links BY ID and shows only the entity's own title/type; the destination page
-// enforces authorization + classification on click.
-// =============================================================================
-
-// =============================================================================
 // DraftCard — a plan Cosmo drafted. Nothing in it exists yet: the card says so
 // and links to the draft's page, where the user reviews it and clicks Create.
 // =============================================================================
@@ -1770,7 +1762,7 @@ function DraftCard({ draft }: { draft: DraftArtifact }) {
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border bg-background px-2.5 py-2" data-testid="draft-card">
       <span className="text-xs font-medium text-foreground">
-        Draft plan · {draft.rowCount} item{draft.rowCount === 1 ? "" : "s"} · not created yet
+        Draft plan · {draft.rowCount} item{draft.rowCount === 1 ? "" : "s"} · created only when you click Create
       </span>
       {draft.groups.length > 0 && (
         <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
@@ -1793,6 +1785,14 @@ function DraftCard({ draft }: { draft: DraftArtifact }) {
     </div>
   );
 }
+
+// =============================================================================
+// ArtifactCard — an entity Cosmo created/updated/deleted, surfaced inline as a
+// clickable card that deep-links to the entity (mirrors the v1 okr-dashboard
+// ToolCallBadge, upgraded from a static label to a real link). CUI-blind: it
+// links BY ID and shows only the entity's own title/type; the destination page
+// enforces authorization + classification on click.
+// =============================================================================
 
 const ARTIFACT_ACTION_VERB: Record<ChatArtifact["action"], string> = {
   created: "Created",

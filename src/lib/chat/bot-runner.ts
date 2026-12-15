@@ -15,6 +15,7 @@ import { filterToolsByScope } from "@/lib/chat/tool-filter";
 import { isConfirmClass } from "@/lib/ai/confirm-class";
 import type { ChatBotToolScope } from "@prisma/client";
 import type { AuthContext } from "@/lib/rbac/check";
+import { DRAFT_TOOL } from "@/lib/assistant/artifacts";
 
 /**
  * In-channel AI bots — config-driven by the `chat_bots` table, run through v2's
@@ -68,9 +69,6 @@ const STREAM_THROTTLE_MS = 200;
 // Tools the note-taker is allowed to run: read project/work context + create
 // work items for action items. Everything else (mutations, finance, CRM, email,
 // web fetch) is withheld so an injected chat message can't redirect it.
-/** Drafts are made only from the assistant panel (see the tool list below). */
-const DRAFT_TOOL = "draft_work_item_batch";
-
 const NOTETAKER_TOOLS = new Set([
   "create_work_item",
   "query_work_items",

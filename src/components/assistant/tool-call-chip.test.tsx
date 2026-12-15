@@ -44,6 +44,11 @@ describe("ToolCallChip", () => {
     ]);
   });
 
+  it("a saved draft reads as finished, not as still drafting", () => {
+    render(<ToolCallChip tc={{ id: "a", name: "draft_work_item_batch", result: { batchId: "b", revision: 1, rowCount: 3 } }} />);
+    expect(screen.getByTestId("tool-call-chip").textContent).toBe("Drafted work items");
+  });
+
   it("a proposed outside action shows its key arguments as sent: the link, the recipients", () => {
     render(
       <ToolCallChip

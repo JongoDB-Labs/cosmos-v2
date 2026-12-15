@@ -13,11 +13,13 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/client";
 import { Permission } from "@/lib/rbac/permissions";
 import { ProblemError } from "@/lib/openapi/problem";
+import { isUuid } from "@/lib/ids";
 import { refsError } from "@/lib/rbac/foreign-refs";
 import { rateLimit } from "@/lib/rate-limit/bucket";
 import {
   BATCH_MAX_STORED_BYTES,
   BatchRowDraft,
+  DRAFT_CHUNK_MAX,
 } from "@/lib/openapi/schemas/work-item-batch";
 import {
   appendBatchRows,
@@ -34,12 +36,21 @@ import {
   type ToolContext,
 } from "./_ctx";
 
-/** Most rows one call may send. A bigger plan goes in chunks into one draft. */
-export const DRAFT_CHUNK_MAX = 40;
 /** How many titles the chat card lists. */
 const CARD_TITLES = 10;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * A NUL, or half of a UTF-16 pair: Postgres refuses both in jsonb, so a row
+ * holding one could never be saved.
+ */
+const UNSAVABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function hasUnsavableText(value: unknown): boolean {
+  if (typeof value === "string") return UNSAVABLE.test(value);
+  if (Array.isArray(value)) return value.some(hasUnsavableText);
+  if (value !== null && typeof value === "object") return Object.values(value).some(hasUnsavableText);
+  return false;
+}
 
 const draftSchema = z
   .object({
@@ -65,7 +76,7 @@ function appendRefusal(miss: AppendMiss): { error: string } {
     case "closed":
       return { error: "That draft was already created or discarded. Start a new draft. Nothing was saved." };
     case "changed":
-      return { error: "The draft changed on its page. Ask the user to finish it there, or start a new draft. Nothing was saved." };
+      return { error: "That revision is not the draft's current one. Use the revision from your latest result for this draft. If you did, the draft was changed on its page: ask the user to finish it there. Nothing was saved." };
     case "clash":
       return { error: "A tempId in these rows repeats, or is already in the draft. Use new tempIds. Nothing was saved." };
     case "rows":
@@ -110,7 +121,7 @@ export async function draftWorkItemBatch(
   }
   // A draft belongs to the assistant conversation that made it.
   const conversationId = ctx.conversationId;
-  if (!conversationId || !UUID.test(conversationId)) {
+  if (!isUuid(conversationId)) {
     return { error: "Drafting a plan works only in the assistant panel. Nothing was saved." };
   }
 
@@ -121,8 +132,9 @@ export async function draftWorkItemBatch(
   }
   const data = parsed.data;
   const tempIds = data.rows.map((r) => r.tempId);
-  if (new Set(tempIds).size !== tempIds.length) {
-    return { error: "A tempId in these rows repeats, or is already in the draft. Use new tempIds. Nothing was saved." };
+  if (new Set(tempIds).size !== tempIds.length) return appendRefusal("clash");
+  if (hasUnsavableText(data.rows)) {
+    return { error: "A row holds a character that can't be saved (a NUL or a broken Unicode character). Remove it and send the rows again. Nothing was saved." };
   }
 
   // (4) The rate limit, one bucket for new drafts and one for appends.
@@ -167,12 +179,13 @@ export async function draftWorkItemBatch(
     const foreign = await refsError(key, { interval: data.piIntervalId });
     if (foreign) return { error: "That PI is not in this project. Nothing was saved." };
   }
-  // The same size cap append keeps, measured the same way.
+  // The size cap append keeps, measured on the rows as sent. The save then
+  // swaps a type name for its id, which can add up to about 40 bytes a row
+  // (1.6 KB for a full chunk): still far below the body limit the page's save
+  // reads, so the page can always save the draft.
   const [size] = await prisma.$queryRaw<{ bytes: number }[]>`
     SELECT octet_length(${JSON.stringify(data.rows)}::jsonb::text) AS bytes`;
-  if (Number(size?.bytes ?? 0) > BATCH_MAX_STORED_BYTES) {
-    return { error: "The draft would be too large (over 1.5 MB). Shorten the descriptions or start a second draft. Nothing was saved." };
-  }
+  if (Number(size?.bytes ?? 0) > BATCH_MAX_STORED_BYTES) return appendRefusal("size");
   // (8) The batch service, which runs its own gate and save checks again.
   try {
     const batch = await createBatch(

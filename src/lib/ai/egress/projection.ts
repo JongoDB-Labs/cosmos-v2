@@ -67,7 +67,7 @@ const NATIVE_EXPOSABLE_FIELDS: Record<string, readonly string[]> = {
   // projectId, createdAt` (+ nested `_count` object, dropped). `name`/`goal`/`report` excluded.
   interval: ["id", "number", "status", "intervalKind", "startDate", "endDate", "projectId", "createdAt"],
   // draft_work_item_batch returns `batchId, revision, rowCount, problemCount,
-  // card`. The four numbers and the id are structural; `card` holds the project
+  // card`. The id and the three numbers are structural; `card` holds the project
   // key and row titles (content) and projects to `{}`.
   work_item_batch: ["batchId", "revision", "rowCount", "problemCount"],
   // queryCrm returns full CrmContact rows. Structural scalars only; `name`/`value`/
