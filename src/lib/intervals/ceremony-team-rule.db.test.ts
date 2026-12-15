@@ -6,8 +6,9 @@
 // on team A assigned to a team-B person counted as B's, and an item on team A
 // with no assignee counted as nobody's.
 //
-// Against a real database, through the real routes. Only `getAuthContext` is
-// stood in for, handing each route the owner's real AuthContext. Each item has
+// Against a real database, through the real routes. Only `getAuthContext`
+// (handing each route the owner's real AuthContext) and next/cache's
+// revalidate calls (which need a request) are stood in for. Each item has
 // distinct story points (powers of two), so a total names its exact set. Every
 // "none"/"never" assertion has a positive beside it: the same row is found
 // under another team or "All teams", so an absence cannot pass on an empty
@@ -160,7 +161,10 @@ beforeAll(async () => {
   for (const [who, points] of [["a1", 5], ["b1", 7], ["ab", 9]] as const) {
     await make(`h-${who}`, P, { assigneeId: user[who], intervalId: sprint.H, storyPoints: points, completedAt: done });
   }
-  await prisma.interval.update({ where: { id: sprint.R }, data: { report: { carriedItemIds: [item.i1, item.i6, item.i7] } } });
+  // a1's work on team B still counts toward a1's velocity under team A:
+  // suggestions are per person, never filtered by the item's team.
+  await make("h-a1-b", P, { teamId: team.B, assigneeId: user.a1, intervalId: sprint.H, storyPoints: 3, completedAt: done });
+  await prisma.interval.update({ where: { id: sprint.R }, data: { report: { carriedItemIds: [item.i1, item.i3, item.i6, item.i7] } } });
 
   for (const who of ["a1", "b1", "ab"] as const) {
     await prisma.intervalCapacity.create({ data: { intervalId: S, userId: user[who], capacity: 10 } });
@@ -206,9 +210,9 @@ describe("Review, sprint S", () => {
 
 describe("Review, completed sprint R: the recorded carried items", () => {
   const cases: [string, () => string | null, string[]][] = [
-    ["team A", () => team.A, ["i1"]],
+    ["team A: its own item plus team-less work of its people", () => team.A, ["i1", "i3"]],
     ["team B", () => team.B, ["i6"]],
-    ["All teams: never another project's item", () => null, ["i1", "i6"]],
+    ["All teams: never another project's item", () => null, ["i1", "i3", "i6"]],
   ];
   it.each(cases)("%s", async (_label, teamId, expected) => {
     const body = await review(sprint.R, teamId());
