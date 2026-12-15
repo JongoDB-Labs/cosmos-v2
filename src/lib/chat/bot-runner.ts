@@ -68,6 +68,9 @@ const STREAM_THROTTLE_MS = 200;
 // Tools the note-taker is allowed to run: read project/work context + create
 // work items for action items. Everything else (mutations, finance, CRM, email,
 // web fetch) is withheld so an injected chat message can't redirect it.
+/** Drafts are made only from the assistant panel (see the tool list below). */
+const DRAFT_TOOL = "draft_work_item_batch";
+
 const NOTETAKER_TOOLS = new Set([
   "create_work_item",
   "query_work_items",
@@ -259,7 +262,13 @@ export async function runChatBot(args: {
     // answers a preview (see ai/confirmation.ts), and a channel bot has no way
     // to show one and wait. The agent loop also withholds these tools from any
     // run without an assistant conversation; this says it where the list is cut.
-    const tools = filterToolsByScope(toolScope, candidate).filter((t) => !isConfirmClass(t));
+    //
+    // (4) No `draft_work_item_batch` for a channel bot: a draft belongs to one
+    // person's assistant conversation and shows as a card there, and a channel
+    // bot runs on the channel's id, shared by everyone in it, with no card.
+    const tools = filterToolsByScope(toolScope, candidate).filter(
+      (t) => !isConfirmClass(t) && t.name !== DRAFT_TOOL,
+    );
 
     // The bot's preferred model (its chat_bots row) wins over the request
     // default; a bare/unknown request model falls back to the configured default.

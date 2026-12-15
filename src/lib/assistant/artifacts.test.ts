@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toolCallToArtifact, artifactsFromToolCalls } from "./artifacts";
+import { toolCallToArtifact, artifactsFromToolCalls, toolCallToDraftArtifact, draftArtifactsFromToolCalls } from "./artifacts";
 
 const ORG = { orgSlug: "acme" };
 
@@ -237,5 +237,54 @@ describe("plugin artifacts — a whiteboard Cosmo created", () => {
     );
     expect(a?.glyph).toBeTruthy();
     expect(a?.entityType).toBe("note");
+  });
+});
+
+describe("toolCallToDraftArtifact — a draft plan's card", () => {
+  const BATCH = "0b9e8a3c-1d2f-4a5b-8c7d-6e5f4a3b2c1d";
+  const good = {
+    batchId: BATCH, revision: 1, rowCount: 47, problemCount: 2,
+    card: { projectKey: "PLAT", groups: [{ type: "Epic", titles: ["Login"] }, { type: "Story", titles: ["Form", "API"] }] },
+  };
+  const tc = (result: unknown, name = "draft_work_item_batch") => ({ id: "tc9", name, arguments: {}, result });
+
+  it("a good stored result: the Review plan link and the titles", () => {
+    expect(toolCallToDraftArtifact(tc(good), ORG)).toEqual({
+      toolCallId: "tc9", batchId: BATCH, url: `/acme/projects/PLAT/plan-items/${BATCH}`, projectKey: "PLAT", rowCount: 47,
+      groups: good.card.groups,
+    });
+  });
+
+  it.each([
+    ["a result with error", { error: "Project not found" }],
+    ["a non-UUID batchId", { ...good, batchId: "../../admin" }],
+    ["a project key with other characters", { ...good, card: { ...good.card, projectKey: "PL/AT" } }],
+    ["a missing card", { ...good, card: undefined }],
+  ])("no card for %s", (_, result) => {
+    expect(toolCallToDraftArtifact(tc(result), ORG)).toBeNull();
+    expect(toolCallToArtifact(tc(result), ORG)).toBeNull();
+  });
+
+  it("a malformed groups list: the link, with no titles", () => {
+    const a = toolCallToDraftArtifact(tc({ ...good, card: { projectKey: "PLAT", groups: [{ type: 1, titles: "x" }] } }), ORG);
+    expect(a?.url).toBe(`/acme/projects/PLAT/plan-items/${BATCH}`);
+    expect(a?.groups).toEqual([]);
+  });
+
+  it("toolCallToArtifact returns null for the draft tool, and another tool's result is no draft card", () => {
+    expect(toolCallToArtifact(tc(good), ORG)).toBeNull();
+    expect(toolCallToDraftArtifact(tc(good, "create_work_item"), ORG)).toBeNull();
+  });
+
+  it("three chunk calls into one draft: one card, from the last call", () => {
+    const cards = draftArtifactsFromToolCalls(
+      [
+        { id: "a", name: "draft_work_item_batch", result: { ...good, rowCount: 40 } },
+        { id: "b", name: "draft_work_item_batch", result: { error: "The draft changed on its page." } },
+        { id: "c", name: "draft_work_item_batch", result: { ...good, rowCount: 80 } },
+      ],
+      ORG,
+    );
+    expect(cards.map((c) => [c.toolCallId, c.rowCount])).toEqual([["c", 80]]);
   });
 });

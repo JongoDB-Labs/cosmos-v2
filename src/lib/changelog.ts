@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.579.0",
+    date: "2026-12-15",
+    title: "Cosmo drafts plans",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Cosmo can draft a plan of work items for you to review. Nothing in a draft is created until you click Create.",
+      },
+    ],
+  },
+  {
     version: "2.578.0",
     date: "2026-12-15",
     title: "Create planned items",

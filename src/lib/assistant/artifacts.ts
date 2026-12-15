@@ -246,3 +246,79 @@ export function artifactsFromToolCalls(
   }
   return out;
 }
+
+/**
+ * A draft plan Cosmo saved (`draft_work_item_batch`): its size, the first
+ * titles, and the link to review it. Its own type, not a `ChatArtifact`: a
+ * draft is not an entity that was created, updated or deleted.
+ */
+export interface DraftArtifact {
+  /** The tool_use id this card came from (stable React key). */
+  toolCallId: string;
+  batchId: string;
+  url: string;
+  projectKey: string;
+  /** Rows in the whole draft after this call. */
+  rowCount: number;
+  /** The first titles of the draft, by type. Empty when the result's list is malformed. */
+  groups: { type: string; titles: string[] }[];
+}
+
+const DRAFT_TOOL = "draft_work_item_batch";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PROJECT_KEY_RE = /^[A-Za-z0-9]+$/;
+
+function draftGroups(v: unknown): DraftArtifact["groups"] {
+  if (!Array.isArray(v)) return [];
+  const ok = v.every((g) => {
+    const r = asRecord(g);
+    return !!r && typeof r.type === "string" && Array.isArray(r.titles) && r.titles.every((t) => typeof t === "string");
+  });
+  return ok ? (v as DraftArtifact["groups"]) : [];
+}
+
+/**
+ * The draft card for one stored `draft_work_item_batch` call, or null. The
+ * link is built here from checked parts only: a result with no `error`, a UUID
+ * `batchId` and a project key of letters and digits.
+ */
+export function toolCallToDraftArtifact(
+  tc: ToolCallForArtifact,
+  opts: { orgSlug: string },
+): DraftArtifact | null {
+  if (tc.name !== DRAFT_TOOL) return null;
+  const result = asRecord(tc.result);
+  if (!result || result.error !== undefined) return null;
+  const batchId = typeof result.batchId === "string" && UUID_RE.test(result.batchId) ? result.batchId : null;
+  const card = asRecord(result.card);
+  const projectKey = card && typeof card.projectKey === "string" && PROJECT_KEY_RE.test(card.projectKey) ? card.projectKey : null;
+  if (!batchId || !projectKey) return null;
+  const rowCount = typeof result.rowCount === "number" ? result.rowCount : 0;
+  return {
+    toolCallId: str(tc.id) ?? batchId,
+    batchId,
+    url: `/${encodeURIComponent(opts.orgSlug)}/projects/${projectKey}/plan-items/${batchId}`,
+    projectKey,
+    rowCount,
+    groups: draftGroups(card?.groups),
+  };
+}
+
+/**
+ * The draft cards of one message: one per draft, from its last successful
+ * call, so a plan sent in three chunks shows one card with the whole draft.
+ */
+export function draftArtifactsFromToolCalls(
+  tcs: readonly ToolCallForArtifact[] | undefined,
+  opts: { orgSlug: string },
+): DraftArtifact[] {
+  if (!tcs || tcs.length === 0) return [];
+  const byBatch = new Map<string, DraftArtifact>();
+  for (const tc of tcs) {
+    const d = toolCallToDraftArtifact(tc, opts);
+    if (!d) continue;
+    byBatch.delete(d.batchId);
+    byBatch.set(d.batchId, d);
+  }
+  return [...byBatch.values()];
+}

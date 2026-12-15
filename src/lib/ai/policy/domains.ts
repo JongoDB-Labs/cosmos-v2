@@ -62,6 +62,8 @@ export const TOOL_DOMAIN: Record<string, AgentDomain> = {
   search_work_items: "work_items",
   describe_cql: "work_items",
   create_work_item: "work_items",
+  // Drafts a plan for review; creates nothing until the user clicks Create.
+  draft_work_item_batch: "work_items",
   update_work_item: "work_items",
   archive_work_item: "work_items",
   delete_work_item: "work_items",

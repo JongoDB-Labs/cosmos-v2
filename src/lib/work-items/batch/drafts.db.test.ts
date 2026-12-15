@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { randomUUID } from "node:crypto";
 //
 // The draft routes and service, against a real database: browser only,
 // owner only, the open-draft and row limits (also under concurrency), the
@@ -132,19 +133,21 @@ describe("row cap", () => {
 
   it("an append past 250 is refused, and two appends at once can't together pass it", async () => {
     const key = { orgId: w.orgId, projectId: w.projectId };
-    const d = await createBatch(owner, key, { rows: rows(200) }, "ASSISTANT");
+    const conversationId = randomUUID();
+    const d = await createBatch(owner, key, { rows: rows(200), conversationId }, "ASSISTANT");
     const k = { ...key, batchId: d.id };
-    await expect(appendBatchRows(owner, k, { revision: d.revision, rows: rows(51, "x") })).rejects.toMatchObject({ status: 400 });
-    const after = await appendBatchRows(owner, k, { revision: d.revision, rows: rows(50, "x") });
-    expect(after.rows).toHaveLength(250);
+    expect(await appendBatchRows(owner, k, { revision: d.revision, rows: rows(51, "x"), conversationId })).toEqual({ miss: "rows" });
+    const after = await appendBatchRows(owner, k, { revision: d.revision, rows: rows(50, "x"), conversationId });
+    expect("batch" in after && after.batch.rows).toHaveLength(250);
 
-    const e = await createBatch(owner, key, { rows: rows(200) }, "ASSISTANT");
+    const e = await createBatch(owner, key, { rows: rows(200), conversationId }, "ASSISTANT");
     const ke = { ...key, batchId: e.id };
-    const both = await Promise.allSettled([
-      appendBatchRows(owner, ke, { revision: e.revision, rows: rows(30, "p") }),
-      appendBatchRows(owner, ke, { revision: e.revision, rows: rows(30, "q") }),
+    const both = await Promise.all([
+      appendBatchRows(owner, ke, { revision: e.revision, rows: rows(30, "p"), conversationId }),
+      appendBatchRows(owner, ke, { revision: e.revision, rows: rows(30, "q"), conversationId }),
     ]);
-    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(both.filter((r) => "batch" in r)).toHaveLength(1);
+    expect(both.filter((r) => "miss" in r).map((r) => ("miss" in r ? r.miss : null))).toEqual(["changed"]);
     const stored = await prisma.workItemBatch.findUniqueOrThrow({ where: { id: e.id } });
     expect((stored.rows as unknown[]).length).toBe(230);
   });

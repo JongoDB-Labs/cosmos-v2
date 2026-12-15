@@ -15,6 +15,7 @@ const TOOL_LABELS: Record<string, string> = {
   list_projects: "Listing projects",
   get_project: "Loading project",
   create_work_item: "Creating work item",
+  draft_work_item_batch: "Drafting work items",
   update_work_item: "Updating work item",
   delete_work_item: "Deleting work item",
   list_work_items: "Listing work items",

@@ -347,3 +347,25 @@ describe("runAgentLoop — AgentPolicy enforcement (the middle gate)", () => {
     expect(logEgressDecision.mock.calls.map((c) => c[0]).some((d) => d.decidedBy === "agentpolicy")).toBe(false);
   });
 });
+
+describe("toolLimitReply — a draft is never counted as an applied action", () => {
+  it("only drafts, one saved: says a draft was saved and nothing created", async () => {
+    const { toolLimitReply } = await import("../agent-loop");
+    const ok = { batchId: "b", revision: 1 };
+    expect(toolLimitReply([{ name: "draft_work_item_batch", result: ok }])).toMatch(/draft.*Nothing was created/s);
+  });
+  it("only drafts, all refused: the plain limit text", async () => {
+    const { toolLimitReply } = await import("../agent-loop");
+    const t = toolLimitReply([{ name: "draft_work_item_batch", result: { error: "x" } }]);
+    expect(t).toBe("I couldn't complete that within the tool-call budget — please narrow the request.");
+  });
+  it("reads and a saved draft: counts only the reads, and says the draft created nothing", async () => {
+    const { toolLimitReply } = await import("../agent-loop");
+    const t = toolLimitReply([
+      { name: "list_projects", result: { count: 1 } },
+      { name: "draft_work_item_batch", result: { batchId: "b" } },
+    ]);
+    expect(t).toMatch(/^I applied 1 action /);
+    expect(t).toContain("nothing in the draft was created");
+  });
+});

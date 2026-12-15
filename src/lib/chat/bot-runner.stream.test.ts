@@ -117,6 +117,18 @@ describe("runChatBot — no confirm-class tool reaches a bot", () => {
     });
   }
 
+  // A draft plan belongs to one person's assistant conversation and shows as a
+  // card there; a channel bot runs on the shared channel id with no card.
+  for (const bot of ["assistant", "notetaker", "answerer"] as const) {
+    it(`${bot}: no draft_work_item_batch (the assistant panel's catalog has it)`, async () => {
+      runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+      await runChatBot({ bot, orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
+      const names = (runAgentLoop.mock.calls[0][0].tools as { name: string }[]).map((t) => t.name);
+      expect(names).not.toContain("draft_work_item_batch");
+      expect(cosmosTools.map((t) => t.name)).toContain("draft_work_item_batch");
+    });
+  }
+
   it("positive control: the FULL-scope assistant still gets ordinary writes and reads", async () => {
     runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
     await runChatBot({ bot: "assistant", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });

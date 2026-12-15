@@ -77,6 +77,26 @@ function isRefusal(result: unknown): boolean {
   return result !== null && typeof result === "object" && !Array.isArray(result) && typeof (result as { error?: unknown }).error === "string";
 }
 
+/** The tool that saves a draft plan; it applies nothing. */
+const DRAFT_TOOL = "draft_work_item_batch";
+
+/**
+ * The reply when a run ends at the tool-call limit. A draft call applied
+ * nothing, so it is never counted as an applied action; when a draft was saved
+ * the reply says so, and that nothing was created.
+ */
+export function toolLimitReply(toolCalls: readonly { name: string; result: unknown }[]): string {
+  const applied = toolCalls.filter((c) => c.name !== DRAFT_TOOL).length;
+  const drafted = toolCalls.some((c) => c.name === DRAFT_TOOL && !isRefusal(c.result));
+  const draftNote = "I saved part of the plan as a draft (shown above) but reached the tool-call limit. Nothing was created. Tell me to continue, or open the draft to finish it.";
+  if (applied > 0) {
+    const text = `I applied ${applied} action${applied === 1 ? "" : "s"} (shown above) but reached the tool-call limit before I could wrap up. They were applied — tell me to continue and I'll pick up where I left off, or narrow the request.`;
+    return drafted ? `${text} I also saved part of the plan as a draft; nothing in the draft was created.` : text;
+  }
+  if (drafted) return draftNote;
+  return "I couldn't complete that within the tool-call budget — please narrow the request.";
+}
+
 export interface AgentLoopResult {
   /** The final turn's text alone (titles, summaries, bot replies). */
   text: string;
@@ -729,10 +749,7 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
   }
 
   if (!finalText) {
-    finalText =
-      toolCalls.length > 0
-        ? `I applied ${toolCalls.length} action${toolCalls.length === 1 ? "" : "s"} (shown above) but reached the tool-call limit before I could wrap up. They were applied — tell me to continue and I'll pick up where I left off, or narrow the request.`
-        : "I couldn't complete that within the tool-call budget — please narrow the request.";
+    finalText = toolLimitReply(toolCalls);
     turnTexts.push(finalText);
   }
   return { text: finalText, transcript: turnTexts.join("\n\n"), toolCalls };
