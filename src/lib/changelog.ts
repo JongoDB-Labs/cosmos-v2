@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.577.0",
+    date: "2026-12-15",
+    title: "Saving project settings together",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Saving project settings at the same time as someone else no longer undoes their change to a different setting.",
+      },
+    ],
+  },
+  {
     version: "2.576.3",
     date: "2026-12-15",
     title: "Library updates",

@@ -23,6 +23,9 @@ const { getAuthContext, prisma, logAudit, revalidateOrgProjects } = vi.hoisted((
     project: { findFirst: vi.fn(), update: vi.fn() },
     orgMember: { findUnique: vi.fn() },
     projectMember: { findFirst: vi.fn() },
+    $executeRaw: vi.fn(),
+    // The batch form: the route hands over the two root calls' results.
+    $transaction: vi.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
   },
   logAudit: vi.fn(),
   revalidateOrgProjects: vi.fn(),
@@ -32,9 +35,18 @@ vi.mock("@/lib/auth/session", () => ({ getAuthContext }));
 vi.mock("@/lib/db/client", () => ({ prisma }));
 vi.mock("@/lib/audit", () => ({ logAudit }));
 vi.mock("@/lib/cache/queries", () => ({ revalidateOrgProjects }));
+// The real canManageProject runs in every case; one case overrides it.
+vi.mock("@/lib/rbac/scope", async (orig) => {
+  const real = await orig<typeof import("@/lib/rbac/scope")>();
+  return { ...real, canManageProject: vi.fn(real.canManageProject) };
+});
 
 import { PUT } from "./route";
 import { projectRow } from "@/lib/openapi/testing/rows";
+import { canManageProject } from "@/lib/rbac/scope";
+import { scopeMask } from "@/lib/auth/api-key";
+import { RolePermissions } from "@/lib/rbac/permissions";
+import { Prisma } from "@prisma/client";
 
 const ORG_ID = "11111111-1111-1111-1111-111111111111";
 const PROJECT_ID = "22222222-2222-2222-2222-222222222222";
@@ -78,7 +90,31 @@ beforeEach(() => {
   prisma.orgMember.findUnique.mockResolvedValue({ id: ORG_MEMBER_ID });
   prisma.projectMember.findFirst.mockResolvedValue(null);
   logAudit.mockResolvedValue(undefined);
+  prisma.$executeRaw.mockResolvedValue(1);
 });
+
+/** The settings patch the route merged in SQL: the one value bound into the statement. */
+function patchOf(): Record<string, unknown> {
+  expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+  const sql = prisma.$executeRaw.mock.calls[0][0] as Prisma.Sql;
+  return JSON.parse(sql.values[0] as string);
+}
+
+/** The settings path ran: one batch transaction of two steps, with the explicit limits. */
+function expectMergePath() {
+  expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  const [ops, opts] = prisma.$transaction.mock.calls[0] as unknown as [unknown[], unknown];
+  expect(ops).toHaveLength(2);
+  expect(opts).toEqual({ maxWait: 10_000, timeout: 30_000 });
+  expect(prisma.project.update).toHaveBeenCalledTimes(1);
+  expect(prisma.project.update.mock.calls[0][0].data).not.toHaveProperty("settings");
+}
+
+function expectNoWrite() {
+  expect(prisma.$executeRaw).not.toHaveBeenCalled();
+  expect(prisma.$transaction).not.toHaveBeenCalled();
+  expect(prisma.project.update).not.toHaveBeenCalled();
+}
 
 describe("PUT /projects/[projectId] — set project-wide default view (COSMOS-7)", () => {
   it("a plain member (no PROJECT_UPDATE, not a manager) is forbidden and never writes", async () => {
@@ -89,7 +125,7 @@ describe("PUT /projects/[projectId] — set project-wide default view (COSMOS-7)
     });
 
     expect(res.status).toBe(403);
-    expect(prisma.project.update).not.toHaveBeenCalled();
+    expectNoWrite();
   });
 
   it("an org PROJECT_UPDATE holder sets the default, merged into existing settings", async () => {
@@ -100,15 +136,11 @@ describe("PUT /projects/[projectId] — set project-wide default view (COSMOS-7)
     });
 
     expect(res.status).toBe(200);
-    expect(prisma.project.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: PROJECT_ID },
-        data: expect.objectContaining({
-          // existing key preserved + new default merged in (no clobber).
-          settings: { hiddenFeatureTabs: ["kpi"], defaultTab: `board:${BOARD_ID}` },
-        }),
-      }),
-    );
+    expectMergePath();
+    // Only the sent key goes in the patch; the database merges it into the
+    // stored settings, so the existing key is kept (no clobber).
+    expect(patchOf()).toEqual({ defaultTab: `board:${BOARD_ID}` });
+    expect(prisma.project.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: PROJECT_ID } }));
     expect(revalidateOrgProjects).toHaveBeenCalledWith(ORG_ID);
   });
 
@@ -125,13 +157,8 @@ describe("PUT /projects/[projectId] — set project-wide default view (COSMOS-7)
         where: expect.objectContaining({ projectId: PROJECT_ID, role: ProjectRole.MANAGER }),
       }),
     );
-    expect(prisma.project.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          settings: { hiddenFeatureTabs: ["kpi"], defaultTab: "feature:okr" },
-        }),
-      }),
-    );
+    expectMergePath();
+    expect(patchOf()).toEqual({ defaultTab: "feature:okr" });
   });
 });
 
@@ -151,7 +178,7 @@ describe("PUT teamScopedAccess — stricter than an ordinary settings edit", () 
     });
 
     expect(res.status).toBe(403);
-    expect(prisma.project.update).not.toHaveBeenCalled();
+    expectNoWrite();
   });
 
   it("allows a MANAGER of the project", async () => {
@@ -168,6 +195,9 @@ describe("PUT teamScopedAccess — stricter than an ordinary settings edit", () 
 
     expect(res.status).toBe(200);
     expect(prisma.project.update).toHaveBeenCalled();
+    // No settings in the body: the plain single update, no merge.
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
 
@@ -210,7 +240,7 @@ describe("PUT number — numbering an existing project", () => {
 
     expect(res.status).toBe(409);
     expect(uniquenessCalls()).toHaveLength(1);
-    expect(prisma.project.update).not.toHaveBeenCalled();
+    expectNoWrite();
   });
 
   it("null clears it", async () => {
@@ -221,5 +251,206 @@ describe("PUT number — numbering an existing project", () => {
 
     expect(res.status).toBe(200);
     expect(prisma.project.update.mock.calls[0][0].data.number).toBeNull();
+  });
+});
+
+describe("PUT settings — merged in the database", () => {
+  it("disabledBoardTypes alone takes the merge path, and wins over settings.disabledBoardTypes", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+
+    const res = await PUT(
+      putRequest({ settings: { disabledBoardTypes: ["GANTT"], a: 1 }, disabledBoardTypes: ["KANBAN"] }),
+      { params },
+    );
+
+    expect(res.status).toBe(200);
+    expectMergePath();
+    expect(patchOf()).toEqual({ a: 1, disabledBoardTypes: ["KANBAN"] });
+  });
+
+  it("disabledBoardTypes with no settings still merges", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+
+    const res = await PUT(putRequest({ disabledBoardTypes: ["KANBAN"] }), { params });
+
+    expect(res.status).toBe(200);
+    expectMergePath();
+    expect(patchOf()).toEqual({ disabledBoardTypes: ["KANBAN"] });
+  });
+
+  it("drops an incoming legacy settings.status", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+
+    const res = await PUT(putRequest({ settings: { status: "ACTIVE", a: 1 } }), { params });
+
+    expect(res.status).toBe(200);
+    expect(patchOf()).toEqual({ a: 1 });
+  });
+
+  it("a name-only PUT keeps the single update and never touches settings", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+
+    const res = await PUT(putRequest({ name: "Renamed" }), { params });
+
+    expect(res.status).toBe(200);
+    expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.project.update).toHaveBeenCalledTimes(1);
+    expect(prisma.project.update.mock.calls[0][0].data).toEqual({ name: "Renamed" });
+  });
+
+  it("a save stuck on the database past its limit is a retryable 503, not audited", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+    prisma.$transaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError(
+        "Transaction API error: Unable to start a transaction in the given time.",
+        { code: "P2028", clientVersion: "test" },
+      ),
+    );
+
+    const res = await PUT(putRequest({ settings: { a: 1 } }), { params });
+
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("server_busy");
+    expect(res.headers.get("Retry-After")).toBeTruthy();
+    expect(logAudit).not.toHaveBeenCalled();
+  });
+});
+
+describe("PUT settings.teamLayout — project manager or org admin only (USMCPO-58)", () => {
+  const ADMIN_CTX: AuthContext = {
+    ...ctxWith(RolePermissions.ADMIN),
+    orgRole: OrgRole.ADMIN,
+  };
+  const managerOfProject = () => prisma.projectMember.findFirst.mockResolvedValue({ id: "pm-1" });
+  const stored = (settings: unknown) =>
+    prisma.project.findFirst.mockResolvedValue({ id: PROJECT_ID, orgId: ORG_ID, settings });
+  function apiKeyCtx(): AuthContext {
+    const scopes = ["items:write"];
+    return {
+      ...ADMIN_CTX,
+      isApiKey: true,
+      scopes,
+      permissions: scopeMask(scopes) & RolePermissions.ADMIN,
+      ownerPermissions: RolePermissions.ADMIN,
+    };
+  }
+
+  it("a plain member is refused by the ordinary gate", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_READ));
+    const res = await PUT(putRequest({ settings: { teamLayout: true } }), { params });
+    expect(res.status).toBe(403);
+    expectNoWrite();
+  });
+
+  it.each([true, "yes"])("an org-wide PROJECT_UPDATE holder who is not a manager gets 403 (%j)", async (v) => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+    const res = await PUT(putRequest({ settings: { teamLayout: v } }), { params });
+    expect(res.status).toBe(403);
+    expectNoWrite();
+  });
+
+  it("a project MANAGER turns it on", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(0n));
+    managerOfProject();
+    const res = await PUT(putRequest({ settings: { teamLayout: true } }), { params });
+    expect(res.status).toBe(200);
+    expectMergePath();
+    expect(patchOf()).toEqual({ teamLayout: true });
+  });
+
+  it("an org ADMIN turns it on", async () => {
+    getAuthContext.mockResolvedValue(ADMIN_CTX);
+    const res = await PUT(putRequest({ settings: { teamLayout: true } }), { params });
+    expect(res.status).toBe(200);
+    expect(patchOf()).toEqual({ teamLayout: true });
+  });
+
+  it("an org ADMIN whose org restriction removes PROJECT_MANAGE gets 403", async () => {
+    getAuthContext.mockResolvedValue({ ...ADMIN_CTX, permissions: RolePermissions.ADMIN & ~Permission.PROJECT_MANAGE });
+    const res = await PUT(putRequest({ settings: { teamLayout: true } }), { params });
+    expect(res.status).toBe(403);
+    expectNoWrite();
+  });
+
+  it("the delegated PROJECT_MANAGE bit alone is not authority over this project", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE | Permission.PROJECT_MANAGE));
+
+    const ok = await PUT(putRequest({ settings: { a: 1 } }), { params });
+    expect(ok.status).toBe(200);
+
+    vi.clearAllMocks();
+    prisma.$executeRaw.mockResolvedValue(1);
+    stored({});
+    const res = await PUT(putRequest({ settings: { teamLayout: true } }), { params });
+    expect(res.status).toBe(403);
+    expectNoWrite();
+  });
+
+  it("a manager sending a non-boolean gets 400", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(0n));
+    managerOfProject();
+    const res = await PUT(putRequest({ settings: { teamLayout: "yes" } }), { params });
+    expect(res.status).toBe(400);
+    expectNoWrite();
+  });
+
+  it("an API key edits ordinary settings but never teamLayout", async () => {
+    getAuthContext.mockResolvedValue(apiKeyCtx());
+
+    const ok = await PUT(putRequest({ settings: { a: 1 } }), { params });
+    expect(ok.status).toBe(200);
+
+    vi.clearAllMocks();
+    prisma.$executeRaw.mockResolvedValue(1);
+    stored({});
+    const res = await PUT(putRequest({ settings: { teamLayout: true } }), { params });
+    expect(res.status).toBe(403);
+    expectNoWrite();
+  });
+
+  it("an API key is refused even if canManageProject would say yes", async () => {
+    const real = (await vi.importActual<typeof import("@/lib/rbac/scope")>("@/lib/rbac/scope")).canManageProject;
+    getAuthContext.mockResolvedValue(apiKeyCtx());
+    try {
+      vi.mocked(canManageProject).mockResolvedValue(true);
+      const res = await PUT(putRequest({ settings: { teamLayout: true } }), { params });
+      expect(res.status).toBe(403);
+      expectNoWrite();
+    } finally {
+      vi.mocked(canManageProject).mockImplementation(real);
+    }
+  });
+
+  it("a non-manager echoing a stored non-boolean is not refused, and it is not written", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+    stored({ teamLayout: "yes" });
+    const res = await PUT(putRequest({ settings: { teamLayout: "yes", a: 1 } }), { params });
+    expect(res.status).toBe(200);
+    expect(patchOf()).toEqual({ a: 1 });
+  });
+
+  it("a non-manager sending false where none is stored is not refused, and it is not written", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+    stored({});
+    const res = await PUT(putRequest({ settings: { teamLayout: false, a: 1 } }), { params });
+    expect(res.status).toBe(200);
+    expect(patchOf()).toEqual({ a: 1 });
+  });
+
+  it("a non-manager echoing a stored true is not refused, and it is not written", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+    stored({ teamLayout: true });
+    const res = await PUT(putRequest({ settings: { teamLayout: true, a: 1 } }), { params });
+    expect(res.status).toBe(200);
+    expect(patchOf()).toEqual({ a: 1 });
+  });
+
+  it("a non-manager turning a stored true off gets 403", async () => {
+    getAuthContext.mockResolvedValue(ctxWith(Permission.PROJECT_UPDATE));
+    stored({ teamLayout: true });
+    const res = await PUT(putRequest({ settings: { teamLayout: false } }), { params });
+    expect(res.status).toBe(403);
+    expectNoWrite();
   });
 });

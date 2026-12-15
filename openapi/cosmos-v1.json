@@ -9545,7 +9545,7 @@
       "put": {
         "operationId": "updateProject",
         "summary": "Update a project",
-        "description": "Partial update: send only the fields to change. `settings` is merged into the existing settings, not replaced. Changing `teamScopedAccess` or `eventVisibility` (who can see the project, or its calendar) needs a project manager or org admin.",
+        "description": "Partial update: send only the fields to change. `settings` is merged into the existing settings, not replaced. Changing `teamScopedAccess` or `eventVisibility` (who can see the project, or its calendar) needs a project manager or org admin. Only a project manager or org admin can change `settings.teamLayout`; an API key never can (403). Sending back the stored value unchanged is allowed. A settings save that cannot finish because the database is busy returns 503 `server_busy` with `Retry-After`.",
         "tags": [
           "Projects"
         ],
