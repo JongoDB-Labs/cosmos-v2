@@ -88,7 +88,7 @@
     "exceljs": "^4.4.0",
     "fflate": "^0.8.4",
     "file-type": "^22.3.0",
-    "framer-motion": "^14.9.0",
+    "framer-motion": "^15.0.2",
     "google-auth-library": "^11.4.0",
     "googleapis": "^189.0.0",
     "ipaddr.js": "^2.5.0",
