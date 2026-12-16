@@ -59,7 +59,7 @@ const RELEASES: Release[] = [
       },
       {
         kind: "fix",
-        text: "The number may be lower than before. It no longer counts cancelled items, items in a done status, or items due today.",
+        text: "The number may be lower than before. It no longer counts cancelled items, items in a done status, or items due today. Saved counter, KPI and gauge widgets on this number change the same way.",
       },
     ],
   },

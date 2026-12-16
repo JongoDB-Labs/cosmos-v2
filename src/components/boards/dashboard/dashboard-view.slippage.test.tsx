@@ -211,6 +211,24 @@ describe("the Schedule Slippage card and its list", () => {
     expect(statusReads).toHaveLength(3);
   });
 
+  it("waits for a statuses read already under way instead of starting another", async () => {
+    const qc = renderBoard();
+    await expectCard(3);
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    items = items.map((i) => (i.ticketNumber === 1 ? { ...i, columnKey: "cancelled-2" } : i));
+    statuses = [BACKLOG, TODO, CANCELLED];
+    act(() => void qc.invalidateQueries({ queryKey: ["org", "acme", "statuses"] }));
+    await waitFor(() => expect(statusReads).toHaveLength(2));
+    await refetchItems(qc);
+    await settle();
+    expect(statusReads).toHaveLength(2);
+
+    await act(async () => release());
+    await expectCard(2);
+    expect(statusReads).toHaveLength(2);
+  });
+
   it("leaves a failed first read to the Retry button", async () => {
     statusesFail = true;
     renderBoard();

@@ -263,8 +263,8 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // A status can be newer than the cached list. Until the list is read again its
   // category is unknown and its finished items could count as late, so an
   // unknown key asks for a fresh list. Once per key, or a key the server does
-  // not know either would refetch forever. If that read failed, the next read of
-  // the items may ask again. A failed FIRST read is left to the Retry button.
+  // not know either would refetch forever. If that read failed, the next change
+  // to the items' cache may ask again. A failed FIRST read is left to the Retry button.
   const askedFor = useRef(new Map<string, number>());
   const {
     isFetching: statusesFetching,
@@ -884,7 +884,9 @@ function DrillRow({
         {projectKey}-{item.ticketNumber}
       </span>
       <span className="flex-1 truncate">{item.title}</span>
-      <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">{status}</span>
+      <span title={status} className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">
+        {status}
+      </span>
     </button>
   );
 }
