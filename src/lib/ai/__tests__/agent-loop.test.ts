@@ -374,3 +374,170 @@ describe("toolLimitReply — a draft is never counted as an applied action", () 
     expect(t).toContain("Open the draft to review it and add the rest there.");
   });
 });
+
+// ── The item cap ────────────────────────────────────────────────────────────
+// At most ITEM_CREATE_CAP item-creating calls may create an item in one run;
+// once that many have counted, every further one is refused before it runs.
+describe("runAgentLoop — item cap", () => {
+  beforeEach(() => {
+    runModelTurn.mockReset(); executeTool.mockReset(); logEgressDecision.mockReset();
+    effectiveCeiling.mockReset().mockResolvedValue("UNCLASSIFIED");
+    conservativeCeiling.mockReset().mockResolvedValue("UNCLASSIFIED");
+    getRuntimeConfig.mockReset().mockResolvedValue({ enabledConnectors: null, breadthEnabled: true, mcpEnabled: false });
+    getAgentPolicy.mockReset().mockResolvedValue(PERMISSIVE);
+  });
+
+  const create = (id: string) => ({ id, name: "create_work_item", input: { projectId: "p1", title: id } });
+  const promote = (id: string) => ({ id, name: "promote_ceremony_action", input: { projectId: "p1", intervalId: "i1", actionId: id } });
+  const turn = (toolUses: unknown[]) => ({ text: "", toolUses, stopReason: "tool_use" });
+  const END = { text: "done", toolUses: [], stopReason: "end_turn" };
+  const CREATED = { created: true, workItem: { id: "w" } };
+
+  async function run(extra: Record<string, unknown> = {}) {
+    const { runAgentLoop } = await import("../agent-loop");
+    return runAgentLoop({
+      orgId: "o1", userId: "u1", auth: stubAuth("o1", "u1"), tenantClass: "commercial",
+      systemPrompt: "sys", initialPrompt: "go", conversationId: "c1", ...extra,
+    });
+  }
+  const errorOf = (r: unknown) => (r as { error?: string }).error;
+  const createCalls = () => executeTool.mock.calls.filter((c) => c[0] === "create_work_item").length;
+
+  it("4 creates in one turn: the first 3 run, the 4th is refused with the draft pointer", async () => {
+    runModelTurn.mockResolvedValueOnce(turn([create("a"), create("b"), create("c"), create("d")])).mockResolvedValueOnce(END);
+    executeTool.mockResolvedValue(CREATED);
+    const res = await run();
+    expect(createCalls()).toBe(3);
+    const { capRefusal } = await import("../item-creating");
+    expect(res.toolCalls[3].result).toEqual(capRefusal("create_work_item"));
+    expect(errorOf(res.toolCalls[3].result)).toContain("put the remaining items in one draft");
+    // The refusal reached the model as the tool result.
+    expect(JSON.stringify(runModelTurn.mock.calls[1][0].messages)).toContain("Limit reached");
+  });
+
+  it("3 creates, then a promote in the next turn: refused with the promote text", async () => {
+    runModelTurn
+      .mockResolvedValueOnce(turn([create("a"), create("b"), create("c")]))
+      .mockResolvedValueOnce(turn([promote("x")]))
+      .mockResolvedValueOnce(END);
+    executeTool.mockResolvedValue(CREATED);
+    const res = await run();
+    expect(executeTool.mock.calls.some((c) => c[0] === "promote_ceremony_action")).toBe(false);
+    expect(errorOf(res.toolCalls[3].result)).toContain("Nothing was promoted");
+    expect(errorOf(res.toolCalls[3].result)).not.toContain("draft");
+  });
+
+  it("an executor refusal does not use a slot", async () => {
+    runModelTurn.mockResolvedValueOnce(turn([create("a"), create("b"), create("c"), create("d"), create("e")])).mockResolvedValueOnce(END);
+    executeTool.mockResolvedValueOnce({ error: "Insufficient permissions" }).mockResolvedValue(CREATED);
+    const res = await run();
+    expect(createCalls()).toBe(4);
+    expect(errorOf(res.toolCalls[4].result)).toMatch(/^Limit reached/);
+  });
+
+  it("an executor that threw (internal failure) DOES use a slot", async () => {
+    const { internalFailureRefusal } = await import("../egress/refusal");
+    runModelTurn.mockResolvedValueOnce(turn([create("a"), create("b"), create("c"), create("d")])).mockResolvedValueOnce(END);
+    executeTool.mockResolvedValueOnce({ error: internalFailureRefusal("create_work_item") }).mockResolvedValue(CREATED);
+    const res = await run();
+    expect(createCalls()).toBe(3);
+    expect(errorOf(res.toolCalls[3].result)).toMatch(/^Limit reached/);
+  });
+
+  it("a promote that made nothing (created: false) does not use a slot", async () => {
+    runModelTurn
+      .mockResolvedValueOnce(turn([promote("x"), create("a"), create("b"), create("c")]))
+      .mockResolvedValueOnce(END);
+    executeTool.mockResolvedValueOnce({ created: false, workItem: { id: "w0" } }).mockResolvedValue(CREATED);
+    const res = await run();
+    expect(createCalls()).toBe(3);
+    expect(res.toolCalls.every((c) => !String(errorOf(c.result) ?? "").startsWith("Limit"))).toBe(true);
+  });
+
+  it("a caller's create_work_item def without the tag is still capped", async () => {
+    const { cosmosTools } = await import("../tools");
+    const tools = cosmosTools
+      .filter((t) => t.name === "create_work_item")
+      .map((t) => ({ ...t, createsWorkItems: undefined }));
+    runModelTurn.mockResolvedValueOnce(turn([create("a"), create("b"), create("c"), create("d")])).mockResolvedValueOnce(END);
+    executeTool.mockResolvedValue(CREATED);
+    const res = await run({ tools });
+    expect(createCalls()).toBe(3);
+    expect(errorOf(res.toolCalls[3].result)).toMatch(/^Limit reached/);
+  });
+
+  it("a create refused by the agent policy does not use a slot", async () => {
+    getAgentPolicy.mockResolvedValue({ ...PERMISSIVE, deniedTools: ["create_work_item"] });
+    runModelTurn.mockResolvedValueOnce(turn([create("a"), create("b"), create("c"), create("d")])).mockResolvedValueOnce(END);
+    const res = await run();
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(res.toolCalls.some((c) => String(errorOf(c.result) ?? "").startsWith("Limit reached"))).toBe(false);
+  });
+
+  it("draft and add-action calls never count and are never capped", async () => {
+    const draft = (id: string) => ({ id, name: "draft_work_item_batch", input: { projectId: "p1", rows: [] } });
+    const add = (id: string) => ({ id, name: "add_ceremony_action", input: { projectId: "p1", intervalId: "i1", text: id } });
+    runModelTurn
+      .mockResolvedValueOnce(turn([create("a"), create("b"), create("c"), draft("d1"), add("x1"), draft("d2"), add("x2")]))
+      .mockResolvedValueOnce(END);
+    executeTool.mockResolvedValue(CREATED);
+    const res = await run();
+    expect(executeTool).toHaveBeenCalledTimes(7);
+    expect(res.toolCalls.some((c) => String(errorOf(c.result) ?? "").startsWith("Limit reached"))).toBe(false);
+  });
+
+  it("a tagged tool not offered gets the offered refusal, not the cap one", async () => {
+    const { cosmosTools } = await import("../tools");
+    const tools = cosmosTools.filter((t) => t.name === "create_work_item");
+    runModelTurn
+      .mockResolvedValueOnce(turn([create("a"), create("b"), create("c"), promote("x")]))
+      .mockResolvedValueOnce(END);
+    executeTool.mockResolvedValue(CREATED);
+    const res = await run({ tools });
+    expect(errorOf(res.toolCalls[3].result)).toContain("is not available in this conversation");
+  });
+
+  it("a second run starts at 0", async () => {
+    runModelTurn.mockResolvedValueOnce(turn([create("a"), create("b"), create("c")])).mockResolvedValueOnce(END);
+    executeTool.mockResolvedValue(CREATED);
+    await run();
+    runModelTurn.mockResolvedValueOnce(turn([create("d"), create("e"), create("f")])).mockResolvedValueOnce(END);
+    const res = await run();
+    expect(createCalls()).toBe(6);
+    expect(res.toolCalls.some((c) => String(errorOf(c.result) ?? "").startsWith("Limit reached"))).toBe(false);
+  });
+});
+
+describe("toolLimitReply — refusals and uncertain creates", () => {
+  it("a refusal is not counted as applied", async () => {
+    const { toolLimitReply } = await import("../agent-loop");
+    const t = toolLimitReply([
+      { name: "create_work_item", result: { created: true } },
+      { name: "create_work_item", result: { error: "Limit reached: …" } },
+    ]);
+    expect(t).toMatch(/^I applied 1 action /);
+  });
+  it("a draft plus a create that threw: never says nothing was created", async () => {
+    const { toolLimitReply } = await import("../agent-loop");
+    const { internalFailureRefusal } = await import("../egress/refusal");
+    const creating = new Set(["create_work_item"]);
+    const calls = [
+      { name: "create_work_item", result: { error: internalFailureRefusal("create_work_item") } },
+      { name: "draft_work_item_batch", result: { batchId: "b" } },
+    ];
+    const t = toolLimitReply(calls, creating);
+    expect(t).not.toMatch(/nothing (was|in the draft was) created/i);
+    expect(t).toContain("Some items may have been created; check the board before you add them again.");
+    // With a read applied too.
+    const t2 = toolLimitReply([{ name: "list_projects", result: {} }, ...calls], creating);
+    expect(t2).not.toMatch(/nothing in the draft was created/i);
+    expect(t2).toContain("check the board");
+  });
+  it("nothing applied, a create that threw, no draft: says to check the board", async () => {
+    const { toolLimitReply } = await import("../agent-loop");
+    const { internalFailureRefusal } = await import("../egress/refusal");
+    const t = toolLimitReply([{ name: "create_work_item", result: { error: internalFailureRefusal("create_work_item") } }], new Set(["create_work_item"]));
+    expect(t).toMatch(/^I couldn't complete that/);
+    expect(t).toContain("check the board");
+  });
+});

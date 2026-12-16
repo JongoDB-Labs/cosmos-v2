@@ -166,6 +166,7 @@ export const ceremonyTools: ToolDefinition[] = [
   },
   {
     name: "promote_ceremony_action",
+    createsWorkItems: true,
     description:
       "Turn an action item into a tracked work item in the project's to-do column, on the next sprint if one " +
       "exists. Promoting twice returns the same work item. Needs permission to create work items, or being a " +

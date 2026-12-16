@@ -267,7 +267,7 @@ export interface DraftArtifact {
 
 /** The tool that saves a draft plan. It applies nothing; only the user's Create click does. */
 export const DRAFT_TOOL = "draft_work_item_batch";
-const PROJECT_KEY_RE = /^[A-Za-z0-9]+$/;
+export const PROJECT_KEY_RE = /^[A-Za-z0-9]+$/;
 
 function draftGroups(v: unknown): DraftArtifact["groups"] {
   if (!Array.isArray(v)) return [];
