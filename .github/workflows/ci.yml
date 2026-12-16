@@ -46,9 +46,11 @@ jobs:
     services:
       # The `Test (DB integration)` step runs a handful of Prisma specs against a
       # real database. pgvector image (the schema has a vector column) — mirrors
-      # the e2e job's service.
+      # the e2e job's service. Pulled through Google's public Docker Hub mirror
+      # (mirror.gcr.io, same image): anonymous Docker Hub pulls from shared
+      # GitHub runners hit 429 rate limits (16 Dec 2026, every PR's CI failed).
       postgres:
-        image: pgvector/pgvector:pg16
+        image: mirror.gcr.io/pgvector/pgvector:pg16
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
@@ -294,7 +296,7 @@ jobs:
     timeout-minutes: 25
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: mirror.gcr.io/pgvector/pgvector:pg16
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
@@ -392,7 +394,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: mirror.gcr.io/pgvector/pgvector:pg16
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
