@@ -203,7 +203,7 @@ export function GaugeWidget(props: WidgetProps) {
   const value = props.data.metrics[ratio];
   const share = Math.min(1, Math.max(0, value / total));
   const pct = Math.round(share * 100);
-  // Overdue is the one share where more is worse; the others are neutral
+  // Slippage is the one share where more is worse; the others are neutral
   // progress, so they take the theme's own ink rather than a verdict colour.
   const ink = ratio === "overdue" ? "var(--status-critical)" : "var(--status-progress)";
   return (
@@ -246,7 +246,7 @@ export function GaugeWidget(props: WidgetProps) {
         </text>
       </svg>
       <span className="text-[11px] text-muted-foreground">
-        {value} of {total} {label.toLowerCase()}
+        {value} of {total} {ratio === "overdue" ? "past due" : label.toLowerCase()}
       </span>
     </div>
   );

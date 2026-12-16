@@ -49,13 +49,28 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.581.0",
+    version: "2.582.0",
     date: "2026-12-16",
     title: "Cosmo drafts larger plans",
     highlights: [
       {
         kind: "improvement",
         text: "Cosmo now drafts larger plans for review instead of creating many items one by one.",
+      },
+    ],
+  },
+  {
+    version: "2.581.0",
+    date: "2026-12-16",
+    title: "Schedule Slippage on the project dashboard",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "The dashboard's Overdue card is now called Schedule Slippage. Click it to see the late items grouped by status.",
+      },
+      {
+        kind: "fix",
+        text: "The number may be lower than before. It no longer counts cancelled items, items in a done status, or items due today. Saved counter, KPI and gauge widgets on this number change the same way.",
       },
     ],
   },

@@ -136,7 +136,7 @@ function KpiCardWidget(props: WidgetProps) {
 
   const value = props.data.metrics[metric];
   // Deliberately NOT coloured good/bad. Whether being above target is good
-  // depends on the metric — "Completed" and "Overdue" want opposite signs — and
+  // depends on the metric — "Completed" and "Schedule Slippage" want opposite signs — and
   // nothing in the config says which, so the delta is reported, not judged.
   const delta = target === null ? null : value - target;
   return (
