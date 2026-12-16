@@ -260,22 +260,41 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const statuses = statusesQ.data ?? NO_STATUSES;
   const slippageLookup = useMemo(() => slippageStatuses(statuses, columns), [statuses, columns]);
 
-  // A status can be newer than the cached list: the first cancel in a project
-  // creates one. Until the list is read again that item has no category and
-  // would count as late, so an unknown key asks for a fresh list. Once per key,
-  // or a key the server does not know either would refetch forever.
-  const askedFor = useRef(new Set<string>());
-  const { isFetching: statusesFetching, refetch: refetchStatuses } = statusesQ;
+  // A status can be newer than the cached list. Until the list is read again its
+  // category is unknown and its finished items could count as late, so an
+  // unknown key asks for a fresh list. Once per key, or a key the server does
+  // not know either would refetch forever. If that read failed, the next read of
+  // the items may ask again. A failed FIRST read is left to the Retry button.
+  const askedFor = useRef(new Map<string, number>());
+  const {
+    isFetching: statusesFetching,
+    isError: statusesFailed,
+    refetch: refetchStatuses,
+  } = statusesQ;
+  const statusesLoaded = statusesQ.data !== undefined;
+  const itemsReadAt = itemsQ.dataUpdatedAt;
   useEffect(() => {
-    if (statusesFetching) return;
+    if (!statusesLoaded || statusesFetching) return;
     const missing = items
       .filter((i) => !slippageLookup.has(i.columnKey))
       .map((i) => `${projectId}:${i.columnKey}`)
-      .filter((k) => !askedFor.current.has(k));
+      .filter((k) => {
+        const askedAt = askedFor.current.get(k);
+        return askedAt === undefined || (statusesFailed && itemsReadAt > askedAt);
+      });
     if (missing.length === 0) return;
-    missing.forEach((k) => askedFor.current.add(k));
+    missing.forEach((k) => askedFor.current.set(k, itemsReadAt));
     void refetchStatuses();
-  }, [items, slippageLookup, projectId, statusesFetching, refetchStatuses]);
+  }, [
+    items,
+    itemsReadAt,
+    slippageLookup,
+    projectId,
+    statusesLoaded,
+    statusesFetching,
+    statusesFailed,
+    refetchStatuses,
+  ]);
 
   const loading =
     boardQ.isLoading ||
@@ -803,7 +822,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
               {drillTitle} · {drillRows.length} item{drillRows.length === 1 ? "" : "s"}
             </DialogTitle>
           </DialogHeader>
-          <div className="max-h-96 divide-y overflow-y-auto rounded-md border">
+          <div
+            className={cn(
+              "max-h-96 divide-y overflow-y-auto rounded-md border",
+              // Keeps a row reached by keyboard clear of the sticky heading.
+              drill?.kind === "slippage" && "scroll-pt-8",
+            )}
+          >
             {drill && drillRows.length === 0 ? (
               <p className="p-6 text-center text-sm text-muted-foreground">No matching items.</p>
             ) : drill?.kind === "slippage" ? (
@@ -859,7 +884,7 @@ function DrillRow({
         {projectKey}-{item.ticketNumber}
       </span>
       <span className="flex-1 truncate">{item.title}</span>
-      <span className="shrink-0 text-xs text-muted-foreground">{status}</span>
+      <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">{status}</span>
     </button>
   );
 }

@@ -32,6 +32,7 @@ const item = (ticketNumber: number, columnKey: string, dueDate: string | null) =
 });
 
 const TODO = { key: "todo", name: "To Do", category: "TODO", sortOrder: 1 };
+const DOING = { key: "doing", name: "Doing", category: "IN_PROGRESS", sortOrder: 2 };
 const BACKLOG = { key: "backlog", name: "Backlog", category: "TODO", sortOrder: 0 };
 const CANCELLED = { key: "cancelled-2", name: "Cancelled", category: "CANCELLED", sortOrder: 9 };
 
@@ -41,6 +42,7 @@ let config: Record<string, unknown>;
 /** Set to hold the next statuses answer back until it is released. */
 let hold: Promise<void> | null;
 let statusReads: string[];
+let statusesFail: boolean;
 
 beforeEach(() => {
   items = [item(1, "todo", day(-1)), item(2, "backlog", day(-5)), item(3, "todo", day(-3)), item(4, "todo", day(0))];
@@ -48,6 +50,7 @@ beforeEach(() => {
   config = {};
   hold = null;
   statusReads = [];
+  statusesFail = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL | Request) => {
@@ -58,9 +61,10 @@ beforeEach(() => {
         statusReads.push(u);
         body = statuses;
         if (hold) await hold;
+        if (statusesFail) return new Response("{}", { status: 500 });
       } else if (path.endsWith("/boards/b1")) {
         // Backlog has no column here, as when someone deleted it.
-        body = { id: "b1", name: "Health", type: "DASHBOARD", config, columns: [{ id: "c1", ...TODO }] };
+        body = { id: "b1", name: "Health", type: "DASHBOARD", config, columns: [{ id: "c1", ...TODO }, { id: "c2", ...DOING }] };
       } else if (path.endsWith("/my-layout")) body = { layout: null };
       else if (path.endsWith("/interval-changes")) body = { changes: [], truncated: false };
       else if (path.endsWith("/query-language")) body = { enabled: false, canManage: false };
@@ -97,6 +101,9 @@ const headings = (dialog: HTMLElement) =>
 const refetchItems = (qc: QueryClient) =>
   act(() => qc.invalidateQueries({ queryKey: ["org", "acme", "work-items"] }));
 
+/** Long enough for a read that should NOT happen to show up. */
+const settle = () => act(() => new Promise((r) => setTimeout(r, 50)));
+
 describe("the Schedule Slippage card and its list", () => {
   it("opens the same number, grouped by status, with the archived statuses asked for", async () => {
     renderBoard();
@@ -114,14 +121,35 @@ describe("the Schedule Slippage card and its list", () => {
     ]);
   });
 
-  it("leaves the other lists flat", async () => {
+  it.each([
+    [/Total Items/, "All items · 4 items", 4],
+    [/In Progress/, "In Progress · 1 item", 1],
+  ])("leaves the %s list flat", async (card, title, rows) => {
+    items[3].columnKey = "doing";
     renderBoard();
     await expectCard(3);
-    fireEvent.click(screen.getAllByRole("button", { name: /Total Items/ })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: card })[0]);
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("All items · 4 items");
+    expect(dialog).toHaveTextContent(title);
     expect(within(dialog).queryAllByRole("heading", { level: 3 })).toHaveLength(0);
-    expect(within(dialog).getAllByRole("button", { name: /ACME-/ })).toHaveLength(4);
+    expect(within(dialog).getAllByRole("button", { name: /ACME-/ })).toHaveLength(rows);
+  });
+
+  it("labels a row with its status's own category when no column has that status", async () => {
+    statuses = [...statuses, { key: "review", name: "Review", category: "IN_PROGRESS", sortOrder: 5 }];
+    items = [...items, item(5, "review", day(-2))];
+    renderBoard();
+    await expectCard(4);
+    const row = within(await openList()).getByRole("button", { name: /ACME-5/ });
+    expect(row).toHaveTextContent("in progress");
+  });
+
+  it("narrows the card and its list together when the board is filtered", async () => {
+    renderBoard();
+    await expectCard(3);
+    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: "Ticket 2" } });
+    await expectCard(1);
+    expect(headings(await openList())).toEqual(["Backlog · 1"]);
   });
 
   it("follows a refresh while the list is open", async () => {
@@ -136,7 +164,7 @@ describe("the Schedule Slippage card and its list", () => {
     expect(headings(dialog)).toEqual(["Backlog · 1", "To Do · 1"]);
   });
 
-  it("stops counting the project's FIRST cancelled item, whose status the cached list lacks", async () => {
+  it("stops counting an item cancelled into a status the cached list lacks", async () => {
     const qc = renderBoard();
     await expectCard(3);
     expect(statusReads).toHaveLength(1);
@@ -159,6 +187,40 @@ describe("the Schedule Slippage card and its list", () => {
     await waitFor(() => expect(statusReads).toHaveLength(2));
     await refetchItems(qc);
     await refetchItems(qc);
+    await settle();
+    expect(statusReads).toHaveLength(2);
+  });
+
+  it("asks again on the next read of the items when that one read failed", async () => {
+    const qc = renderBoard();
+    await expectCard(3);
+
+    items = items.map((i) => (i.ticketNumber === 1 ? { ...i, columnKey: "cancelled-2" } : i));
+    statuses = [BACKLOG, TODO, CANCELLED];
+    statusesFail = true;
+    await refetchItems(qc);
+    await waitFor(() => expect(statusReads).toHaveLength(2));
+    // The failure alone does not ask again.
+    await settle();
+    expect(statusReads).toHaveLength(2);
+    await expectCard(3);
+
+    statusesFail = false;
+    await refetchItems(qc);
+    await expectCard(2);
+    expect(statusReads).toHaveLength(3);
+  });
+
+  it("leaves a failed first read to the Retry button", async () => {
+    statusesFail = true;
+    renderBoard();
+    const retry = await screen.findByRole("button", { name: /try again|retry/i });
+    await settle();
+    expect(statusReads).toHaveLength(1);
+
+    statusesFail = false;
+    fireEvent.click(retry);
+    await expectCard(3);
     expect(statusReads).toHaveLength(2);
   });
 
@@ -167,7 +229,7 @@ describe("the Schedule Slippage card and its list", () => {
     hold = new Promise((r) => (release = r));
     renderBoard();
     await waitFor(() => expect(statusReads).toHaveLength(1));
-    await act(() => new Promise((r) => setTimeout(r, 50)));
+    await settle();
     expect(screen.queryAllByTestId("metric-schedule-slippage")).toHaveLength(0);
 
     await act(async () => release());
@@ -175,6 +237,9 @@ describe("the Schedule Slippage card and its list", () => {
   });
 
   it("gives saved widgets the number the card would show", async () => {
+    // Finished, in a status no column has: late to anything that reads columns only.
+    statuses = [...statuses, { key: "shipped", name: "Shipped", category: "DONE", sortOrder: 5 }];
+    items = [...items, item(5, "shipped", day(-2))];
     const layout = { x: 0, y: 0, w: 4, h: 4 };
     config = {
       widgets: [
@@ -187,6 +252,6 @@ describe("the Schedule Slippage card and its list", () => {
     await waitFor(() => expect(screen.getAllByTestId("widget-value-c")[0]).toHaveTextContent(/^3$/));
     // The KPI draws the same card as the stock panel, under the same label.
     expect(screen.getAllByTestId("metric-schedule-slippage")[0]).toHaveTextContent(/^3$/);
-    expect(screen.getAllByText("3 of 4 past due").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("3 of 5 past due").length).toBeGreaterThan(0);
   });
 });

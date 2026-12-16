@@ -96,6 +96,15 @@ describe("the reader's own day", () => {
     expect(isLate(due, lookup(), evening)).toBe(false);
     expect(isLate(due, lookup(), new Date("2026-11-13T05:30:00.000Z"))).toBe(true); // 12:30am, 13th
   });
+
+  it("is late from local midnight east of UTC, where the UTC day is still the due day", () => {
+    process.env.TZ = "Pacific/Kiritimati";
+    const due = { dueDate: "2026-11-12T00:00:00.000Z" };
+    const pastMidnight = new Date("2026-11-12T10:30:00.000Z"); // 12:30am on the 13th
+    expect(pastMidnight.getHours()).toBe(0); // the zone took effect
+    expect(isLate(due, lookup(), pastMidnight)).toBe(true);
+    expect(isLate(due, lookup(), new Date("2026-11-12T09:30:00.000Z"))).toBe(false); // 11:30pm, 12th
+  });
 });
 
 describe("the grouped list", () => {

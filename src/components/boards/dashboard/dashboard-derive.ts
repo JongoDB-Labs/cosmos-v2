@@ -74,9 +74,10 @@ export interface SlippageStatus {
  *
  * The board's columns alone are not enough: deleting a column keeps its status
  * and the items in it, and those items would have no category. The project's
- * statuses supply what the columns lack, and the order. Where both know a key
- * the COLUMN's category wins, as it does for every other number on this board,
- * so an item in "Completed" is never also late.
+ * statuses supply what the columns lack, and the name and order. Where both know
+ * a key the COLUMN's category wins, as it does for every other number on this
+ * board, so an item in "Completed" is never also late. Both lists must arrive in
+ * workflow order, as the server sends them.
  */
 export function slippageStatuses(
   statuses: readonly StatusColumn[],

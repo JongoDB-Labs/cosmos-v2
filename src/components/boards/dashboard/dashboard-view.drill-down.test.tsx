@@ -2,7 +2,7 @@
 //
 // Sprint Health's drill-down opens the ticket, it does not leave the board.
 //
-// WHY THIS EXISTS: clicking a row in the Schedule Slippage drill-down (then "Overdue") was an <a href> to
+// WHY THIS EXISTS: clicking a row in the Schedule Slippage drill-down was an <a href> to
 // `/{org}/work-items?item=…`. Every other board — Table, Calendar, RAID — opens the
 // same editable sheet in place, so the one surface a lead reaches an overdue
 // ticket from was also the one that threw them off the page to edit it, and
