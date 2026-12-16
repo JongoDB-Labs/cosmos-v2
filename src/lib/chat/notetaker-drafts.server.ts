@@ -81,16 +81,30 @@ export async function draftLinkLines(args: {
 }
 
 /**
- * Removes every line that is exactly the server's link line, and the blank line
+ * A line as it reads on screen: no zero-width or control characters, every run
+ * of spaces (NBSP and other Unicode spaces too) as one space, trimmed. Markdown
+ * shows these the same, so a copy that differs only here is still a copy.
+ */
+function asRendered(line: string): string {
+  return line
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]|[\u0000-\u0008\u000B-\u001F\u007F]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Removes every line that reads as the server's link line, and the blank line
  * before it. Applied to the Note-taker's past messages before they go into a
  * later model prompt (the line holds the project key and the draft id), and to
- * the model's own text before it is posted (only the server writes this line).
+ * the model's own text before it is posted, so a line in this format in the
+ * Note-taker's post is always the server's.
  */
 export function stripDraftLinkLines(content: string): string {
   const lines = content.split("\n");
   const out: string[] = [];
   for (const line of lines) {
-    if (LINE_RE.test(line)) {
+    if (LINE_RE.test(asRendered(line))) {
       if (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
       continue;
     }

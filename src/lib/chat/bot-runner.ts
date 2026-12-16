@@ -243,7 +243,8 @@ export async function runChatBot(args: {
     const userTexts = args.bot === "notetaker" ? [] : [(args.prompt ?? "").trim()];
 
     // Two-stage tool gating. (1) Start from the bot's CANDIDATE set: the
-    // note-taker uses its explicit allow-list (read tools + create_work_item) —
+    // note-taker uses its explicit allow-list (read tools, create_work_item and
+    // draft_work_item_batch) —
     // a deny-by-name list still left update_work_item/log_*/send_email reachable
     // for a prompt-injected message — while the assistant/answerer start from the
     // full catalog. (2) Then clamp by the bot's `toolScope` ceiling so e.g. a
@@ -325,8 +326,8 @@ export async function runChatBot(args: {
         model,
         tools,
       });
-      // The model's text, without any line in the server's draft-line format
-      // (only the server writes that line), and with any open code fence closed
+      // The model's text, without any line that reads as the server's draft
+      // line (so the one below is the only such line), and with any open code fence closed
       // so the line below is not swallowed by it.
       const body = closeOpenFence(stripDraftLinkLines(result.text) || "(no response)");
       const lines = await draftLinkLines({

@@ -497,6 +497,15 @@ describe("runAgentLoop — item cap", () => {
     expect(errorOf(res.toolCalls[3].result)).toContain("is not available in this conversation");
   });
 
+  it("a run that ends at the tool-call limit after a create threw tells the user to check the board", async () => {
+    const { internalFailureRefusal } = await import("../egress/refusal");
+    runModelTurn.mockResolvedValue(turn([create("a")]));
+    executeTool.mockResolvedValue({ error: internalFailureRefusal("create_work_item") });
+    const res = await run({ maxIterations: 1 });
+    expect(res.text).toContain("check the board");
+    expect(res.text).not.toMatch(/nothing (was|in the draft was) created/i);
+  });
+
   it("a second run starts at 0", async () => {
     runModelTurn.mockResolvedValueOnce(turn([create("a"), create("b"), create("c")])).mockResolvedValueOnce(END);
     executeTool.mockResolvedValue(CREATED);
@@ -531,7 +540,17 @@ describe("toolLimitReply — refusals and uncertain creates", () => {
     // With a read applied too.
     const t2 = toolLimitReply([{ name: "list_projects", result: {} }, ...calls], creating);
     expect(t2).not.toMatch(/nothing in the draft was created/i);
-    expect(t2).toContain("check the board");
+    expect(t2).toContain("some items may have been created, so check the board");
+  });
+  it("an applied read plus a create that threw, no draft: says to check the board", async () => {
+    const { toolLimitReply } = await import("../agent-loop");
+    const { internalFailureRefusal } = await import("../egress/refusal");
+    const t = toolLimitReply(
+      [{ name: "list_projects", result: {} }, { name: "create_work_item", result: { error: internalFailureRefusal("create_work_item") } }],
+      new Set(["create_work_item"]),
+    );
+    expect(t).toMatch(/^I applied 1 action /);
+    expect(t).toContain("Some items may have been created; check the board before you add them again.");
   });
   it("nothing applied, a create that threw, no draft: says to check the board", async () => {
     const { toolLimitReply } = await import("../agent-loop");

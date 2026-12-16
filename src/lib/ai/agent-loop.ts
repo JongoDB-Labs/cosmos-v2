@@ -96,8 +96,8 @@ export function toolLimitReply(
   const draftNote = `I saved part of the plan as a draft (shown above) but reached the tool-call limit. ${uncertain ? checkBoard : "Nothing was created."} Open the draft to review it and add the rest there.`;
   if (applied > 0) {
     const text = `I applied ${applied} action${applied === 1 ? "" : "s"} (shown above) but reached the tool-call limit before I could wrap up. They were applied — tell me to continue and I'll pick up where I left off, or narrow the request.`;
-    if (!drafted) return text;
-    return `${text} I also saved part of the plan as a draft; ${uncertain ? checkBoard : "nothing in the draft was created."} Open the draft to review it and add the rest there.`;
+    if (!drafted) return uncertain ? `${text} ${checkBoard}` : text;
+    return `${text} I also saved part of the plan as a draft; ${uncertain ? "some items may have been created, so check the board before you add them again." : "nothing in the draft was created."} Open the draft to review it and add the rest there.`;
   }
   if (drafted) return draftNote;
   const couldNot = "I couldn't complete that within the tool-call budget — please narrow the request.";

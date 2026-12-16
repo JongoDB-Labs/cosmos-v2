@@ -285,4 +285,22 @@ describe("draftLinkLines: only this invoker's ASSISTANT draft on this channel an
     const lines = await draftLinkLines({ toolCalls, orgId, orgSlug, channelId, channelProjectId: projectId, invokerUserId: owner.userId });
     expect(lines).toEqual([lineFor(1, good.id, false)]);
   });
+
+  it("says \"more\" only when a create may have made an item", async () => {
+    const good = await prisma.workItemBatch.create({
+      data: {
+        orgId, projectId, createdById: owner.userId, source: "ASSISTANT", conversationId: channelId, status: "DRAFT",
+        rows: [{ tempId: "a1", title: "x", typeName: "Task" }],
+      },
+    });
+    const drafted = { name: "draft_work_item_batch", arguments: { projectId }, result: { batchId: good.id, revision: 1 } };
+    const lines = (create: { name: string; arguments: Record<string, unknown>; result: unknown }) =>
+      draftLinkLines({ toolCalls: [create, drafted], orgId, orgSlug, channelId, channelProjectId: projectId, invokerUserId: owner.userId });
+    const refused = { name: "create_work_item", arguments: {}, result: { error: "Limit reached: …" } };
+    const notCreated = { name: "create_work_item", arguments: {}, result: { created: false } };
+    const created = { name: "create_work_item", arguments: {}, result: { created: true } };
+    expect(await lines(refused)).toEqual([lineFor(1, good.id, false)]);
+    expect(await lines(notCreated)).toEqual([lineFor(1, good.id, false)]);
+    expect(await lines(created)).toEqual([lineFor(1, good.id, true)]);
+  });
 });
