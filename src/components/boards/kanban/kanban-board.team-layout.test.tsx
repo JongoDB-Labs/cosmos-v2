@@ -140,9 +140,13 @@ describe("KanbanBoard — Team layout team step", () => {
     expect(await screen.findByText("Alpha own item")).toBeTruthy();
     await waitFor(() => expect(screen.getByText("Alpha assignee item")).toBeTruthy());
     expect(screen.queryByText("Bravo own item")).toBeNull();
-    // Let the 200ms URL sync run: it must never drop `team=`.
-    await new Promise((r) => setTimeout(r, 300));
-    for (const [url] of h.replace.mock.calls) expect(String(url)).toContain("team=tB");
+    // A FilterBar change (search) runs the URL sync; it must keep `team=`.
+    fireEvent.change(screen.getByPlaceholderText("Search tickets..."), { target: { value: "item" } });
+    await waitFor(() => expect(h.replace).toHaveBeenCalled());
+    for (const [url] of h.replace.mock.calls) {
+      expect(String(url)).toContain("q=item");
+      expect(String(url)).toContain("team=tB");
+    }
   });
 
   it("hides the Team control and does not count the stored team in More filters", async () => {

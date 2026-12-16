@@ -518,12 +518,22 @@ export function BacklogView({
       if (!move) return;
 
       if (move.kind === "reorder") {
-        // Renumber the whole container, hidden rows included (other teams,
-        // done, filtered out), so a reorder in a narrowed view keeps hidden
-        // rows in place. Persist only ranks that changed.
         const list = containers[move.container].slice();
         const [moved] = list.splice(move.fromIndex, 1);
         list.splice(move.toIndex, 0, moved);
+        if (!eff.active) {
+          // Team layout off: unchanged behaviour. Renumber the visible rows
+          // only and persist them all.
+          const rank = new Map(list.map((id, idx) => [id, idx]));
+          qc.setQueryData<WorkItem[]>(itemsKey, (prev) =>
+            (prev ?? []).map((i) => (rank.has(i.id) ? { ...i, sortOrder: rank.get(i.id)! } : i)),
+          );
+          reorderMutation.mutate(list.map((id, idx) => ({ id, sortOrder: idx })));
+          return;
+        }
+        // Team layout on: renumber the whole container, hidden rows included
+        // (other teams, done, filtered out), so a reorder in a team view keeps
+        // hidden rows in place. Persist only ranks that changed.
         const containerInterval = move.container === BACKLOG_CONTAINER ? null : move.container;
         const full = items.filter((i) => (i.intervalId ?? null) === containerInterval).sort(byRank);
         const rank = rerankContainer(full.map((i) => i.id), list);
@@ -540,7 +550,7 @@ export function BacklogView({
         assignMutation.mutate({ id: move.itemId, intervalId: move.toIntervalId });
       }
     },
-    [containers, items, byRank, qc, itemsKey, reorderMutation, assignMutation],
+    [containers, eff.active, items, byRank, qc, itemsKey, reorderMutation, assignMutation],
   );
 
   const openDetail = useCallback((item: WorkItem) => {

@@ -201,11 +201,13 @@ function KanbanBoardInner({
   // Teams in this project, with their members — a team's work is derived from
   // who it is assigned to, so the roster is what makes the lane/filter possible.
   const [teams, setTeams] = useState<TeamLike[]>([]);
-  // Which board's items / teams last loaded successfully (null after a failed
-  // read). The Sprint board's team count waits for both (plan §13).
+  // Which board's items last loaded successfully (null after a failed read),
+  // and whose teams last loaded successfully (kept when a later refresh
+  // fails). The Sprint board's team count waits for both (plan §13).
   const [itemsLoadedFor, setItemsLoadedFor] = useState<string | null>(null);
   const [teamsLoadedFor, setTeamsLoadedFor] = useState<string | null>(null);
-  // Board identity whose last roster read failed (and has no roster yet).
+  // Board identity whose last roster read failed. Only matters while no roster
+  // is loaded for it: the team-step gate checks `teamsLoadedFor` first.
   const [teamsFailedFor, setTeamsFailedFor] = useState<string | null>(null);
   const [links, setLinks] = useState<{ sourceItemId: string; targetItemId: string; type: string }[]>([]);
   const [milestones, setMilestones] = useState<{ id: string; title: string; links?: { workItemId: string }[] | null }[]>([]);

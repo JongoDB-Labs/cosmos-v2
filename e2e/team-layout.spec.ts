@@ -86,9 +86,26 @@ async function flipTeamLayout(toggle: Locator, on: boolean) {
   }).toPass({ timeout: 30_000 });
 }
 const teamPicker = (page: Page) => page.getByRole("combobox", { name: "Team" });
+/**
+ * Pick a team in the header. Like `flipTeamLayout`: under a slow `next dev` a
+ * click can land before React hydrates the picker and is dropped (seen on CI:
+ * the option never appears). Click again only while the list is still closed.
+ */
 async function pickTeam(page: Page, name: string) {
-  await teamPicker(page).click();
-  await page.getByRole("option", { name, exact: true }).click();
+  const option = page.getByRole("option", { name, exact: true });
+  await expect(async () => {
+    if ((await teamPicker(page).getAttribute("aria-expanded")) !== "true") await teamPicker(page).click();
+    await expect(option).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await option.click();
+}
+/**
+ * On a Sprint board, wait for its own URL write: it adds the auto-picked sprint
+ * as `?interval=`, debounced. One still pending when a team is picked or a tab
+ * clicked replaces that move with the old board (seen on CI).
+ */
+async function sprintBoardSettled(page: Page, slug: string) {
+  await page.waitForURL(new RegExp(`${BASE}/boards/${slug}\\?interval=`), { timeout: 30_000 });
 }
 async function openMore(page: Page) {
   await nav(page).getByRole("button", { name: /^More/ }).click();
@@ -280,12 +297,12 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await pickTeam(bob, "Charlie");
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintShared}`);
   await sprintTab.click();
-  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintShared}`, { timeout: 30_000 });
+  await sprintBoardSettled(bob, slugs.sprintShared);
   await expect(bob.getByText(/No board for|No shared board/)).toHaveCount(0);
 
   // A from the Sprint page: the page moves to A's board.
   await pickTeam(bob, "Alpha");
-  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintA}`, { timeout: 30_000 });
+  await sprintBoardSettled(bob, slugs.sprintA);
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintA}`);
 
   // B on the Sprint page: the page moves to B's board. Bravo's save is awaited
@@ -294,7 +311,7 @@ test("Bob: the picker chooses which boards the slots open", async () => {
     (r) => r.url().endsWith("/tab-prefs") && r.request().method() === "PUT" && (r.request().postData() ?? "").includes(ids.B),
   );
   await pickTeam(bob, "Bravo");
-  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintB}`, { timeout: 30_000 });
+  await sprintBoardSettled(bob, slugs.sprintB);
   await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible();
 
   // Backlog with B: only A's board exists, so it shows with the fallback note.
