@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { KanbanBoard, type TeamCountReport } from "@/components/boards/kanban/kanban-board";
 import { useEffectiveTeam, useTeamLayout } from "@/components/projects/team-layout-context";
 import { Badge } from "@/components/ui/badge";
@@ -58,10 +58,10 @@ export function SprintBoard({
   const eff = useEffectiveTeam();
   // `?interval=` as the page opened, read once before the Kanban mounts (it
   // waits for intervals) and so before it writes its auto-picked sprint to the
-  // URL. Not `useSearchParams`, so the existing tests' navigation mocks hold.
-  const [urlIntervalId] = useState<string | null>(() =>
-    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("interval"),
-  );
+  // URL. From `useSearchParams`, not `window.location`: on an in-app move the
+  // browser URL still holds the previous page while this renders.
+  const searchParams = useSearchParams();
+  const [urlIntervalId] = useState<string | null>(() => searchParams?.get("interval") ?? null);
   const [teamReport, setTeamReport] = useState<TeamCountReport | null>(null);
   const handleTeamCount = useCallback((r: TeamCountReport) => {
     setTeamReport((prev) =>

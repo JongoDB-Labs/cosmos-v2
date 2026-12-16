@@ -22,6 +22,7 @@ if (!("ResizeObserver" in globalThis)) {
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/acme/projects/FSC/boards/b1",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 // The Kanban is a large tree with its own fetching; stand in for it and record

@@ -25,9 +25,13 @@ const h = vi.hoisted(() => ({
   on: false,
   eff: { active: false } as EffectiveTeam,
   report: null as null | ((c: TeamCountReport) => void),
+  search: "",
 }));
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/acme/projects/FSC/boards/b1" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/acme/projects/FSC/boards/b1",
+  useSearchParams: () => new URLSearchParams(h.search),
+}));
 vi.mock("@/components/boards/kanban/kanban-board", () => ({
   KanbanBoard: (props: { onTeamCount?: (c: TeamCountReport) => void }) => {
     h.report = props.onTeamCount ?? null;
@@ -75,6 +79,7 @@ beforeEach(() => {
   h.on = false;
   h.eff = { active: false };
   h.report = null;
+  h.search = "";
 });
 afterEach(() => {
   cleanup();
@@ -136,6 +141,20 @@ describe("SprintBoard — picker per PI follows the switch (§14)", () => {
     expect(await screen.findByRole("button", { name: "Next Program Increment" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sprint A" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Sprint B" })).toBeNull();
+  });
+
+  it("opens on the PI of the router's ?interval=, not the browser URL (an in-app move commits it later)", async () => {
+    h.on = true;
+    h.search = "interval=sb";
+    // The browser URL still holds the previous page, as during an in-app move.
+    window.history.replaceState(null, "", "/acme/projects/FSC/boards/old?interval=sa");
+    try {
+      renderWithPis();
+      expect(await screen.findByRole("button", { name: "Sprint B" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Sprint A" })).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("CONTROL: switch off: today's list, every PI at once", async () => {

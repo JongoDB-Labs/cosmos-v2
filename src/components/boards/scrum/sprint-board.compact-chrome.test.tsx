@@ -19,7 +19,10 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import { SprintBoard } from "./sprint-board";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/alpha/projects/ALPHA/boards/b1" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/alpha/projects/ALPHA/boards/b1",
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("@/components/boards/kanban/kanban-board", () => ({
   KanbanBoard: () => <div data-testid="kanban" />,
 }));
