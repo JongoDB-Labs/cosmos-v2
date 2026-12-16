@@ -15,6 +15,7 @@ import {
   linkItems,
   unlinkItems,
 } from "./executors/work-items";
+import { draftWorkItemBatch } from "./executors/work-item-batches";
 import { searchWorkItems, describeCql } from "./executors/cql";
 import { executePluginTool, pluginOwnerOf } from "./plugin-tools";
 import { badIdRefusal, internalFailureRefusal } from "./egress/refusal";
@@ -379,6 +380,8 @@ async function dispatchTool(
     // ── Phase 3b: cosmos-internal CRUD tools ───────────────────────────
     case "create_work_item":
       return createWorkItem(input, ctx);
+    case "draft_work_item_batch":
+      return draftWorkItemBatch(input, ctx);
     case "update_work_item":
       return updateWorkItem(input, ctx);
     case "list_transitions":
@@ -663,6 +666,7 @@ async function dispatchTool(
  */
 const ASSISTANT_AUDIT_ACTIONS: Record<string, { action: string; entity: string }> = {
   create_work_item: { action: "assistant.work_item.created", entity: "work_item" },
+  draft_work_item_batch: { action: "assistant.work_item_batch.drafted", entity: "work_item_batch" },
   update_work_item: { action: "assistant.work_item.updated", entity: "work_item" },
   transition_item: { action: "assistant.work_item.transitioned", entity: "work_item" },
   archive_work_item: { action: "assistant.work_item.archived", entity: "work_item" },
@@ -761,7 +765,7 @@ function pickEntityId(result: unknown): string | undefined {
       return (nested as Record<string, unknown>).id as string;
     }
   }
-  for (const key of ["messageId", "eventId", "workItemId", "expenseId", "noteId"]) {
+  for (const key of ["messageId", "eventId", "workItemId", "expenseId", "noteId", "batchId"]) {
     if (typeof r[key] === "string") return r[key] as string;
   }
   return undefined;

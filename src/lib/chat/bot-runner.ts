@@ -15,6 +15,7 @@ import { filterToolsByScope } from "@/lib/chat/tool-filter";
 import { isConfirmClass } from "@/lib/ai/confirm-class";
 import type { ChatBotToolScope } from "@prisma/client";
 import type { AuthContext } from "@/lib/rbac/check";
+import { DRAFT_TOOL } from "@/lib/assistant/artifacts";
 
 /**
  * In-channel AI bots — config-driven by the `chat_bots` table, run through v2's
@@ -259,7 +260,13 @@ export async function runChatBot(args: {
     // answers a preview (see ai/confirmation.ts), and a channel bot has no way
     // to show one and wait. The agent loop also withholds these tools from any
     // run without an assistant conversation; this says it where the list is cut.
-    const tools = filterToolsByScope(toolScope, candidate).filter((t) => !isConfirmClass(t));
+    //
+    // (4) No `draft_work_item_batch` for a channel bot: a draft belongs to one
+    // person's assistant conversation and shows as a card there, and a channel
+    // bot runs on the channel's id, shared by everyone in it, with no card.
+    const tools = filterToolsByScope(toolScope, candidate).filter(
+      (t) => !isConfirmClass(t) && t.name !== DRAFT_TOOL,
+    );
 
     // The bot's preferred model (its chat_bots row) wins over the request
     // default; a bare/unknown request model falls back to the configured default.

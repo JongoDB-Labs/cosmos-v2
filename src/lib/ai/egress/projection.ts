@@ -66,6 +66,10 @@ const NATIVE_EXPOSABLE_FIELDS: Record<string, readonly string[]> = {
   // listIntervals/createInterval return `id, number, status, intervalKind, startDate, endDate,
   // projectId, createdAt` (+ nested `_count` object, dropped). `name`/`goal`/`report` excluded.
   interval: ["id", "number", "status", "intervalKind", "startDate", "endDate", "projectId", "createdAt"],
+  // draft_work_item_batch returns `batchId, revision, rowCount, problemCount,
+  // card`. The id and the three numbers are structural; `card` holds the project
+  // key and row titles (content) and projects to `{}`.
+  work_item_batch: ["batchId", "revision", "rowCount", "problemCount"],
   // queryCrm returns full CrmContact rows. Structural scalars only; `name`/`value`/
   // `dealValue`/`contactInfo`/`notes`/`customFields` are PII/money/content → excluded.
   crm_contact: ["id", "stage", "ownerId", "createdAt", "updatedAt"],
@@ -314,6 +318,7 @@ const NATIVE_TOOL_ENTITY: Record<string, string> = {
   // values it lists are names, so a withheld result is withheld whole.
   search_work_items: "work_item",
   create_work_item: "work_item", update_work_item: "work_item", delete_work_item: "work_item",
+  draft_work_item_batch: "work_item_batch",
   // archive_work_item returns the same shape delete_work_item does
   // ({ id, ticketNumber, title, archived }), so it needs no new allowlisted
   // field — `title` is excluded by the same entry that already excludes it

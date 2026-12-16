@@ -13,6 +13,7 @@ import { escapeLike } from "@/lib/query/like";
 import {
   BATCH_MAX_OPEN_DRAFTS,
   BATCH_MAX_ROWS,
+  BATCH_MAX_STORED_BYTES,
   type BatchFinding,
   type BatchRowDraft,
 } from "@/lib/openapi/schemas/work-item-batch";
@@ -190,34 +191,72 @@ export async function saveBatch(
   return detail(ctx, await loadOwnBatch(prisma, ctx, key));
 }
 
+/** Why an append changed nothing. Cosmo answers each one in its own words. */
+export type AppendMiss = "not_found" | "closed" | "changed" | "clash" | "rows" | "size";
+
 /**
- * Add rows to the end of a draft (Cosmo drafts a plan over several calls).
- * The row cap is checked in the same conditional write as the revision, so two
- * appends at once can't together pass it.
+ * Add rows to the end of a draft Cosmo made in this conversation (it drafts a
+ * plan over several calls). Every rule is a condition of the one conditional
+ * write, so two appends at once can't together pass a cap, and a chunk can't
+ * reuse a `tempId` already stored. A batch that is not the caller's own
+ * assistant draft from this conversation is "not found", whatever its status.
+ * A miss is returned, not thrown, and never carries the batch.
  */
 export async function appendBatchRows(
   ctx: AuthContext,
   key: BatchKey,
-  body: { revision: number; rows: BatchRowDraft[] },
-): Promise<BatchDetail> {
+  body: { revision: number; rows: BatchRowDraft[]; conversationId: string },
+): Promise<{ batch: BatchDetail } | { miss: AppendMiss }> {
   await batchGate(ctx, key.projectId);
   if (body.rows.length > BATCH_MAX_ROWS) throw new ProblemError(400, "invalid_request", TOO_MANY_ROWS);
   const rows = normalizeRowsForSave(body.rows, await saveTypes(key.orgId, key.projectId, body.rows));
   const json = JSON.stringify(rows);
-  const count = await prisma.$executeRaw`
+  const tempIds = rows.map((r) => r.tempId);
+  // The result is built from the row this write returned, not a later read, so
+  // a save on the page right after can't put its rows in Cosmo's answer.
+  const updated = await prisma.$queryRaw<BatchRow[]>`
     UPDATE work_item_batches
     SET rows = rows || ${json}::jsonb, revision = revision + 1, updated_at = now()
     WHERE id = ${key.batchId}::uuid AND org_id = ${key.orgId}::uuid AND project_id = ${key.projectId}::uuid
-      AND created_by_id = ${ctx.userId}::uuid AND status = 'DRAFT' AND revision = ${body.revision}
-      AND jsonb_array_length(rows) + ${rows.length} <= ${BATCH_MAX_ROWS}`;
-  if (count === 0) {
-    const now = await loadOwnBatch(prisma, ctx, key);
-    if (now.status === "DRAFT" && now.revision === body.revision) {
-      throw new ProblemError(400, "invalid_request", TOO_MANY_ROWS);
-    }
-    return missed(ctx, key);
-  }
-  return detail(ctx, await loadOwnBatch(prisma, ctx, key));
+      AND created_by_id = ${ctx.userId}::uuid AND source = 'ASSISTANT' AND conversation_id = ${body.conversationId}::uuid
+      AND status = 'DRAFT' AND revision = ${body.revision}
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(rows) e WHERE e->>'tempId' = ANY(${tempIds}::text[]))
+      AND jsonb_array_length(rows) + ${rows.length} <= ${BATCH_MAX_ROWS}
+      AND octet_length((rows || ${json}::jsonb)::text) <= ${BATCH_MAX_STORED_BYTES}
+    RETURNING id, org_id AS "orgId", project_id AS "projectId", created_by_id AS "createdById",
+      source::text AS source, conversation_id AS "conversationId", status::text AS status, revision,
+      pi_interval_id AS "piIntervalId", rows, result, created_at AS "createdAt", updated_at AS "updatedAt",
+      committed_at AS "committedAt"`;
+  if (updated.length === 0) return { miss: await appendMiss(ctx, key, body.revision, body.conversationId, json, tempIds) };
+  return { batch: await detail(ctx, updated[0]) };
+}
+
+/** Which condition of the append's write failed, read with the same filters. */
+async function appendMiss(
+  ctx: AuthContext,
+  key: BatchKey,
+  revision: number,
+  conversationId: string,
+  json: string,
+  tempIds: string[],
+): Promise<AppendMiss> {
+  const [now] = await prisma.$queryRaw<{ status: string; revision: number; clash: boolean; overRows: boolean; overSize: boolean }[]>`
+    SELECT status::text AS status, revision,
+      EXISTS (SELECT 1 FROM jsonb_array_elements(rows) e WHERE e->>'tempId' = ANY(${tempIds}::text[])) AS clash,
+      jsonb_array_length(rows) + ${tempIds.length} > ${BATCH_MAX_ROWS} AS "overRows",
+      octet_length((rows || ${json}::jsonb)::text) > ${BATCH_MAX_STORED_BYTES} AS "overSize"
+    FROM work_item_batches
+    WHERE id = ${key.batchId}::uuid AND org_id = ${key.orgId}::uuid AND project_id = ${key.projectId}::uuid
+      AND created_by_id = ${ctx.userId}::uuid AND source = 'ASSISTANT' AND conversation_id = ${conversationId}::uuid`;
+  if (!now) return "not_found";
+  if (now.status !== "DRAFT") return "closed";
+  if (now.revision !== revision) return "changed";
+  if (now.clash) return "clash";
+  if (now.overRows) return "rows";
+  if (now.overSize) return "size";
+  // Every condition of the write passed here, so a check was added there
+  // without one here.
+  throw new Error("append missed for no known reason");
 }
 
 export async function discardBatch(ctx: AuthContext, key: BatchKey, revision: number): Promise<BatchSummary> {

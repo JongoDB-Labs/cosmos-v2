@@ -147,6 +147,9 @@ const VIA: Record<string, string> = {
   // Plans of many work items: the PI is held to the project on every save.
   createBatch: "src/lib/work-items/batch/drafts.server.ts",
   saveBatch: "src/lib/work-items/batch/drafts.server.ts",
+  // draft_work_item_batch: the batch must be the caller's own assistant draft
+  // from this conversation (owner, source and conversation in the write).
+  appendBatchRows: "src/lib/work-items/batch/drafts.server.ts",
 };
 
 const READ = "a read: it filters a query run within the caller's own visibility, and stores nothing";
@@ -181,6 +184,8 @@ const BATCH_ROW_FIELDS: Record<string, string> = {
 const INLINE: Record<string, Record<string, string>> = {
   [`${API}projects/[projectId]/work-item-batches/route.ts`]: BATCH_ROW_FIELDS,
   [`${API}projects/[projectId]/work-item-batches/[batchId]/route.ts`]: BATCH_ROW_FIELDS,
+  // draft_work_item_batch: the same draft rows, saved through createBatch and appendBatchRows.
+  "src/lib/ai/executors/work-item-batches.ts": BATCH_ROW_FIELDS,
   "src/app/api/admin/auth-providers/route.ts": { clientId: "an OAuth app's client id at the identity provider, not a row" },
   [`${API}agent-policy/route.ts`]: {
     allowedProjectIds: "an allowlist that only narrows what the assistant may touch: an id that isn't the org's own project matches nothing",

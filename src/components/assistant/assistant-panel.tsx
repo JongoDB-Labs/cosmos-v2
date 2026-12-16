@@ -21,7 +21,9 @@ import { decisionReceipt } from "@/lib/ai/confirmation-decision";
 import { ToolCallChip, labelForTool } from "./tool-call-chip";
 import {
   artifactsFromToolCalls,
+  draftArtifactsFromToolCalls,
   type ChatArtifact,
+  type DraftArtifact,
 } from "@/lib/assistant/artifacts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -1696,6 +1698,8 @@ function MessageBubble({
   // delete). Derived from the SAME toolCalls, so they render for both a live
   // stream and a reopened (persisted) conversation.
   const artifacts = artifactsFromToolCalls(toolCalls, { orgSlug });
+  // Draft plans Cosmo saved this turn: one card per draft, linking to its review page.
+  const drafts = draftArtifactsFromToolCalls(toolCalls, { orgSlug });
 
   return (
     <div className="flex items-start gap-2">
@@ -1712,6 +1716,13 @@ function MessageBubble({
           <div className="mb-2 flex flex-col gap-1.5">
             {artifacts.map((a) => (
               <ArtifactCard key={a.toolCallId} artifact={a} />
+            ))}
+          </div>
+        )}
+        {drafts.length > 0 && (
+          <div className="mb-2 flex flex-col gap-1.5">
+            {drafts.map((d) => (
+              <DraftCard key={d.toolCallId} draft={d} />
             ))}
           </div>
         )}
@@ -1737,6 +1748,40 @@ function MessageBubble({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+// =============================================================================
+// DraftCard — a plan Cosmo drafted. Nothing in it exists yet: the card says so
+// and links to the draft's page, where the user reviews it and clicks Create.
+// =============================================================================
+
+function DraftCard({ draft }: { draft: DraftArtifact }) {
+  const shown = draft.groups.reduce((n, g) => n + g.titles.length, 0);
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border bg-background px-2.5 py-2" data-testid="draft-card">
+      <span className="text-xs font-medium text-foreground">
+        Draft plan · {draft.rowCount} item{draft.rowCount === 1 ? "" : "s"} · created only when you click Create
+      </span>
+      {draft.groups.length > 0 && (
+        <ul className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          {draft.groups.map((g) => (
+            <li key={g.type} className="min-w-0">
+              <span className="font-medium text-foreground">{g.type}:</span>{" "}
+              <span className="break-words">{g.titles.join(", ")}</span>
+            </li>
+          ))}
+          {draft.rowCount > shown && <li>and {draft.rowCount - shown} more</li>}
+        </ul>
+      )}
+      <Link
+        href={draft.url}
+        className="group inline-flex w-fit items-center gap-1 text-xs font-medium text-primary no-underline hover:underline"
+      >
+        Review plan
+        <ArrowUpRight className="size-3.5 shrink-0" />
+      </Link>
     </div>
   );
 }

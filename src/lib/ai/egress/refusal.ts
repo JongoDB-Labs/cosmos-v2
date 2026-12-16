@@ -134,6 +134,18 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "text is required",
   "to, cc, bcc, subject and replyToMessageId must be plain text on one line",
   "to, subject, and body are required",
+  "A draft can hold at most 250 items. Start a second draft for the rest. Nothing was saved.",
+  "A tempId in these rows repeats, or is already in the draft. Use new tempIds. Nothing was saved.",
+  "Draft not found. Start a new draft without batchId. Nothing was saved.",
+  "Drafting a plan works only in the app, not with an API key. Nothing was saved.",
+  "Drafting a plan works only in the assistant panel. Nothing was saved.",
+  "That PI is not in this project. Nothing was saved.",
+  "That draft was already created or discarded. Start a new draft. Nothing was saved.",
+  "The draft would be too large (over 1.5 MB). Shorten the descriptions or start a second draft. Nothing was saved.",
+  "That revision is not the draft's current one. Use the revision from your latest result for this draft. If you did, the draft was changed on its page: ask the user to finish it there. Nothing was saved.",
+  "A row holds a character that can't be saved (a NUL or a broken Unicode character). Remove it and send the rows again. Nothing was saved.",
+  "Too many draft calls in a minute. Wait a minute, then try again. Nothing was saved.",
+  "You have 20 open drafts in this project. Ask the user to finish or discard one first. Nothing was saved.",
 ]);
 
 /** What the model reads for a schema rejection on a withheld result. */

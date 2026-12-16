@@ -16,6 +16,7 @@ import type { TenantClass } from "./egress";
 import { conservativeCeiling, effectiveCeiling, maxByRank, rankOf } from "@/lib/classification/effective";
 import type { ClassificationLevel } from "@prisma/client";
 import type { AuthContext } from "@/lib/rbac/check";
+import { DRAFT_TOOL } from "@/lib/assistant/artifacts";
 
 /** Native tools that send their arguments outside Cosmos. */
 const OUTSIDE_NATIVE_TOOLS: ReadonlySet<string> = new Set(["fetch_url", "fetch_found_url"]);
@@ -75,6 +76,25 @@ export const CLICK_NOT_DONE_REPLY = "Not done.";
 /** A refusal or failure, as the chip reads it (`{ error }`); anything else is done, a no-op included. */
 function isRefusal(result: unknown): boolean {
   return result !== null && typeof result === "object" && !Array.isArray(result) && typeof (result as { error?: unknown }).error === "string";
+}
+
+/**
+ * The reply when a run ends at the tool-call limit. A draft call applied
+ * nothing, so it is never counted as an applied action; when a draft was saved
+ * the reply says so, and that nothing was created. It never offers to continue
+ * the draft: the next turn's prompt is message text only, so the model would
+ * not have the draft's id and would start a second one.
+ */
+export function toolLimitReply(toolCalls: readonly { name: string; result: unknown }[]): string {
+  const applied = toolCalls.filter((c) => c.name !== DRAFT_TOOL).length;
+  const drafted = toolCalls.some((c) => c.name === DRAFT_TOOL && !isRefusal(c.result));
+  const draftNote = "I saved part of the plan as a draft (shown above) but reached the tool-call limit. Nothing was created. Open the draft to review it and add the rest there.";
+  if (applied > 0) {
+    const text = `I applied ${applied} action${applied === 1 ? "" : "s"} (shown above) but reached the tool-call limit before I could wrap up. They were applied — tell me to continue and I'll pick up where I left off, or narrow the request.`;
+    return drafted ? `${text} I also saved part of the plan as a draft; nothing in the draft was created. Open the draft to review it and add the rest there.` : text;
+  }
+  if (drafted) return draftNote;
+  return "I couldn't complete that within the tool-call budget — please narrow the request.";
 }
 
 export interface AgentLoopResult {
@@ -729,10 +749,7 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
   }
 
   if (!finalText) {
-    finalText =
-      toolCalls.length > 0
-        ? `I applied ${toolCalls.length} action${toolCalls.length === 1 ? "" : "s"} (shown above) but reached the tool-call limit before I could wrap up. They were applied — tell me to continue and I'll pick up where I left off, or narrow the request.`
-        : "I couldn't complete that within the tool-call budget — please narrow the request.";
+    finalText = toolLimitReply(toolCalls);
     turnTexts.push(finalText);
   }
   return { text: finalText, transcript: turnTexts.join("\n\n"), toolCalls };
