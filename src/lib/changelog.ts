@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "feature",
-        text: "With Team layout on, Backlog, Sprint, Planning, Review & Retro and most Dashboard panels show the picked team's work (Scope change, Carry-over, Sprint trend and the Program Increment views still show the whole project), the sprint picker shows one Program Increment at a time, and Backlog hides done and cancelled items until you ask for them. New items from the Sprint and Backlog boards start in the picked team, a team picked just before a reload or page close is still saved, and long team names no longer push the tabs off the header.",
+        text: "With Team layout on, Backlog, Sprint, Planning, Review & Retro and most Dashboard panels show the picked team's work (Commitment and scope change, Carryover and predictability, the sprint history and the Program Increment views still show the whole project), the sprint picker shows one Program Increment at a time, and Backlog hides done and cancelled items until you ask for them. New items from the Sprint and Backlog boards start in the picked team, a team picked just before a reload or page close is still saved, and long team names no longer push the tabs off the header.",
       },
     ],
   },
