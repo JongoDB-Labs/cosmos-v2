@@ -22,6 +22,7 @@ import { codeWithoutComments } from "../../../../../lib/arch/code-without-commen
 const DIR = "src/app/(dashboard)/[orgSlug]/projects/[projectKey]";
 const LAYOUT = `${DIR}/layout.tsx`;
 const TABS = `${DIR}/board-tabs.tsx`;
+const TEAM_TABS = `${DIR}/team-layout-tabs.tsx`;
 
 // Shared helper: six copies of this had diverged, and every one stripped
 // block comments BEFORE line comments, so a line comment containing a
@@ -32,6 +33,7 @@ const code = codeWithoutComments;
 
 const layout = code(readFileSync(LAYOUT, "utf8"));
 const tabs = code(readFileSync(TABS, "utf8"));
+const teamTabs = code(readFileSync(TEAM_TABS, "utf8"));
 
 /** className strings in a file, as whole-token lists. */
 function classLists(src: string): string[][] {
@@ -61,6 +63,18 @@ describe("project chrome is one band", () => {
       expect(c).not.toContain("border-b");
       expect(c).not.toContain("px-4");
       // What keeps the scroll inside the strip instead of shoving the actions out.
+      expect(c).toContain("min-w-0");
+      expect(c).toContain("flex-1");
+    }
+  });
+
+  it("the Team layout header (USMCPO-58) does not own a band either", () => {
+    // It renders in the same slot as the old strip when a project's switch is on.
+    const roots = classLists(teamTabs).filter((c) => c.includes("overflow-x-auto"));
+    expect(roots.length).toBeGreaterThan(0);
+    for (const c of roots) {
+      expect(c).not.toContain("border-b");
+      expect(c).not.toContain("px-4");
       expect(c).toContain("min-w-0");
       expect(c).toContain("flex-1");
     }

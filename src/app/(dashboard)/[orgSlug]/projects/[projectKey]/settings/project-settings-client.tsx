@@ -53,6 +53,10 @@ interface ProjectSettingsClientProps {
   teamScopedAccess: boolean;
   /** This project's own closing-rule choice; null follows the organization. */
   closingRule: boolean | null;
+  /** Whether the project uses Team layout (USMCPO-58). */
+  teamLayout?: boolean;
+  /** Whether this person may turn Team layout on or off (a manager of this project or an org admin). */
+  canManageTeamLayout?: boolean;
 }
 
 // Every board VIEW type, derived from the one registry so this list cannot
@@ -80,6 +84,8 @@ export function ProjectSettingsClient({
   hiddenBoardIds,
   teamScopedAccess,
   closingRule,
+  teamLayout = false,
+  canManageTeamLayout = false,
 }: ProjectSettingsClientProps) {
   const router = useRouter();
   const { can } = usePermissions();
@@ -98,6 +104,8 @@ export function ProjectSettingsClient({
   const [savingBoards, setSavingBoards] = useState(false);
   const [teamScoped, setTeamScoped] = useState(teamScopedAccess);
   const [savingScope, setSavingScope] = useState(false);
+  const [teamLayoutOn, setTeamLayoutOn] = useState(teamLayout);
+  const [savingTeamLayout, setSavingTeamLayout] = useState(false);
   const [savingTypes, setSavingTypes] = useState(false);
   const [krType, setKrType] = useState<string | null>(krLinkTypeId);
   const [objType, setObjType] = useState<string | null>(objectiveLinkTypeId);
@@ -292,6 +300,31 @@ export function ProjectSettingsClient({
       toast.error(err instanceof Error ? err.message : "Failed to update project visibility");
     } finally {
       setSavingScope(false);
+    }
+  }
+
+  /**
+   * Team layout: seven fixed tabs and a team picker. Only a project manager or
+   * org admin may change it (the project PUT refuses anyone else with a 403).
+   */
+  async function toggleTeamLayout(on: boolean) {
+    const prev = teamLayoutOn;
+    setTeamLayoutOn(on); // optimistic
+    setSavingTeamLayout(true);
+    try {
+      const res = await fetch(`/api/v1/orgs/${orgId}/projects/${projectId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ settings: { teamLayout: on } }),
+      });
+      if (!res.ok) throw await fetchErrorOf(res);
+      toast.success(on ? "Team layout on" : "Team layout off");
+      router.refresh();
+    } catch (err) {
+      setTeamLayoutOn(prev); // rollback
+      notifyError(err, "Couldn't change Team layout");
+    } finally {
+      setSavingTeamLayout(false);
     }
   }
 
@@ -513,6 +546,38 @@ export function ProjectSettingsClient({
           />
         </div>
       </div>
+
+      {/* Layout — Team layout (USMCPO-58). Only for those who may change it. */}
+      {canManageTeamLayout && (
+        <div className="rounded-lg border">
+          <div className="flex items-start justify-between border-b px-4 py-3">
+            <div>
+              <h3 className="text-sm font-semibold">Layout</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                How this project&apos;s tabs are arranged for everyone.
+              </p>
+            </div>
+            {savingTeamLayout ? (
+              <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+            ) : null}
+          </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium">Team layout</div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Show this project as seven fixed tabs with a team picker. Off keeps
+                today&apos;s tabs. Only project managers and org admins can change this.
+              </p>
+            </div>
+            <ToggleSwitch
+              checked={teamLayoutOn}
+              disabled={savingTeamLayout}
+              onCheckedChange={toggleTeamLayout}
+              aria-label="Use Team layout"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Default boards — which of this project's boards everyone sees. */}
       <div className="rounded-lg border">

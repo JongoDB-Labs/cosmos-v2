@@ -15,6 +15,7 @@ import { BacklogView } from "@/components/boards/backlog/backlog-view";
 import { RaidView } from "@/components/boards/raid/raid-view";
 import { OkrBoard } from "@/components/okrs/okr-board";
 import { CeremonyBoard } from "@/components/boards/ceremony/ceremony-board";
+import { LayoutBoardProvider } from "@/components/projects/team-layout-context";
 
 export interface BoardViewProps {
   orgId: string;
@@ -103,5 +104,11 @@ interface BoardRendererProps extends BoardViewProps {
 }
 
 export function BoardRenderer({ boardType, ...viewProps }: BoardRendererProps) {
-  return <>{BOARD_VIEWS[boardType](viewProps)}</>;
+  // Tells the views which board they render, for the Team layout team step
+  // (`useEffectiveTeam`). Inert while a project's Team layout is off.
+  return (
+    <LayoutBoardProvider boardType={boardType} boardTeamId={viewProps.boardTeamId ?? null}>
+      {BOARD_VIEWS[boardType](viewProps)}
+    </LayoutBoardProvider>
+  );
 }
