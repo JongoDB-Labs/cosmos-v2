@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.580.0",
+    date: "2026-12-16",
+    title: "Team layout for projects",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Projects can now use a Team layout: seven fixed tabs and a team picker that chooses each team's boards. A project manager turns it on in project settings. It is off for every project until then.",
+      },
+    ],
+  },
+  {
     version: "2.579.0",
     date: "2026-12-15",
     title: "Cosmo drafts plans",
