@@ -39,8 +39,9 @@ import { updateWorkItems } from "@/lib/work-items/write.server";
 import { GET as getItems } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/work-items/route";
 import { GET as getIntervals } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/intervals/route";
 import { GET as getBoards } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/boards/route";
+import { GET as getStatuses } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/statuses/route";
 import { GET as getMembers } from "@/app/api/v1/orgs/[orgId]/members/route";
-import { projectStatusColumns } from "@/lib/boards/project-statuses";
+import { projectStatusColumns, type StatusColumn } from "@/lib/boards/project-statuses";
 import { deriveBoardWidgetData } from "../dashboard-derive";
 import { WidgetGrid } from "../widget-grid";
 import { IMPLEMENTED_WIDGET_TYPES } from "./board-widgets";
@@ -92,6 +93,7 @@ async function projectData(projectId: string) {
     items: await call(getItems as never, `${base}/work-items`, p),
     intervals: await call(getIntervals as never, `${base}/intervals`, p),
     boards: await call(getBoards as never, `${base}/boards`, p),
+    statuses: await call(getStatuses as never, `${base}/statuses?archived=true`, p),
   };
 }
 
@@ -144,12 +146,14 @@ beforeAll(async () => {
   expect(p1.items.status).toBe(200);
   expect(p1.intervals.status).toBe(200);
   expect(p1.boards.status).toBe(200);
+  expect(p1.statuses.status).toBe(200);
   const members = await call(getMembers as never, `/api/v1/orgs/${A}/members`, { orgId: A });
   expect(members.status).toBe(200);
   const columns = projectStatusColumns(unwrap<Array<{ columns?: BoardColumn[] }>>(p1.boards.body) as never) as BoardColumn[];
   data = deriveBoardWidgetData({
     items: unwrap<WorkItem[]>(p1.items.body),
     columns,
+    statuses: unwrap<StatusColumn[]>(p1.statuses.body),
     members: unwrap<OrgMember[]>(members.body),
     intervals: unwrap<Interval[]>(p1.intervals.body),
     projectKey: w.P1.key,

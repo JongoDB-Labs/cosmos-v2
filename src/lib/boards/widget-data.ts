@@ -125,7 +125,7 @@ export const WIDGET_METRICS = [
   { key: "total", label: "Total items" },
   { key: "completed", label: "Completed" },
   { key: "inProgress", label: "In progress" },
-  { key: "overdue", label: "Overdue" },
+  { key: "overdue", label: "Schedule Slippage" },
 ] as const;
 
 export type WidgetMetricKey = (typeof WIDGET_METRICS)[number]["key"];
@@ -254,7 +254,7 @@ export function widgetConfigText(
 export const WIDGET_RATIOS = [
   { key: "completed", label: "Completed" },
   { key: "inProgress", label: "In progress" },
-  { key: "overdue", label: "Overdue" },
+  { key: "overdue", label: "Schedule Slippage" },
 ] as const;
 
 export type WidgetRatioKey = (typeof WIDGET_RATIOS)[number]["key"];

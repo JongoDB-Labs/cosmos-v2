@@ -297,6 +297,24 @@ describe("what each implemented widget draws", () => {
       .forEach((el) => expect(el).toHaveTextContent("1"));
   });
 
+  it("counter and KPI on the slippage metric carry its label, unless given their own", () => {
+    renderGrid([
+      widget({ id: "s1", type: "counter", config: { metric: "overdue" } }),
+      widget({ id: "s2", type: "kpi-card", config: { metric: "overdue" } }),
+      widget({ id: "s3", type: "counter", config: { metric: "overdue", label: "Late work" } }),
+    ]);
+    expect(tile("s1")).toHaveTextContent("Schedule Slippage");
+    expect(tile("s2")).toHaveTextContent("Schedule Slippage");
+    expect(tile("s3")).toHaveTextContent("Late work");
+    expect(tile("s3")).not.toHaveTextContent("Schedule Slippage");
+  });
+
+  it("gauge on the slippage metric reads as a sentence and keeps the label for screen readers", () => {
+    renderGrid([widget({ id: "sg", type: "gauge", config: { metric: "overdue" }, layout: { x: 0, y: 0, w: 8, h: 8 } })]);
+    expect(within(tile("sg")).getByText("1 of 7 past due")).toBeTruthy();
+    expect(within(tile("sg")).getByRole("img", { name: "Schedule Slippage: 14% (1 of 7)" })).toBeTruthy();
+  });
+
   it("counter defaults to the total rather than blanking on a bad metric name", () => {
     renderGrid([
       widget({ id: "c2", type: "counter", config: { metric: "nonsense" } }),

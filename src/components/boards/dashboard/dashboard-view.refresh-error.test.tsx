@@ -57,6 +57,7 @@ describeRefreshError({
   reads: {
     board: (u) => u.endsWith("/boards/b1"),
     items: (u) => u.endsWith("/work-items"),
+    statuses: (u) => u.includes("/statuses"),
   },
   respond: (u) => {
     if (u.endsWith("/boards/b1")) return BOARD;
