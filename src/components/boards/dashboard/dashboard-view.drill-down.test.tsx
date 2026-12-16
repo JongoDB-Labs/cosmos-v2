@@ -2,7 +2,7 @@
 //
 // Sprint Health's drill-down opens the ticket, it does not leave the board.
 //
-// WHY THIS EXISTS: clicking a row in the Overdue drill-down was an <a href> to
+// WHY THIS EXISTS: clicking a row in the Schedule Slippage drill-down (then "Overdue") was an <a href> to
 // `/{org}/work-items?item=…`. Every other board — Table, Calendar, RAID — opens the
 // same editable sheet in place, so the one surface a lead reaches an overdue
 // ticket from was also the one that threw them off the page to edit it, and
@@ -37,6 +37,7 @@ vi.mock("@/components/work-items/card-detail-sheet", () => ({
 }));
 
 import { DashboardView } from "./dashboard-view";
+import { addDays, localDayKey } from "./widgets/widget-parts";
 
 const BOARD = {
   id: "b1",
@@ -47,7 +48,8 @@ const BOARD = {
   ],
 };
 
-const YESTERDAY = new Date(Date.now() - 86_400_000).toISOString();
+// A due date is a calendar day at midnight UTC; late means before the reader's own day.
+const YESTERDAY = `${addDays(localDayKey(new Date()), -1)}T00:00:00.000Z`;
 
 const mkItem = (over: Record<string, unknown>) => ({
   id: String(over.id),
@@ -109,18 +111,18 @@ function renderBoard() {
   );
 }
 
-async function openOverdueDrill() {
+async function openSlippageDrill() {
   renderBoard();
   await waitFor(() =>
-    screen.getAllByTestId("metric-overdue").forEach((m) => expect(m).toHaveTextContent("1")),
+    screen.getAllByTestId("metric-schedule-slippage").forEach((m) => expect(m).toHaveTextContent("1")),
   );
-  fireEvent.click(screen.getAllByRole("button", { name: /Overdue/i })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: /Schedule Slippage/ })[0]);
   return screen.findByRole("button", { name: /ACME-1/ });
 }
 
-describe("Sprint Health — clicking a ticket in the overdue drill-down", () => {
+describe("Sprint Health — clicking a ticket in the slippage drill-down", () => {
   it("opens the editable ticket sheet instead of navigating to Issues", async () => {
-    const row = await openOverdueDrill();
+    const row = await openSlippageDrill();
 
     // The defect in its exact shape: a link off the board.
     expect(row.closest("a")).toBeNull();
@@ -138,7 +140,7 @@ describe("Sprint Health — clicking a ticket in the overdue drill-down", () => 
   });
 
   it("closes the drill-down list so the ticket is what has focus", async () => {
-    const row = await openOverdueDrill();
+    const row = await openSlippageDrill();
     fireEvent.click(row);
 
     await waitFor(() => expect(screen.getByTestId("detail-sheet")).toBeInTheDocument());

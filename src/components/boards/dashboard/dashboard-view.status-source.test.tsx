@@ -120,7 +120,7 @@ describe("Sprint Health — categories on a board that owns no columns", () => {
   it("labels the drill-down rows with the ticket's real status", async () => {
     // The row used to read "todo" for every ticket, because an unmatched
     // columnKey falls back to TODO. That is the same drill-down a lead opens
-    // from the Overdue card.
+    // from the Schedule Slippage card.
     renderBoard();
 
     await waitFor(() => expect(screen.getAllByTestId("metric-completed").length).toBeGreaterThan(0));

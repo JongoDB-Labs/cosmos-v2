@@ -2,7 +2,7 @@
 
 import { useBoardQuery } from "@/components/boards/shared/use-board-query";
 import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { LoadError } from "@/components/ui/load-error";
 import { loadErrorMessage } from "@/lib/query/load-state";
@@ -41,7 +41,7 @@ import type { IntervalChange } from "@/lib/dashboard/scope-change";
 import type { WorkItemLinkLike, ObjectiveLike } from "@/lib/dashboard/impediments";
 import { FilterBar, emptyFilters, type BoardFilters } from "@/components/boards/shared/filter-bar";
 import { BoardItemDetailSheet } from "@/components/work-items/board-item-detail-sheet";
-import { projectStatusColumns } from "@/lib/boards/project-statuses";
+import { projectStatusColumns, type StatusColumn } from "@/lib/boards/project-statuses";
 import { teamsByUser, type TeamLike } from "@/lib/teams/item-teams";
 import { matchesFilters } from "@/lib/work-items/board-filters";
 import { cn } from "@/lib/utils";
@@ -53,12 +53,16 @@ import {
   categoryMapOf,
   dashboardMetrics,
   deriveBoardWidgetData,
+  groupSlipped,
   memberNamesOf,
   prioritySeries,
+  slippageStatuses,
+  slippedItems,
   statusSeries,
 } from "./dashboard-derive";
 import {
   readBuilderWidgets,
+  widgetMetricLabel,
   EMPTY_WIDGET_DATA,
   type BoardWidgetData,
 } from "@/lib/boards/widget-data";
@@ -67,6 +71,18 @@ import type { PersonalLayoutResponse } from "@/lib/boards/personal-layout";
 
 import "react-grid-layout/css/styles.css";
 import { intervalChildrenById } from "@/lib/intervals/interval-tree";
+
+const SLIPPAGE_LABEL = widgetMetricLabel("overdue");
+
+/** Stable while loading, so memos keyed on the list do not re-run every render. */
+const NO_STATUSES: StatusColumn[] = [];
+
+/**
+ * The list a clicked card or chart opens. Most hold the rows as they were at
+ * the click; slippage holds none and reads the board's live ones, so the list
+ * and the card it was opened from always show the same number.
+ */
+type Drill = { kind: "rows"; title: string; rows: WorkItem[] } | { kind: "slippage" };
 
 interface DashboardViewProps {
   orgId: string;
@@ -152,8 +168,9 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const intervalsKey = useOrgQueryKey("intervals", projectId);
   const boardsKey = useOrgQueryKey("boards", projectId);
   const teamsKey = useOrgQueryKey("project-teams", projectId);
+  const statusesKey = useOrgQueryKey("statuses", projectId, "archived");
 
-  const [boardQ, itemsQ, membersQ, intervalsQ, changesQ, linksQ, objectivesQ, boardsQ, teamsQ] =
+  const [boardQ, itemsQ, membersQ, intervalsQ, changesQ, linksQ, objectivesQ, boardsQ, teamsQ, statusesQ] =
     useQueries({
     queries: [
       {
@@ -206,6 +223,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         queryKey: teamsKey,
         queryFn: () => jsonFetch<TeamLike[]>(`${basePath}/teams`),
       },
+      {
+        // Archived ones too: an item keeps its status when the status is
+        // archived, and Schedule Slippage needs that status's category.
+        queryKey: statusesKey,
+        queryFn: () => jsonFetch<StatusColumn[]>(`${basePath}/statuses?archived=true`),
+      },
     ],
     });
 
@@ -234,18 +257,39 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const items: WorkItem[] = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
   const members: OrgMember[] = useMemo(() => membersQ.data ?? [], [membersQ.data]);
   const intervals: Interval[] = useMemo(() => intervalsQ.data ?? [], [intervalsQ.data]);
+  const statuses = statusesQ.data ?? NO_STATUSES;
+  const slippageLookup = useMemo(() => slippageStatuses(statuses, columns), [statuses, columns]);
+
+  // A status can be newer than the cached list: the first cancel in a project
+  // creates one. Until the list is read again that item has no category and
+  // would count as late, so an unknown key asks for a fresh list. Once per key,
+  // or a key the server does not know either would refetch forever.
+  const askedFor = useRef(new Set<string>());
+  const { isFetching: statusesFetching, refetch: refetchStatuses } = statusesQ;
+  useEffect(() => {
+    if (statusesFetching) return;
+    const missing = items
+      .filter((i) => !slippageLookup.has(i.columnKey))
+      .map((i) => `${projectId}:${i.columnKey}`)
+      .filter((k) => !askedFor.current.has(k));
+    if (missing.length === 0) return;
+    missing.forEach((k) => askedFor.current.add(k));
+    void refetchStatuses();
+  }, [items, slippageLookup, projectId, statusesFetching, refetchStatuses]);
 
   const loading =
     boardQ.isLoading ||
     itemsQ.isLoading ||
     membersQ.isLoading ||
-    intervalsQ.isLoading;
+    intervalsQ.isLoading ||
+    statusesQ.isLoading;
 
   // Fatal vs stale: a failed background refresh keeps the loaded board
   // (lib/query/load-state.ts).
   const load = useLoadState([
     { queryKey: boardKey, query: boardQ, notFoundIsAccess: true },
     { queryKey: itemsKey, query: itemsQ, notFoundIsAccess: true },
+    { queryKey: statusesKey, query: statusesQ, notFoundIsAccess: true },
   ]);
   useRefreshFailedNotice(load.refreshFailed, load.noticeKey);
 
@@ -279,8 +323,15 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const memberMap = useMemo(() => memberNamesOf(members), [members]);
 
   const metrics = useMemo(
-    () => dashboardMetrics(filteredItems, columnCategoryMap, new Date()),
-    [filteredItems, columnCategoryMap],
+    () => dashboardMetrics(filteredItems, columnCategoryMap, slippageLookup, new Date()),
+    [filteredItems, columnCategoryMap, slippageLookup],
+  );
+
+  // The card shows this array's length and its list shows these rows, so the
+  // two cannot disagree.
+  const slipped = useMemo(
+    () => slippedItems(filteredItems, slippageLookup, new Date()),
+    [filteredItems, slippageLookup],
   );
 
   const statusData = useMemo(
@@ -298,10 +349,10 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // the Issues page afterwards. Every other board opens the ticket in place, so
   // this does too: same sheet, same editing, and a save lands in the very
   // `work-items` cache entry this board's numbers are computed from.
-  const [drill, setDrill] = useState<{ title: string; rows: WorkItem[] } | null>(null);
+  const [drill, setDrill] = useState<Drill | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const openDrill = (title: string, filter: (i: WorkItem) => boolean) =>
-    setDrill({ title, rows: filteredItems.filter(filter) });
+    setDrill({ kind: "rows", title, rows: filteredItems.filter(filter) });
   const catOf = (i: WorkItem) => columnCategoryMap.get(i.columnKey) ?? "TODO";
 
   // Workload data (shares `assigneeLabel` with the drill-down below so the bar
@@ -377,12 +428,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     return deriveBoardWidgetData({
       items: filteredItems,
       columns,
+      statuses,
       members,
       intervals,
       projectKey,
       now: new Date(),
     });
-  }, [activeWidgets, filteredItems, columns, members, intervals, projectKey]);
+  }, [activeWidgets, filteredItems, columns, statuses, members, intervals, projectKey]);
 
   // Wait for the personal layout too, or a person with one would watch the
   // shared layout paint and then be swapped out from under them.
@@ -432,17 +484,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             onClick={() => openDrill("In Progress", (i) => catOf(i) === "IN_PROGRESS")}
           />
           <MetricCard
-            label="Overdue"
-            value={metrics.overdue}
+            label={SLIPPAGE_LABEL}
+            value={slipped.length}
             color="text-red-500"
-            trend={metrics.overdue > 0 ? "down" : "flat"}
-            trendValue={metrics.overdue > 0 ? "Action needed" : "On track"}
-            onClick={() =>
-              openDrill(
-                "Overdue",
-                (i) => !!i.dueDate && !i.completedAt && new Date(i.dueDate) < new Date(),
-              )
-            }
+            trend={slipped.length > 0 ? "down" : "flat"}
+            trendValue={slipped.length > 0 ? "Action needed" : "On track"}
+            onClick={() => setDrill({ kind: "slippage" })}
           />
         </div>
       ),
@@ -516,6 +563,23 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       body: <WorkTypeMixPanel items={deliveryItems} bare />,
     },
   ];
+
+  const drillRows = drill?.kind === "slippage" ? slipped : (drill?.rows ?? []);
+  const drillTitle = drill?.kind === "slippage" ? SLIPPAGE_LABEL : drill?.title;
+  const drillRow = (i: WorkItem, status: string) => (
+    <DrillRow
+      key={i.id}
+      item={i}
+      projectKey={projectKey}
+      status={status}
+      onOpen={() => {
+        // The list dialog closes first: two stacked modals fight over
+        // the focus trap, and the sheet is what the user asked for.
+        setDrill(null);
+        setDetailId(i.id);
+      }}
+    />
+  );
 
   const HEALTH_VIEWS = [
     { key: "current" as const, label: "Current sprint" },
@@ -736,34 +800,26 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              {drill?.title} · {drill?.rows.length ?? 0} item{drill?.rows.length === 1 ? "" : "s"}
+              {drillTitle} · {drillRows.length} item{drillRows.length === 1 ? "" : "s"}
             </DialogTitle>
           </DialogHeader>
           <div className="max-h-96 divide-y overflow-y-auto rounded-md border">
-            {drill && drill.rows.length === 0 ? (
+            {drill && drillRows.length === 0 ? (
               <p className="p-6 text-center text-sm text-muted-foreground">No matching items.</p>
-            ) : (
-              drill?.rows.map((i) => (
-                <button
-                  key={i.id}
-                  type="button"
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50"
-                  onClick={() => {
-                    // The list dialog closes first: two stacked modals fight over
-                    // the focus trap, and the sheet is what the user asked for.
-                    setDrill(null);
-                    setDetailId(i.id);
-                  }}
-                >
-                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                    {projectKey}-{i.ticketNumber}
-                  </span>
-                  <span className="flex-1 truncate">{i.title}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {(columnCategoryMap.get(i.columnKey) ?? "TODO").replace("_", " ").toLowerCase()}
-                  </span>
-                </button>
+            ) : drill?.kind === "slippage" ? (
+              groupSlipped(slipped, slippageLookup).map((g) => (
+                <section key={g.key ?? "other:"} className="divide-y">
+                  <h3 className="sticky top-0 bg-muted px-3 py-1.5 text-xs font-medium">
+                    {g.name} · {g.rows.length}
+                  </h3>
+                  {g.rows.map((i) => {
+                    const category = slippageLookup.get(i.columnKey)?.category;
+                    return drillRow(i, category ? categoryText(category) : i.columnKey);
+                  })}
+                </section>
               ))
+            ) : (
+              drillRows.map((i) => drillRow(i, categoryText(catOf(i))))
             )}
           </div>
         </DialogContent>
@@ -779,6 +835,38 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       />
     </>
   );
+}
+
+/** One ticket in a drill-down list. */
+function DrillRow({
+  item,
+  projectKey,
+  status,
+  onOpen,
+}: {
+  item: WorkItem;
+  projectKey: string;
+  status: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-muted/50"
+      onClick={onOpen}
+    >
+      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+        {projectKey}-{item.ticketNumber}
+      </span>
+      <span className="flex-1 truncate">{item.title}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{status}</span>
+    </button>
+  );
+}
+
+/** `IN_PROGRESS` → `in progress`. */
+function categoryText(category: string): string {
+  return category.replace("_", " ").toLowerCase();
 }
 
 function DashboardSkeleton() {

@@ -112,7 +112,7 @@ export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
     icon: "Gauge",
     defaultW: 3,
     defaultH: 3,
-    description: "A dial showing what share of the board's work is done, in progress or overdue.",
+    description: "A dial showing what share of the board's work is done, in progress or past due.",
   },
 
   // ── Time (4 generics) ───────────────────────────────────────────────────────

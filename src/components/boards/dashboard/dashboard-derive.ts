@@ -17,6 +17,8 @@ import { defaultCeremonyInterval } from "@/lib/intervals/ceremony-intervals";
 import { isProgramIncrement } from "@/lib/intervals/pi-lifecycle";
 import { sprintTrend } from "@/lib/intervals/sprint-trend";
 import { workTypeMix } from "@/lib/dashboard/delivery-metrics";
+import type { StatusColumn } from "@/lib/boards/project-statuses";
+import { isWorkItemResolved } from "@/lib/work-items/done-state";
 import type {
   BoardWidgetData,
   WidgetIntervalSpan,
@@ -27,6 +29,7 @@ import type {
 } from "@/lib/boards/widget-data";
 import { assigneeLabel, workloadBuckets } from "./workload";
 import { toDeliveryItems } from "./delivery-panels";
+import { dayKey, localDayKey } from "./widgets/widget-parts";
 
 export const CATEGORY_COLORS: Record<string, string> = {
   TODO: "#6b7280",
@@ -54,22 +57,127 @@ export function memberNamesOf(members: OrgMember[]): Map<string, string> {
   );
 }
 
+// ── Schedule Slippage ────────────────────────────────────────────────────────
+
+/** What the slippage rule and its list need to know about one status. */
+export interface SlippageStatus {
+  key: string;
+  name: string;
+  category?: string;
+  /** Position in the workflow. */
+  order: number;
+}
+
+/**
+ * Status key → name, category and place in the workflow, for EVERY status an
+ * item can be in.
+ *
+ * The board's columns alone are not enough: deleting a column keeps its status
+ * and the items in it, and those items would have no category. The project's
+ * statuses supply what the columns lack, and the order. Where both know a key
+ * the COLUMN's category wins, as it does for every other number on this board,
+ * so an item in "Completed" is never also late.
+ */
+export function slippageStatuses(
+  statuses: readonly StatusColumn[],
+  columns: readonly StatusColumn[],
+): Map<string, SlippageStatus> {
+  const lookup = new Map<string, SlippageStatus>();
+  for (const s of [...statuses, ...columns]) {
+    const known = lookup.get(s.key);
+    if (known) known.category = s.category ?? known.category;
+    else {
+      lookup.set(s.key, {
+        key: s.key,
+        name: s.name,
+        category: s.category,
+        order: lookup.size,
+      });
+    }
+  }
+  return lookup;
+}
+
+/**
+ * The items behind "Schedule Slippage": past their due day and still open.
+ *
+ * Days, not instants: a due date is a calendar day, so an item is late from the
+ * reader's NEXT day on. Done and cancelled work is never late, whether or not
+ * anyone recorded a finish date.
+ */
+export function slippedItems(
+  items: WorkItem[],
+  lookup: ReadonlyMap<string, SlippageStatus>,
+  now: Date,
+): WorkItem[] {
+  const today = localDayKey(now);
+  return items.filter((i) => {
+    if (!i.dueDate || Number.isNaN(Date.parse(i.dueDate))) return false;
+    if (dayKey(i.dueDate) >= today) return false;
+    const status = lookup.get(i.columnKey);
+    return !isWorkItemResolved(i, status ? [status] : []);
+  });
+}
+
+export interface SlippageGroup {
+  /** The status key, or null for the group of items whose status is unknown. */
+  key: string | null;
+  name: string;
+  rows: WorkItem[];
+}
+
+/**
+ * Slipped items by status, in workflow order, the longest overdue first in
+ * each. Items in a status nothing describes go last, under "Other", so the
+ * groups always add up to the card.
+ */
+export function groupSlipped(
+  rows: WorkItem[],
+  lookup: ReadonlyMap<string, SlippageStatus>,
+): SlippageGroup[] {
+  const byKey = new Map<string | null, WorkItem[]>();
+  for (const row of rows) {
+    const key = lookup.has(row.columnKey) ? row.columnKey : null;
+    const group = byKey.get(key);
+    if (group) group.push(row);
+    else byKey.set(key, [row]);
+  }
+  const orderOf = (key: string | null) =>
+    key === null ? Infinity : lookup.get(key)!.order;
+  return [...byKey]
+    .sort(([a], [b]) => orderOf(a) - orderOf(b))
+    .map(([key, group]) => ({
+      key,
+      name: key === null ? "Other" : lookup.get(key)!.name,
+      rows: group.sort(
+        (a, b) =>
+          dayKey(a.dueDate!).localeCompare(dayKey(b.dueDate!)) ||
+          a.ticketNumber - b.ticketNumber,
+      ),
+    }));
+}
+
 /** The four headline counts. `now` is passed in so one pass uses one instant. */
 export function dashboardMetrics(
   items: WorkItem[],
   categories: Map<string, string>,
+  lookup: ReadonlyMap<string, SlippageStatus>,
   now: Date,
 ): Record<WidgetMetricKey, number> {
   let completed = 0;
   let inProgress = 0;
-  let overdue = 0;
   for (const i of items) {
     const cat = categories.get(i.columnKey);
     if (cat === "DONE") completed += 1;
     if (cat === "IN_PROGRESS") inProgress += 1;
-    if (i.dueDate && !i.completedAt && new Date(i.dueDate) < now) overdue += 1;
   }
-  return { total: items.length, completed, inProgress, overdue };
+  return {
+    total: items.length,
+    completed,
+    inProgress,
+    // The key is saved in widget configs, so it keeps its old name.
+    overdue: slippedItems(items, lookup, now).length,
+  };
 }
 
 /** Items per workflow category, in first-seen order. */
@@ -202,6 +310,8 @@ export interface WidgetDataInput {
   items: WorkItem[];
   /** The workflow that describes them (the board's own, else the project's). */
   columns: BoardColumn[];
+  /** Every status of the project, archived ones included. */
+  statuses: StatusColumn[];
   members: OrgMember[];
   intervals: Interval[];
   projectKey: string;
@@ -214,14 +324,14 @@ export interface WidgetDataInput {
  * the default one, and every number comes from a route that already gated it.
  */
 export function deriveBoardWidgetData(input: WidgetDataInput): BoardWidgetData {
-  const { items, columns, members, intervals, projectKey, now } = input;
+  const { items, columns, statuses, members, intervals, projectKey, now } = input;
   const categories = categoryMapOf(columns);
   const names = memberNamesOf(members);
   const columnName = new Map(columns.map((c) => [c.key, c.name]));
 
   return {
     projectKey,
-    metrics: dashboardMetrics(items, categories, now),
+    metrics: dashboardMetrics(items, categories, slippageStatuses(statuses, columns), now),
     series: {
       status: statusSeries(items, categories),
       priority: prioritySeries(items),
