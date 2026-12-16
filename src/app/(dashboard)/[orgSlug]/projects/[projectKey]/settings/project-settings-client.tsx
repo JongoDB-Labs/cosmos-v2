@@ -585,13 +585,13 @@ export function ProjectSettingsClient({
           <div>
             <h3 className="text-sm font-semibold">Default Boards</h3>
             {teamLayoutOn ? (
-              // Team layout: these only seed More's hidden list; a board
-              // turned off here still opens from its team tab (USMCPO-58).
+              // Team layout: these only seed More's hidden list; a board a
+              // tab opens still opens from that tab (USMCPO-58).
               <p className="mt-0.5 text-xs text-muted-foreground">
                 With Team layout on, this only sets which boards start hidden in
-                the More menu. A board turned off here still opens from its
-                Sprint, Backlog, Planning, Review &amp; Retro or Dashboard tab,
-                and anyone can show it again from More.
+                the More menu. A board that a Sprint, Backlog, Planning, Review
+                &amp; Retro or Dashboard tab opens still opens from that tab,
+                and anyone can show a hidden board again from More.
               </p>
             ) : (
               <p className="mt-0.5 text-xs text-muted-foreground">

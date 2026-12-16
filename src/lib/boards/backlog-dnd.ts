@@ -157,3 +157,22 @@ export function resolveDrag(
     toIndex,
   };
 }
+
+/**
+ * New 0..n ranks for a whole container after a reorder in a narrowed view.
+ *
+ * `fullIds` is every item in the container in rank order, including rows the
+ * view hides (other teams, done, filtered out). `visibleIds` is the shown
+ * rows in their new order. Hidden rows keep their slots; the shown rows are
+ * laid back into the shown rows' slots in their new order. With nothing
+ * hidden this is plain 0..n over `visibleIds`. A shown id missing from
+ * `fullIds` goes last.
+ */
+export function rerankContainer(fullIds: string[], visibleIds: string[]): Map<string, number> {
+  const shown = new Set(visibleIds);
+  const next = visibleIds.filter((id) => fullIds.includes(id));
+  let k = 0;
+  const order = fullIds.map((id) => (shown.has(id) ? next[k++] : id));
+  for (const id of visibleIds) if (!fullIds.includes(id)) order.push(id);
+  return new Map(order.map((id, idx) => [id, idx]));
+}

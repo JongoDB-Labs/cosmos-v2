@@ -12,5 +12,7 @@ type PageParams = {
  */
 export default async function SlotIndexPage({ params }: PageParams) {
   const { orgSlug, projectKey } = await params;
-  redirect(`/${orgSlug}/projects/${projectKey}`);
+  // Encode: Next decodes `%2F` in params, so a raw `/%2Fevil.com/…` slug
+  // would make the target `//evil.com/…`, another host.
+  redirect(`/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectKey)}`);
 }

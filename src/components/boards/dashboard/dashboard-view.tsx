@@ -500,6 +500,19 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     );
   }
 
+  // A picked team needs the roster: its work includes its members' items that
+  // name no team. Without it those rows would silently drop out.
+  if (eff.active && eff.teamId && !teamsQ.data) {
+    if (!teamsQ.isError) return <DashboardSkeleton />;
+    return (
+      <LoadError
+        title="Failed to load teams"
+        description={loadErrorMessage(teamsQ.error)}
+        onRetry={() => void teamsQ.refetch()}
+      />
+    );
+  }
+
   // Define each widget once; reused by both the desktop GridLayout and the
   // mobile vertical stack so we don't duplicate rendering logic.
   const widgetDefs: Array<{

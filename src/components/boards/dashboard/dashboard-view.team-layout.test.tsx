@@ -157,3 +157,36 @@ describe("DashboardView — Team layout", () => {
     expect(screen.getByTestId("carryover")).toHaveTextContent("3");
   });
 });
+
+describe("DashboardView — team roster (Team layout)", () => {
+  const withTeams = (teams: () => Promise<Response>) => {
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).endsWith("/teams") ? teams() : base(url, init),
+    );
+  };
+
+  it("with a team picked, waits for the roster instead of painting a short board", async () => {
+    h.eff = { active: true, teamId: "tA", locked: false };
+    let release = () => {};
+    withTeams(() => new Promise((r) => (release = () => r(new Response(JSON.stringify(TEAMS), { status: 200 })))));
+    renderBoard();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryAllByTestId("metric-schedule-slippage")).toHaveLength(0);
+    release();
+    await slippage("1");
+  });
+
+  it("a failed roster read shows an error", async () => {
+    h.eff = { active: true, teamId: "tA", locked: false };
+    withTeams(async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
+    renderBoard();
+    expect(await screen.findByText("Failed to load teams")).toBeTruthy();
+  });
+
+  it("CONTROL: inactive does not wait for the roster", async () => {
+    withTeams(async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 }));
+    renderBoard();
+    await slippage("2");
+  });
+});

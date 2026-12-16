@@ -8,7 +8,7 @@
 // (including a custom CANCELLED status, archived or not, on a board with no
 // columns of its own) and starts new items in the picked team. Inactive: today.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { EffectiveTeam } from "@/lib/projects/team-layout";
 
@@ -26,7 +26,10 @@ if (!Element.prototype.scrollIntoView) {
 const h = vi.hoisted(() => ({
   eff: { active: false } as EffectiveTeam,
   statusesFail: false,
+  teams: "ok" as "ok" | "hold" | "fail",
+  releaseTeams: () => {},
   items: [] as Record<string, unknown>[],
+  onDragEnd: null as null | ((e: unknown) => void),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -44,6 +47,17 @@ vi.mock("@/components/boards/shared/new-work-item-button", () => ({
 vi.mock("@/components/work-items/card-detail-sheet", () => ({ CardDetailSheet: () => null }));
 vi.mock("@/hooks/use-work-item-realtime", () => ({ useWorkItemRealtime: () => {} }));
 vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff }));
+// Keep dnd-kit real but capture the drop handler, so a reorder can be driven.
+vi.mock("@dnd-kit/core", async (orig) => {
+  const actual = (await orig()) as typeof import("@dnd-kit/core");
+  return {
+    ...actual,
+    DndContext: (p: Parameters<typeof actual.DndContext>[0]) => {
+      h.onDragEnd = (p.onDragEnd as (e: unknown) => void) ?? null;
+      return <actual.DndContext {...p} />;
+    },
+  };
+});
 
 // A slot-created BACKLOG board has no columns of its own.
 const BOARD = { id: "b1", columns: [] };
@@ -86,7 +100,11 @@ vi.mock("@/lib/query/json-fetcher", () => ({
     if (url === "/api/v1/me") return Promise.resolve({ id: "me", email: "me@x.com", displayName: "Me" });
     if (url.endsWith("/boards/b1")) return Promise.resolve(BOARD);
     if (url.endsWith("/work-items")) return Promise.resolve(h.items);
-    if (url.endsWith("/teams")) return Promise.resolve(TEAMS);
+    if (url.endsWith("/teams")) {
+      if (h.teams === "fail") return Promise.reject(new Error("teams down"));
+      if (h.teams === "hold") return new Promise((r) => (h.releaseTeams = () => r(TEAMS)));
+      return Promise.resolve(TEAMS);
+    }
     if (url.endsWith("/statuses?archived=true")) {
       return h.statusesFail ? Promise.reject(new Error("boom")) : Promise.resolve(STATUSES);
     }
@@ -115,6 +133,8 @@ const teamA: EffectiveTeam = { active: true, teamId: "tA", locked: false };
 beforeEach(() => {
   h.eff = { active: false };
   h.statusesFail = false;
+  h.teams = "ok";
+  h.onDragEnd = null;
   h.items = DEFAULT_ITEMS;
 });
 afterEach(() => {
@@ -210,5 +230,70 @@ describe("BacklogView — Team layout inactive (today)", () => {
     await screen.findByLabelText("Show done and cancelled");
     expect(screen.getByText("Alpha own item")).toBe(node);
     expect(screen.queryByText("Bravo own item")).toBeNull();
+  });
+});
+
+describe("BacklogView — team roster (Team layout)", () => {
+  it("with a team picked, shows no items until the roster lands, then the assignee item too", async () => {
+    h.eff = teamA;
+    h.teams = "hold";
+    renderBacklog();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText("Alpha own item")).toBeNull();
+    h.releaseTeams();
+    expect(await screen.findByText("Alpha assignee item")).toBeTruthy();
+  });
+
+  it("a failed roster read shows an error, not a silently short list", async () => {
+    h.eff = teamA;
+    h.teams = "fail";
+    renderBacklog();
+    expect(await screen.findByText("Failed to load teams")).toBeTruthy();
+    expect(screen.queryByText("Alpha own item")).toBeNull();
+  });
+
+  it("CONTROL: inactive does not wait for the roster", async () => {
+    h.teams = "fail";
+    renderBacklog();
+    expect(await screen.findByText("Bravo own item")).toBeTruthy();
+  });
+});
+
+describe("BacklogView — reorder with a team picked", () => {
+  const sortPuts = async () => {
+    const { jsonFetch } = await import("@/lib/query/json-fetcher");
+    return vi
+      .mocked(jsonFetch)
+      .mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT")
+      .map(([url, init]) => [String(url).split("/").pop(), JSON.parse(String((init as RequestInit).body)).sortOrder]);
+  };
+
+  it("keeps hidden rows in place: only the shown rows move, with unique ranks", async () => {
+    // Full order: w1 (Alpha) 0, w3 (Bravo, hidden) 1, w2 (Alpha) 2.
+    h.items = [
+      row("w1", "Alpha own item", { teamId: "tA", sortOrder: 0 }),
+      row("w3", "Bravo own item", { teamId: "tB", sortOrder: 1 }),
+      row("w2", "Alpha assignee item", { assigneeId: "uA", sortOrder: 2 }),
+    ];
+    h.eff = teamA;
+    renderBacklog();
+    await screen.findByText("Alpha assignee item");
+    // Drop w2 onto w1: shown order becomes w2, w1.
+    act(() => h.onDragEnd?.({ active: { id: "w2" }, over: { id: "w1" } }));
+    await waitFor(async () => expect((await sortPuts()).length).toBeGreaterThan(0));
+    expect(Object.fromEntries(await sortPuts())).toEqual({ w2: 0, w1: 2 });
+  });
+
+  it("CONTROL: inactive, nothing hidden, is plain 0..n", async () => {
+    h.items = [
+      row("w1", "Alpha own item", { teamId: "tA", sortOrder: 0 }),
+      row("w3", "Bravo own item", { teamId: "tB", sortOrder: 1 }),
+      row("w2", "Alpha assignee item", { assigneeId: "uA", sortOrder: 2 }),
+    ];
+    renderBacklog();
+    await screen.findByText("Alpha assignee item");
+    act(() => h.onDragEnd?.({ active: { id: "w2" }, over: { id: "w1" } }));
+    await waitFor(async () => expect((await sortPuts()).length).toBeGreaterThan(0));
+    expect(Object.fromEntries(await sortPuts())).toEqual({ w2: 0, w1: 1, w3: 2 });
   });
 });

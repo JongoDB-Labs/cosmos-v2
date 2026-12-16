@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   resolveDrag,
   findContainer,
+  rerankContainer,
   buildIntervalSections,
   BACKLOG_CONTAINER,
 } from "./backlog-dnd";
@@ -155,5 +156,32 @@ describe("buildIntervalSections", () => {
       byRank,
     );
     expect(sections[0].items.map((i) => i.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("rerankContainer — reorder in a narrowed view", () => {
+  const ranks = (m: Map<string, number>) => [...m].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+
+  it("keeps hidden rows in their slots", () => {
+    // Full order a b X c Y d; shown a b c d; user moves d to the top.
+    expect(ranks(rerankContainer(["a", "b", "X", "c", "Y", "d"], ["d", "a", "b", "c"]))).toEqual([
+      "d", "a", "X", "b", "Y", "c",
+    ]);
+  });
+
+  it("gives every row a unique rank", () => {
+    const m = rerankContainer(["a", "X", "b"], ["b", "a"]);
+    expect(new Set(m.values()).size).toBe(3);
+    expect(m.size).toBe(3);
+  });
+
+  it("is plain 0..n when nothing is hidden", () => {
+    expect([...rerankContainer(["a", "b", "c"], ["c", "a", "b"])]).toEqual([
+      ["c", 0], ["a", 1], ["b", 2],
+    ]);
+  });
+
+  it("puts a shown row missing from the full list last", () => {
+    expect(ranks(rerankContainer(["a", "X"], ["n", "a"]))).toEqual(["a", "X", "n"]);
   });
 });

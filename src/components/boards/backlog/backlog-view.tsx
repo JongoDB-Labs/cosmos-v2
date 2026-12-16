@@ -51,6 +51,7 @@ import { archiveAction, copyLinkAction } from "@/lib/work-items/item-actions";
 import { highlightRowStyle } from "@/lib/work-items/highlights";
 import {
   resolveDrag,
+  rerankContainer,
   buildIntervalSections,
   BACKLOG_CONTAINER,
   type Containers,
@@ -517,22 +518,29 @@ export function BacklogView({
       if (!move) return;
 
       if (move.kind === "reorder") {
-        // Renumber the affected container in place and persist the new ranks.
+        // Renumber the whole container, hidden rows included (other teams,
+        // done, filtered out), so a reorder in a narrowed view keeps hidden
+        // rows in place. Persist only ranks that changed.
         const list = containers[move.container].slice();
         const [moved] = list.splice(move.fromIndex, 1);
         list.splice(move.toIndex, 0, moved);
-        const rank = new Map(list.map((id, idx) => [id, idx]));
+        const containerInterval = move.container === BACKLOG_CONTAINER ? null : move.container;
+        const full = items.filter((i) => (i.intervalId ?? null) === containerInterval).sort(byRank);
+        const rank = rerankContainer(full.map((i) => i.id), list);
+        const before = new Map(items.map((i) => [i.id, i.sortOrder]));
         qc.setQueryData<WorkItem[]>(itemsKey, (prev) =>
           (prev ?? []).map((i) => (rank.has(i.id) ? { ...i, sortOrder: rank.get(i.id)! } : i)),
         );
-        reorderMutation.mutate(list.map((id, idx) => ({ id, sortOrder: idx })));
+        reorderMutation.mutate(
+          [...rank].filter(([id, r]) => before.get(id) !== r).map(([id, sortOrder]) => ({ id, sortOrder })),
+        );
       } else {
         // Moved to a different section → change its interval (null = back to
         // backlog). assignMutation applies the optimistic cache update.
         assignMutation.mutate({ id: move.itemId, intervalId: move.toIntervalId });
       }
     },
-    [containers, qc, itemsKey, reorderMutation, assignMutation],
+    [containers, items, byRank, qc, itemsKey, reorderMutation, assignMutation],
   );
 
   const openDetail = useCallback((item: WorkItem) => {
@@ -657,6 +665,19 @@ export function BacklogView({
         title="Failed to load backlog"
         description={loadErrorMessage(load.fatalError)}
         onRetry={load.retry}
+      />
+    );
+  }
+
+  // A picked team needs the roster: its work includes its members' items that
+  // name no team. Without it those rows would silently drop out.
+  if (eff.active && eff.teamId && !teamsQ.data) {
+    if (!teamsQ.isError) return <BacklogSkeleton />;
+    return (
+      <LoadError
+        title="Failed to load teams"
+        description={loadErrorMessage(teamsQ.error)}
+        onRetry={() => void teamsQ.refetch()}
       />
     );
   }

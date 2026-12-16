@@ -205,6 +205,8 @@ function KanbanBoardInner({
   // read). The Sprint board's team count waits for both (plan §13).
   const [itemsLoadedFor, setItemsLoadedFor] = useState<string | null>(null);
   const [teamsLoadedFor, setTeamsLoadedFor] = useState<string | null>(null);
+  // Board identity whose last roster read failed (and has no roster yet).
+  const [teamsFailedFor, setTeamsFailedFor] = useState<string | null>(null);
   const [links, setLinks] = useState<{ sourceItemId: string; targetItemId: string; type: string }[]>([]);
   const [milestones, setMilestones] = useState<{ id: string; title: string; links?: { workItemId: string }[] | null }[]>([]);
   const [intervals, setIntervals] = useState<Interval[]>([]);
@@ -506,8 +508,13 @@ function KanbanBoardInner({
           if (membersData) setMembers(membersData);
           if (linksData) setLinks(linksData);
           if (milestonesData) setMilestones(milestonesData);
-          if (teamsData) setTeams(teamsData);
-          setTeamsLoadedFor(teamsData ? forIdentity : null);
+          // A failed refresh keeps the last roster for this board; a failed
+          // first read leaves it unloaded and marks it failed.
+          if (teamsData) {
+            setTeams(teamsData);
+            setTeamsLoadedFor(forIdentity);
+          }
+          setTeamsFailedFor(teamsData ? null : forIdentity);
           if (intervalsData) setIntervals(intervalsData);
           setIntervalsSettled(true);
         });
@@ -1242,6 +1249,19 @@ function KanbanBoardInner({
       <LoadError
         title="Failed to load board"
         description={loadErrorMessage(error)}
+        onRetry={() => void fetchData()}
+      />
+    );
+  }
+
+  // A picked team needs the roster: its work includes its members' items that
+  // name no team. Without it those rows would silently drop out.
+  if (teamStep.eff.active && teamStep.eff.teamId && teamsLoadedFor !== identity) {
+    if (teamsFailedFor !== identity) return <KanbanBoardSkeleton />;
+    return (
+      <LoadError
+        title="Failed to load teams"
+        description="The team list could not be loaded, so this team's work cannot be shown."
         onRetry={() => void fetchData()}
       />
     );

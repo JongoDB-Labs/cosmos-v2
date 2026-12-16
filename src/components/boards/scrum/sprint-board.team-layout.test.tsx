@@ -115,6 +115,38 @@ describe("SprintBoard — team count (§13)", () => {
   });
 });
 
+// ── §14 picker wiring: SprintBoard turns per-PI on with the switch ──────────
+
+describe("SprintBoard — picker per PI follows the switch (§14)", () => {
+  const PIa = iv({ id: "pa", name: "PI A", number: 1, intervalKind: "PROGRAM_INCREMENT", status: "ACTIVE" });
+  const PIb = iv({ id: "pb", name: "PI B", number: 2, intervalKind: "PROGRAM_INCREMENT", status: "PLANNED" });
+  const SA = { ...iv({ id: "sa", name: "Sprint A", number: 3, parentId: "pa", status: "ACTIVE" }), _count: { workItems: 1 } };
+  const SB = { ...iv({ id: "sb", name: "Sprint B", number: 4, parentId: "pb" }), _count: { workItems: 0 } };
+  const renderWithPis = () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([PIa, PIb, SA, SB]), { status: 200 })),
+    );
+    return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+  };
+
+  it("switch on: one PI at a time", async () => {
+    h.on = true;
+    renderWithPis();
+    expect(await screen.findByRole("button", { name: "Next Program Increment" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sprint A" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sprint B" })).toBeNull();
+  });
+
+  it("CONTROL: switch off: today's list, every PI at once", async () => {
+    renderWithPis();
+    expect(await screen.findByRole("group", { name: "PI A" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "PI B" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^(Expand|Collapse) PI B$/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Next Program Increment" })).toBeNull();
+  });
+});
+
 // ── §14 picker per PI ───────────────────────────────────────────────────────
 
 const NOW = Date.parse("2026-06-15T12:00:00.000Z");

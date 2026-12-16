@@ -118,7 +118,7 @@ describe("Team layout toggle", () => {
   });
 
   // #1511 review fix 5: under Team layout, "Default Boards" only seeds More's
-  // hidden list; a board turned off still opens from its team tab.
+  // hidden list; a board a tab opens still opens from that tab.
   describe("Default Boards help text", () => {
     const teamText = /With Team layout on, this only sets which boards start hidden in the More menu/;
     const stripText = /Turning one off hides the tab/;
@@ -133,7 +133,7 @@ describe("Team layout toggle", () => {
     it("switch on: the Team layout text, also for someone who cannot change the switch", () => {
       stubFetch();
       renderSettings({ teamLayout: true });
-      expect(screen.getByText(teamText)).toHaveTextContent("still opens from its Sprint, Backlog");
+      expect(screen.getByText(teamText)).toHaveTextContent("still opens from that tab");
       expect(screen.queryByText(stripText)).toBeNull();
     });
 

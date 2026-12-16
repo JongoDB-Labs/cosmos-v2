@@ -47,6 +47,13 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
 vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff }));
+vi.mock("@/components/boards/shared/new-work-item-button", () => ({
+  NewWorkItemButton: (p: { initialTeamId?: string }) => (
+    <button type="button" data-testid="new-item" data-team={p.initialTeamId ?? ""}>
+      New work item
+    </button>
+  ),
+}));
 
 import { KanbanBoard } from "./kanban-board";
 
@@ -74,7 +81,7 @@ const ITEMS = [
   item("w4", "Alpha item, other sprint", { teamId: "tA", intervalId: OTHER_SPRINT }),
 ];
 
-function installFetch(opts: { cql?: boolean; holdTeams?: boolean } = {}) {
+function installFetch(opts: { cql?: boolean; holdTeams?: boolean; failTeams?: boolean } = {}) {
   let release = () => {};
   const held = new Promise<void>((r) => (release = r));
   vi.stubGlobal(
@@ -85,6 +92,7 @@ function installFetch(opts: { cql?: boolean; holdTeams?: boolean } = {}) {
       else if (url.endsWith("/work-items")) body = ITEMS;
       else if (url.endsWith("/teams")) {
         if (opts.holdTeams) await held;
+        if (opts.failTeams) return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
         body = TEAMS;
       } else if (url.endsWith("/intervals")) body = [
         { id: SPRINT, orgId: "o1", projectId: "p1", intervalKind: "SPRINT", number: 1, name: "Sprint 1", goal: "", status: "ACTIVE", startDate: "2026-12-01T00:00:00.000Z", endDate: "2026-12-24T00:00:00.000Z", parentId: null, report: null },
@@ -196,7 +204,6 @@ describe("KanbanBoard — team sprint count (onTeamCount)", () => {
     const { release } = installFetch({ holdTeams: true });
     const onTeamCount = vi.fn();
     renderKanban({ onTeamCount, initialIntervalId: SPRINT });
-    await screen.findByText("Alpha own item");
     await new Promise((r) => setTimeout(r, 50));
     for (const [c] of onTeamCount.mock.calls) expect(c.count).toBeNull();
     release();
@@ -211,5 +218,55 @@ describe("KanbanBoard — team sprint count (onTeamCount)", () => {
     await screen.findByText("Alpha own item");
     await new Promise((r) => setTimeout(r, 50));
     expect(onTeamCount).not.toHaveBeenCalled();
+  });
+});
+
+describe("KanbanBoard — team roster (Team layout)", () => {
+  it("with a team picked, shows no items until the roster lands, then the assignee item too", async () => {
+    h.eff = teamA;
+    const { release } = installFetch({ holdTeams: true });
+    renderKanban();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText("Alpha own item")).toBeNull();
+    release();
+    expect(await screen.findByText("Alpha assignee item")).toBeTruthy();
+    expect(screen.getByText("Alpha own item")).toBeTruthy();
+  });
+
+  it("a failed roster read shows an error, not a silently short board", async () => {
+    h.eff = teamA;
+    installFetch({ failTeams: true });
+    renderKanban();
+    expect(await screen.findByText("Failed to load teams")).toBeTruthy();
+    expect(screen.queryByText("Alpha own item")).toBeNull();
+  });
+
+  it("CONTROL: All teams and inactive do not wait for the roster", async () => {
+    for (const eff of [{ active: true, teamId: null, locked: false }, { active: false }] as EffectiveTeam[]) {
+      h.eff = eff;
+      installFetch({ failTeams: true });
+      renderKanban();
+      expect(await screen.findByText("Bravo own item")).toBeTruthy();
+      cleanup();
+    }
+  });
+});
+
+describe("KanbanBoard — new item team seed (Team layout)", () => {
+  it("passes the picked team to New work item", async () => {
+    h.eff = teamA;
+    installFetch();
+    renderKanban();
+    expect((await screen.findByTestId("new-item")).getAttribute("data-team")).toBe("tA");
+  });
+
+  it("CONTROL: inactive and All teams pass no team", async () => {
+    for (const eff of [{ active: false }, { active: true, teamId: null, locked: false }] as EffectiveTeam[]) {
+      h.eff = eff;
+      installFetch();
+      renderKanban();
+      expect((await screen.findByTestId("new-item")).getAttribute("data-team")).toBe("");
+      cleanup();
+    }
   });
 });
