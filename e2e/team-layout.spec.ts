@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures/auth";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 
 /**
  * USMCPO-58 1b-i — Team layout navigation, end to end.
@@ -55,6 +55,21 @@ let oldStrip: string[] = [];
 let oldLanding = "";
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Project tabs" });
+
+/**
+ * Flip the Team layout switch to `on`. The settings page is server-rendered, so
+ * under a slow `next dev` a click can land before React hydrates the switch and
+ * is dropped (seen on CI: no save request at all). The switch updates
+ * optimistically once hydrated, so click again only while it still shows the
+ * old value; a click that did land is never undone.
+ */
+async function flipTeamLayout(toggle: Locator, on: boolean) {
+  const want = String(on);
+  await expect(async () => {
+    if ((await toggle.getAttribute("aria-checked")) !== want) await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", want, { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+}
 const teamPicker = (page: Page) => page.getByRole("combobox", { name: "Team" });
 async function pickTeam(page: Page, name: string) {
   await teamPicker(page).click();
@@ -163,8 +178,7 @@ test("only the manager sees the toggle; turning it on shows the 7-tab header", a
   const toggle = alice.getByRole("switch", { name: "Use Team layout" });
   await expect(toggle).toBeVisible({ timeout: 30_000 });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await flipTeamLayout(toggle, true);
   await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
 });
 
@@ -301,8 +315,7 @@ test("switch off: Bob's old strip, hidden tab and landing page are back exactly"
   await alice.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
   const toggle = alice.getByRole("switch", { name: "Use Team layout" });
   await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await flipTeamLayout(toggle, false);
   await expect(nav(alice)).toHaveCount(0, { timeout: 30_000 });
 
   expect(await landing(bob)).toBe(oldLanding);
