@@ -116,4 +116,32 @@ describe("Team layout toggle", () => {
     expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(refresh).not.toHaveBeenCalled();
   });
+
+  // #1511 review fix 5: under Team layout, "Default Boards" only seeds More's
+  // hidden list; a board turned off still opens from its team tab.
+  describe("Default Boards help text", () => {
+    const teamText = /With Team layout on, this only sets which boards start hidden in the More menu/;
+    const stripText = /Turning one off hides the tab/;
+
+    it("switch off: today's text", () => {
+      stubFetch();
+      renderSettings();
+      expect(screen.getByText(stripText)).toBeInTheDocument();
+      expect(screen.queryByText(teamText)).toBeNull();
+    });
+
+    it("switch on: the Team layout text, also for someone who cannot change the switch", () => {
+      stubFetch();
+      renderSettings({ teamLayout: true });
+      expect(screen.getByText(teamText)).toHaveTextContent("still opens from its Sprint, Backlog");
+      expect(screen.queryByText(stripText)).toBeNull();
+    });
+
+    it("follows the toggle at once", async () => {
+      stubFetch();
+      renderSettings({ canManageTeamLayout: true });
+      await userEvent.setup().click(screen.getByRole("switch", { name: "Use Team layout" }));
+      expect(screen.getByText(teamText)).toBeInTheDocument();
+    });
+  });
 });

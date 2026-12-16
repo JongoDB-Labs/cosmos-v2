@@ -4,6 +4,7 @@ import { useBoardQuery } from "@/components/boards/shared/use-board-query";
 import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { useTeamStep, passesTeamStep } from "@/components/boards/shared/team-step";
 import { LoadError } from "@/components/ui/load-error";
 import { loadErrorMessage } from "@/lib/query/load-state";
 import { useLoadState } from "@/hooks/use-load-state";
@@ -325,14 +326,27 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // it worked and do nothing.
   const teams: TeamLike[] = useMemo(() => teamsQ.data ?? [], [teamsQ.data]);
   const teamsByUserId = useMemo(() => teamsByUser(teams), [teams]);
-  const filteredItems = useMemo(() => {
+  // Team layout (USMCPO-58 1b-ii): on a DASHBOARD board with the switch on, the
+  // header's team replaces the FilterBar's team. Inactive → a pass-through.
+  // PORTFOLIO and PROGRAM boards are never active.
+  const teamStep = useTeamStep(filters, setFilters);
+  const { eff } = teamStep;
+  const barFilters = teamStep.barFilters;
+  // Every filter except the team step (1c builds its Combined/By team views on
+  // this list).
+  const preTeamItems = useMemo(() => {
     const now = new Date();
     return items.filter((i) =>
       boardQuery.enabled
         ? boardQuery.keep(i)
-        : matchesFilters(i, filters, [], teamsByUserId, now, { intervalChildren }),
+        : matchesFilters(i, barFilters, [], teamsByUserId, now, { intervalChildren }),
     );
-  }, [items, filters, boardQuery, intervalChildren, teamsByUserId]);
+  }, [items, barFilters, boardQuery, intervalChildren, teamsByUserId]);
+  // What every widget, saved widget and drill-down reads.
+  const filteredItems = useMemo(
+    () => (eff.active ? preTeamItems.filter((i) => passesTeamStep(eff, i, teamsByUserId)) : preTeamItems),
+    [preTeamItems, eff, teamsByUserId],
+  );
 
   // Every number below comes from `dashboard-derive.ts`, which the saved
   // widgets' bag is built from too — one derivation, so a stock panel and a
@@ -370,6 +384,16 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // `work-items` cache entry this board's numbers are computed from.
   const [drill, setDrill] = useState<Drill | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  // An open drill-down captured its rows from the old team's list, so a change
+  // of the effective team closes it (every kind, slippage included). The one
+  // place this rule lives: 1c narrows it to Combined lists.
+  const effTeamKey = eff.active ? (eff.teamId ?? "__all__") : "__off__";
+  const lastEffTeamKey = useRef(effTeamKey);
+  useEffect(() => {
+    if (lastEffTeamKey.current === effTeamKey) return;
+    lastEffTeamKey.current = effTeamKey;
+    setDrill(null);
+  }, [effTeamKey]);
   const openDrill = (title: string, filter: (i: WorkItem) => boolean) =>
     setDrill({ kind: "rows", title, rows: filteredItems.filter(filter) });
   const catOf = (i: WorkItem) => columnCategoryMap.get(i.columnKey) ?? "TODO";
@@ -394,6 +418,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const deliveryItems = useMemo(
     () => toDeliveryItems(filteredItems, columns),
     [filteredItems, columns],
+  );
+  // Scope change and carry-over read the list before the team step (parent
+  // plan: "a second deliveryItems before the team step"); 1c labels them.
+  const preTeamDeliveryItems = useMemo(
+    () => (eff.active ? toDeliveryItems(preTeamItems, columns) : deliveryItems),
+    [eff.active, preTeamItems, columns, deliveryItems],
   );
 
   // ── The widget layout this board has saved, if any ─────────────────────────
@@ -664,11 +694,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         <BoardQueryBar orgId={orgId} q={boardQuery} />
       ) : (
         <FilterBar
-          filters={filters}
-          onFilterChange={setFilters}
+          filters={barFilters}
+          onFilterChange={teamStep.onBarChange}
           members={members}
           intervals={intervals}
           teams={teams}
+          hideTeamControl={teamStep.hideTeamControl}
           orgId={orgId}
           boardColumns={columns.map((c) => ({ key: c.key, name: c.name }))}
         />
@@ -712,14 +743,14 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
                     <ThroughputPanel items={deliveryItems} intervals={intervals} />
                     <CycleTimePanel items={deliveryItems} />
                     <ScopeChangePanel
-                      items={deliveryItems}
+                      items={preTeamDeliveryItems}
                       intervals={intervals}
                       changes={changesQ.data?.changes ?? []}
                       truncated={changesQ.data?.truncated}
                       loading={changesQ.isLoading}
                     />
                     <CarryoverPanel
-                      items={deliveryItems}
+                      items={preTeamDeliveryItems}
                       intervals={intervals}
                       changes={changesQ.data?.changes ?? []}
                       loading={changesQ.isLoading}

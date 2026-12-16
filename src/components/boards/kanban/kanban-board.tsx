@@ -40,6 +40,7 @@ import {
   customFieldHasValue,
   type BoardFilters,
 } from "@/components/boards/shared/filter-bar";
+import { useTeamStep, passesTeamStep, newItemTeamId } from "@/components/boards/shared/team-step";
 import { useCustomFields } from "@/hooks/use-custom-fields";
 import { useProjectStatuses } from "@/hooks/use-project-statuses";
 import { CardDetailSheet } from "@/components/work-items/card-detail-sheet";
@@ -56,7 +57,7 @@ import {
   presentStoryPoints,
 } from "@/lib/work-items/relation-filters";
 import { hasAnyEstimate } from "@/lib/work-items/estimate-filter";
-import { teamsByUser, teamLaneFor, type TeamLike } from "@/lib/teams/item-teams";
+import { itemMatchesTeam, teamsByUser, teamLaneFor, type TeamLike } from "@/lib/teams/item-teams";
 import { selectRange } from "@/lib/boards/multi-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -102,6 +103,13 @@ import type {
 } from "@/types/models";
 import { intervalChildrenById } from "@/lib/intervals/interval-tree";
 
+export interface TeamCountReport {
+  boardId: string;
+  intervalId: string;
+  teamId: string;
+  count: number | null;
+}
+
 interface KanbanBoardProps {
   orgId: string;
   projectId: string;
@@ -121,6 +129,15 @@ interface KanbanBoardProps {
    * actually showing, instead of highlighting a sprint the board has moved off.
    */
   onIntervalChange?: (intervalId: string | null) => void;
+  /**
+   * Team layout (USMCPO-58 1b-ii, plan §13): reports how many of the shown
+   * sprint's items belong to the effective team, for the Sprint board's
+   * "N items". Called only while the team step is active with a team and a
+   * sprint is selected. `count` is null until both the items and the teams
+   * requests have succeeded for this board (never a partial number). Counts
+   * the full loaded list: search and other filters do not change it.
+   */
+  onTeamCount?: (c: TeamCountReport) => void;
   /**
    * Whether to offer the Milestone filter. A milestone spans months and cuts
    * across sprints, so on a board already scoped to ONE sprint it filters a set
@@ -170,6 +187,7 @@ function KanbanBoardInner({
   boardId,
   initialIntervalId,
   onIntervalChange,
+  onTeamCount,
   showMilestoneFilter = true,
 }: KanbanBoardProps) {
   const router = useRouter();
@@ -183,6 +201,10 @@ function KanbanBoardInner({
   // Teams in this project, with their members — a team's work is derived from
   // who it is assigned to, so the roster is what makes the lane/filter possible.
   const [teams, setTeams] = useState<TeamLike[]>([]);
+  // Which board's items / teams last loaded successfully (null after a failed
+  // read). The Sprint board's team count waits for both (plan §13).
+  const [itemsLoadedFor, setItemsLoadedFor] = useState<string | null>(null);
+  const [teamsLoadedFor, setTeamsLoadedFor] = useState<string | null>(null);
   const [links, setLinks] = useState<{ sourceItemId: string; targetItemId: string; type: string }[]>([]);
   const [milestones, setMilestones] = useState<{ id: string; title: string; links?: { workItemId: string }[] | null }[]>([]);
   const [intervals, setIntervals] = useState<Interval[]>([]);
@@ -485,6 +507,7 @@ function KanbanBoardInner({
           if (linksData) setLinks(linksData);
           if (milestonesData) setMilestones(milestonesData);
           if (teamsData) setTeams(teamsData);
+          setTeamsLoadedFor(teamsData ? forIdentity : null);
           if (intervalsData) setIntervals(intervalsData);
           setIntervalsSettled(true);
         });
@@ -506,6 +529,7 @@ function KanbanBoardInner({
             ? { ok: true }
             : { ok: false, error: itemsRes.reason, notFoundIsAccess: true },
         );
+        if (itemsRes.status === "rejected") setItemsLoadedFor(null);
         if (boardRes.status === "rejected" || itemsRes.status === "rejected") {
           const hasData = loadedForRef.current === forIdentity;
           const verdict = classifyLoad([
@@ -549,6 +573,7 @@ function KanbanBoardInner({
           (boardData.columns ?? []).sort((a, b) => a.sortOrder - b.sortOrder)
         );
         setItems(itemsData);
+        setItemsLoadedFor(forIdentity);
       } catch (err) {
         if (seq === reqSeq.current && forIdentity === identityRef.current) {
           loadedForRef.current = null;
@@ -631,6 +656,9 @@ function KanbanBoardInner({
   // Apply filters
   // Rebuilt only when the roster changes, not per item.
   const teamsByUserId = useMemo(() => teamsByUser(teams), [teams]);
+  // Team layout (USMCPO-58 1b-ii): on a SCRUM board with the switch on, the
+  // header's team replaces the FilterBar's team. Inactive → a pass-through.
+  const teamStep = useTeamStep(filters, setFilters);
   const presentLabelNames = useMemo(() => presentLabels(items), [items]);
   // One instant for the whole pass: reading the clock per item lets a date
   // filter change its mind mid-list across a midnight boundary.
@@ -673,16 +701,40 @@ function KanbanBoardInner({
   // any sprint under it (3d90c48e). Work can be planned into a PI directly as
   // well as into its sprints, so both count.
   const intervalChildren = useMemo(() => intervalChildrenById(intervals), [intervals]);
-  const filteredItems = items.filter((item) =>
+  const barFiltered = items.filter((item) =>
     boardQuery.enabled
       ? boardQuery.keep(item)
       : inBoardScope(scope, item) &&
-        matchesFilters(item, filters, projectCustomFields, teamsByUserId, filterNow, {
+        matchesFilters(item, teamStep.barFilters, projectCustomFields, teamsByUserId, filterNow, {
           blocked: blockedIds,
           milestones: milestoneMap,
           intervalChildren,
         }),
   );
+  // The team step runs after both filter surfaces (FilterBar and query
+  // language); a CQL `team = …` clause and the header team both apply.
+  const filteredItems = barFiltered.filter((item) => passesTeamStep(teamStep.eff, item, teamsByUserId));
+
+  // The Sprint board's team "N items" (plan §13): the effective team's items
+  // in the selected sprint, over the full loaded list (no search, no filters).
+  const countTeamId = teamStep.eff.active ? teamStep.eff.teamId : null;
+  const countIntervalId = filters.intervalId;
+  const teamCount: number | null | undefined = useMemo(() => {
+    if (!countTeamId || !countIntervalId) return undefined;
+    if (itemsLoadedFor !== identity || teamsLoadedFor !== identity) return null;
+    return items.filter(
+      (i) => i.intervalId === countIntervalId && itemMatchesTeam(i, countTeamId, teamsByUserId),
+    ).length;
+  }, [countTeamId, countIntervalId, itemsLoadedFor, teamsLoadedFor, identity, items, teamsByUserId]);
+  // Kept in a ref so a new callback identity never re-fires the report.
+  const onTeamCountRef = useRef(onTeamCount);
+  useEffect(() => {
+    onTeamCountRef.current = onTeamCount;
+  }, [onTeamCount]);
+  useEffect(() => {
+    if (teamCount === undefined || !countTeamId || !countIntervalId) return;
+    onTeamCountRef.current?.({ boardId, intervalId: countIntervalId, teamId: countTeamId, count: teamCount });
+  }, [teamCount, boardId, countIntervalId, countTeamId]);
 
   // Selection narrowed to what's actually on screen under the current filters.
   // Drives the "N selected" counter, the Delete confirm label, and the bulk
@@ -1366,6 +1418,7 @@ function KanbanBoardInner({
         projectId={projectId}
         projectKey={projectKey}
         boardId={boardId}
+        initialTeamId={newItemTeamId(teamStep.eff)}
         // Silent: the board is already painted, so no skeleton flash.
         // Fresh + afterItemWrite: a new read, not the 30s cache and not an
         // in-flight read from before the create.
@@ -1385,11 +1438,12 @@ function KanbanBoardInner({
         </BoardQueryBar>
       ) : (
           <FilterBar
-            filters={filters}
-            onFilterChange={setFilters}
+            filters={teamStep.barFilters}
+            onFilterChange={teamStep.onBarChange}
             members={members}
             intervals={intervals}
             teams={teams}
+            hideTeamControl={teamStep.hideTeamControl}
             presentLabelNames={presentLabelNames}
             boardColumns={columns}
             milestoneOptions={showMilestoneFilter ? milestones : []}

@@ -29,6 +29,7 @@ import { CapacityPanel } from "./capacity-panel";
 import { LocalTimestamp } from "@/components/ui/local-timestamp";
 import { useProjectTeams } from "@/hooks/use-project-teams";
 import { ALL_TEAMS, resolveCeremonyTeam } from "@/lib/teams/ceremony-team-scope";
+import { useEffectiveTeam } from "@/components/projects/team-layout-context";
 import {
   usePermissions,
   Permission,
@@ -125,11 +126,16 @@ export function CeremonyBoard({
         })),
     [teams, viewerUserId]
   );
-  const { teamId, locked: teamLocked } = resolveCeremonyTeam({
+  // Team layout (USMCPO-58 1b-ii): on these boards the header's team picker
+  // decides, so the board's own team select is not shown. Inactive → today.
+  const eff = useEffectiveTeam();
+  const ceremonyTeam = resolveCeremonyTeam({
     boardTeamId,
     selectedTeamId: teamChoice,
     viewerTeams,
   });
+  const teamId = eff.active ? eff.teamId : ceremonyTeam.teamId;
+  const teamLocked = eff.active ? eff.locked : ceremonyTeam.locked;
   const teamName = (teams ?? []).find((t) => t.id === teamId)?.name ?? null;
 
   const intervalsKey = useOrgQueryKey("intervals", projectId);
@@ -381,7 +387,7 @@ export function CeremonyBoard({
             <span className="inline-flex items-center rounded-full border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
               {teamName ?? "Team"}
             </span>
-          ) : (teams ?? []).length > 0 ? (
+          ) : !eff.active && (teams ?? []).length > 0 ? (
             <>
               <label htmlFor="ceremony-team" className="sr-only">
                 Team

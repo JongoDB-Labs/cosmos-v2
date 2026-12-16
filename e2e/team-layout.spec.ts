@@ -1,4 +1,5 @@
 import { test, expect } from "./fixtures/auth";
+import { setQueryLanguage, resetQueryLanguage } from "./fixtures/work-items-query";
 import type { Browser, Locator, Page } from "@playwright/test";
 
 /**
@@ -15,6 +16,13 @@ import type { Browser, Locator, Page } from "@playwright/test";
  * Carol (no default) lands on the Sprint slot's board; Alice creates the
  * Dashboard board from its empty slot; Alice turns it off and Bob's old strip,
  * hidden tab and landing page are back exactly.
+ *
+ * 1b-ii adds: a sprint in a PI with items of team A, of nobody's team but
+ * assigned to Alice (on A only), of team B, done, and in a custom CANCELLED
+ * status. Backlog and Sprint narrow to the picked team, `?team=` adds no
+ * second filter, the locked Review board keeps its team, and done/cancelled
+ * are hidden on Backlog; run with the query language off and then on. Also
+ * §16 fix 6: a team picked just before leaving the page is still saved.
  *
  * Serial: each step builds on the last. Mutating; runs in the CI e2e job.
  */
@@ -52,6 +60,13 @@ let carol: Page;
 const ids: Record<string, string> = {};
 const slugs: Record<string, string> = {};
 let oldStrip: string[] = [];
+const TITLES = {
+  alpha: `TLii ${STAMP} Alpha item`,
+  alice: `TLii ${STAMP} Alice item`,
+  bravo: `TLii ${STAMP} Bravo item`,
+  done: `TLii ${STAMP} done item`,
+  obe: `TLii ${STAMP} OBE item`,
+};
 let oldLanding = "";
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Project tabs" });
@@ -142,6 +157,36 @@ test.beforeAll(async ({ browser, baseURL }) => {
     if (team) await api(alice, "PUT", `${P}/boards/${b.id}`, { teamId: ids[team] });
   }
   await api(alice, "PUT", P, { settings: { defaultTab: `board:${ids.kanbanC}` } });
+
+  // 1b-ii seeds. Alice joins A only, so an item assigned to her (with no team
+  // of its own) is A's work and not B's.
+  const aliceUser = members.find((m) => m.user.email === "alice@test.local")! as unknown as { id: string; user: { id: string } };
+  let alicePm = (await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`)).find((m) => m.email === "alice@test.local")?.id;
+  if (!alicePm) {
+    await api(alice, "PUT", `${P}/members`, { orgMemberId: aliceUser.id, role: "MANAGER" });
+    alicePm = (await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`)).find((m) => m.email === "alice@test.local")!.id;
+  }
+  await api(alice, "POST", `${P}/teams/${ids.A}`, { projectMemberId: alicePm });
+  const day = 24 * 3600 * 1000;
+  const pi = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+    name: `PI ${STAMP}`, intervalKind: "PROGRAM_INCREMENT",
+    startDate: new Date(Date.now() - 30 * day).toISOString(), endDate: new Date(Date.now() + 60 * day).toISOString(),
+  });
+  const sprint = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+    name: `Sprint ${STAMP}`, intervalKind: "SPRINT", parentId: pi.id,
+    startDate: new Date(Date.now() - 3 * day).toISOString(), endDate: new Date(Date.now() + 10 * day).toISOString(),
+  });
+  await api(alice, "POST", `${P}/statuses`, { key: "obe", name: "OBE", category: "CANCELLED" });
+  const items: [string, Record<string, unknown>][] = [
+    [TITLES.alpha, { teamId: ids.A }],
+    [TITLES.alice, { assigneeId: aliceUser.user.id }],
+    [TITLES.bravo, { teamId: ids.B }],
+    [TITLES.done, { teamId: ids.A, columnKey: "done" }],
+    [TITLES.obe, { teamId: ids.A, columnKey: "obe" }],
+  ];
+  for (const [title, extra] of items) {
+    await api(alice, "POST", `${P}/work-items`, { title, columnKey: "todo", intervalId: sprint.id, ...extra });
+  }
 
   // Bob tailors his old strip: one tab moved, one board hidden, his own default.
   await api(bob, "PUT", `${P}/tab-prefs`, {
@@ -243,7 +288,11 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await bob.waitForURL(`**${BASE}/boards/${slugs.sprintA}`, { timeout: 30_000 });
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintA}`);
 
-  // B on the Sprint page: the page moves to B's board.
+  // B on the Sprint page: the page moves to B's board. Bravo's save is awaited
+  // before the reload below (§16 fix 6: the reload test checks the saved value).
+  const bravoSaved = bob.waitForResponse(
+    (r) => r.url().endsWith("/tab-prefs") && r.request().method() === "PUT" && (r.request().postData() ?? "").includes(ids.B),
+  );
   await pickTeam(bob, "Bravo");
   await bob.waitForURL(`**${BASE}/boards/${slugs.sprintB}`, { timeout: 30_000 });
   await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible();
@@ -254,6 +303,7 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await expect(bob.getByText("No board for Bravo; showing Alpha's board")).toBeVisible({ timeout: 30_000 });
 
   // The choice is saved: a reload keeps B.
+  expect((await bravoSaved).ok()).toBe(true);
   await bob.reload({ waitUntil: "domcontentloaded" });
   await expect(teamPicker(bob)).toContainText("Bravo", { timeout: 30_000 });
 });
@@ -308,6 +358,117 @@ test("Alice: Create on the empty Dashboard slot lands on the new board and the t
   await alice.waitForURL(new RegExp(`${BASE}/boards/[^/]+$`), { timeout: 30_000 });
   const boardPath = new URL(alice.url()).pathname;
   await expect(dashTab).toHaveAttribute("href", boardPath, { timeout: 30_000 });
+});
+
+// §16 fix 6: a team picked just before leaving the page is still saved. The
+// first save is held, so the last pick is still waiting in the queue when the
+// page leaves; the page-leave flush must carry it.
+test("Bob: two quick picks, then leaving the page, still saves the last one", async () => {
+  test.setTimeout(120_000);
+  const page = await bob.context().newPage();
+  let held = 0;
+  await page.route("**/tab-prefs", async (route) => {
+    if (route.request().method() === "PUT" && held++ === 0) await new Promise((r) => setTimeout(r, 2_000));
+    await route.continue().catch(() => {}); // the page may be gone by now
+  });
+  await page.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await expect(nav(page)).toBeVisible({ timeout: 30_000 });
+  await pickTeam(page, "Alpha");
+  await pickTeam(page, "Charlie");
+  await page.goto("about:blank"); // pagehide: the flush goes out
+  await page.close();
+  // The flush lands a moment later: open fresh pages until one shows it.
+  await expect(async () => {
+    const check = await bob.context().newPage();
+    try {
+      await check.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+      await expect(teamPicker(check)).toContainText("Charlie", { timeout: 10_000 });
+    } finally {
+      await check.close();
+    }
+  }).toPass({ timeout: 60_000 });
+});
+
+/** 1b-ii: Backlog, Sprint and Review narrow to the picked team. */
+async function teamViewsJourney(cql: boolean) {
+  await setQueryLanguage(alice.request, cql);
+  const filterSurface = (page: Page) =>
+    cql ? page.getByRole("group", { name: "How to filter" }) : page.getByRole("button", { name: /More filters|Fewer filters/ });
+
+  await bob.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await expect(nav(bob)).toBeVisible({ timeout: 30_000 });
+  await pickTeam(bob, "Alpha");
+
+  // Backlog (A's board): A's own and Alice's items; not B's; done and
+  // cancelled hidden until asked for.
+  await nav(bob).getByRole("link", { name: "Backlog", exact: true }).click();
+  await bob.waitForURL(`**${BASE}/boards/${slugs.backlogA}`, { timeout: 30_000 });
+  await expect(filterSurface(bob).first()).toBeVisible({ timeout: 30_000 });
+  // Exactly one filter surface: the other one must not render.
+  await expect(
+    cql ? bob.getByRole("button", { name: /More filters|Fewer filters/ }) : bob.getByRole("group", { name: "How to filter" }),
+  ).toHaveCount(0);
+  await expect(bob.getByText(TITLES.alpha, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(bob.getByText(TITLES.alice, { exact: true })).toBeVisible();
+  await expect(bob.getByText(TITLES.bravo, { exact: true })).toHaveCount(0);
+  await expect(bob.getByText(TITLES.done, { exact: true })).toHaveCount(0);
+  await expect(bob.getByText(TITLES.obe, { exact: true })).toHaveCount(0);
+  await bob.getByLabel("Show done and cancelled").check();
+  await expect(bob.getByText(TITLES.done, { exact: true })).toBeVisible();
+  await expect(bob.getByText(TITLES.obe, { exact: true })).toBeVisible();
+
+  // Sprint (A's board), and a URL that also names team B: still one filter.
+  for (const url of [`${BASE}/boards/${slugs.sprintA}`, `${BASE}/boards/${slugs.sprintA}?team=${ids.B}`]) {
+    await bob.goto(url, { waitUntil: "domcontentloaded" });
+    await expect(filterSurface(bob).first()).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText(TITLES.alpha, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText(TITLES.alice, { exact: true })).toBeVisible();
+    await expect(bob.getByText(TITLES.bravo, { exact: true })).toHaveCount(0);
+  }
+
+  // The Review board belongs to B: it keeps its team, and offers no team select.
+  await bob.goto(`${BASE}/boards/${slugs.reviewB}`, { waitUntil: "domcontentloaded" });
+  await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible({ timeout: 30_000 });
+  await expect(bob.locator("#ceremony-team")).toHaveCount(0);
+}
+
+test("Bob: the board views follow the picked team (query language off)", async () => {
+  test.setTimeout(180_000);
+  await teamViewsJourney(false);
+});
+
+test("Bob: the board views follow the picked team (query language on)", async ({ browser }) => {
+  test.setTimeout(180_000);
+  try {
+    await teamViewsJourney(true);
+  } finally {
+    await resetQueryLanguage(browser);
+  }
+});
+
+// #1511 review fix 1: the picker, lock chip and fallback note truncate, so a
+// long team name never pushes the tabs out of the header. toBeInViewport, not
+// toBeVisible: a tab scrolled out of the strip's overflow is still "visible".
+test("Alice: a long team name keeps the tabs in view", async () => {
+  test.setTimeout(120_000);
+  const P = `/api/v1/orgs/${ids.org}/projects/${ids.project}`;
+  const long = `Long ${"Team Name ".repeat(7)}End`; // 80 is the team-name limit
+  ids.long = (await api<{ id: string }>(alice, "POST", `${P}/teams`, { name: long })).id;
+  // A's Backlog board: the long team has no Backlog board, so the trigger, the
+  // lock chip (Alpha) and the fallback note all show at once.
+  await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+  await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
+  await pickTeam(alice, long);
+  await expect(alice.getByText(`No board for ${long}; showing Alpha's board`)).toBeVisible({ timeout: 30_000 });
+  // The picker is capped, so the tab strip keeps room for its tabs. (At the
+  // 1280px test width the strip scrolls even with short names, so Members is
+  // not the check: the first tab and the strip's own width are.)
+  await expect(nav(alice).getByRole("link", { name: "Backlog", exact: true })).toBeInViewport();
+  const picker = await alice.getByTestId("team-picker").boundingBox();
+  const strip = await nav(alice).boundingBox();
+  expect(picker!.width).toBeLessThanOrEqual(384);
+  expect(strip!.width).toBeGreaterThanOrEqual(150);
+  await pickTeam(alice, "All teams");
 });
 
 test("switch off: Bob's old strip, hidden tab and landing page are back exactly", async () => {

@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { KanbanBoard } from "@/components/boards/kanban/kanban-board";
+import { KanbanBoard, type TeamCountReport } from "@/components/boards/kanban/kanban-board";
+import { useEffectiveTeam, useTeamLayout } from "@/components/projects/team-layout-context";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Target, CalendarDays, Plus, ListChecks, ChevronRight, History } from "lucide-react";
+import { Target, CalendarDays, Plus, ListChecks, ChevronRight, ChevronLeft, History } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Sheet,
@@ -51,6 +52,28 @@ export function SprintBoard({
   // sprint. Collapsing undefined and null would make "All items" snap straight
   // back to the active sprint.
   const [selectedId, setSelectedId] = useState<string | null | undefined>(undefined);
+  // Team layout (USMCPO-58 1b-ii): the sprint picker lists one Program
+  // Increment at a time (§14) and "N items" counts the picked team (§13).
+  const { teamLayout } = useTeamLayout();
+  const eff = useEffectiveTeam();
+  // `?interval=` as the page opened, read once before the Kanban mounts (it
+  // waits for intervals) and so before it writes its auto-picked sprint to the
+  // URL. Not `useSearchParams`, so the existing tests' navigation mocks hold.
+  const [urlIntervalId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("interval"),
+  );
+  const [teamReport, setTeamReport] = useState<TeamCountReport | null>(null);
+  const handleTeamCount = useCallback((r: TeamCountReport) => {
+    setTeamReport((prev) =>
+      prev &&
+      prev.boardId === r.boardId &&
+      prev.intervalId === r.intervalId &&
+      prev.teamId === r.teamId &&
+      prev.count === r.count
+        ? prev
+        : r,
+    );
+  }, []);
   const pathname = usePathname();
   const orgSlug = pathname.split("/")[1];
   const intervalsHref = `/${orgSlug}/projects/${projectKey}/intervals`;
@@ -92,8 +115,19 @@ export function SprintBoard({
 
   // What the board is scoped to, said in words. It continues the pill row
   // rather than taking a row under it -- see SprintPicker's `trailing`.
+  // With a team picked, the whole-sprint count is never shown: only a report
+  // for this board, this sprint and this team (else no count).
+  const teamCountOn = eff.active && eff.teamId !== null;
+  const itemCountOverride: number | null | undefined = !teamCountOn || !shown
+    ? undefined
+    : teamReport &&
+        teamReport.boardId === boardId &&
+        teamReport.intervalId === shown.id &&
+        teamReport.teamId === eff.teamId
+      ? teamReport.count
+      : null;
   const summary = shown ? (
-    <SprintSummaryLine sprint={shown} />
+    <SprintSummaryLine sprint={shown} itemCountOverride={itemCountOverride} />
   ) : (
     <>
       <p className="text-xs text-[var(--text-muted)]">No active sprint — showing the full board.</p>
@@ -137,6 +171,8 @@ export function SprintBoard({
               onSelect={setSelectedId}
               onManage={() => setManageOpen(true)}
               trailing={summary}
+              perPi={teamLayout}
+              urlIntervalId={urlIntervalId}
             />
           ) : (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">{summary}</div>
@@ -163,6 +199,7 @@ export function SprintBoard({
             boardId={boardId}
             initialIntervalId={shown?.id}
             onIntervalChange={handleIntervalChange}
+            onTeamCount={handleTeamCount}
             // This board is already scoped to one sprint; a milestone spans
             // months and cuts across sprints, so the control filters an
             // all-or-nothing set here.
@@ -218,12 +255,22 @@ export function SprintPicker({
   onManage,
   now: nowProp,
   trailing,
+  perPi = false,
+  urlIntervalId = null,
 }: {
   intervals: Interval[];
   shownId: string | null;
   onSelect: (id: string | null) => void;
   onManage: () => void;
   now?: number;
+  /**
+   * Team layout (USMCPO-58 1b-ii, plan §14): list one Program Increment's
+   * sprints at a time, with ‹ › to the others and a "No PI" group for sprints
+   * outside any PI. Absent → today's row.
+   */
+  perPi?: boolean;
+  /** `?interval=` as the page opened; picks the first group in `perPi` mode. */
+  urlIntervalId?: string | null;
   /**
    * What follows the pills on their row: the shown sprint's name, dates and
    * summary. Placed as items of the row, so they wrap one unit at a time when
@@ -237,6 +284,28 @@ export function SprintPicker({
   const tree = useMemo(() => buildIntervalTree(intervals), [intervals]);
   // Explicit toggles only; everything else follows the default below.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
+
+  // ── Per-PI mode (Team layout) ────────────────────────────────────────────
+  const groups = useMemo(() => piGroups(tree), [tree]);
+  // Was `perPi` on when this picker mounted? If it turned on later (the
+  // switch flipped in this session), the first group is the one on screen.
+  const [perPiAtMount] = useState(perPi);
+  // The group the user moved to with ‹ ›, or that followed a pick.
+  const [groupKey, setGroupKey] = useState<string | null>(null);
+  // Follow `shownId` when it CHANGES after mount (a pill or the filter bar), not
+  // the auto-picked sprint the board opened on. "All items" (null) keeps the group.
+  const [lastShownId, setLastShownId] = useState(shownId);
+  if (shownId !== lastShownId) {
+    setLastShownId(shownId);
+    const g = shownId ? groupKeyOf(groups, shownId) : null;
+    if (g) setGroupKey(g);
+  }
+  const openGroupKey =
+    (groupKey && groups.some((g) => g.key === groupKey) ? groupKey : null) ??
+    (perPiAtMount
+      ? firstGroupKey(groups, urlIntervalId, now)
+      : ((shownId ? groupKeyOf(groups, shownId) : null) ?? firstGroupKey(groups, urlIntervalId, now)));
+  const groupIdx = Math.max(0, groups.findIndex((g) => g.key === openGroupKey));
 
   const sprintPill = (c: Interval) => (
     <button
@@ -287,7 +356,19 @@ export function SprintPicker({
           <ListChecks className="h-3 w-3" /> Manage
         </button>
 
-        {tree.pis.length === 0
+        {perPi && tree.pis.length > 0 ? (
+          <PerPiGroup
+            group={groups[groupIdx]}
+            hasPrev={groupIdx > 0}
+            hasNext={groupIdx < groups.length - 1}
+            onPrev={() => setGroupKey(groups[groupIdx - 1].key)}
+            onNext={() => setGroupKey(groups[groupIdx + 1].key)}
+            shownId={shownId}
+            onSelect={onSelect}
+            sprintPill={sprintPill}
+            now={now}
+          />
+        ) : tree.pis.length === 0
           ? flat.map(sprintPill)
           : (
             <>
@@ -390,6 +471,120 @@ export function SprintPicker({
   );
 }
 
+interface PiGroup {
+  /** The PI's id, or NO_PI_KEY for sprints outside any PI. */
+  key: string;
+  pi: Interval | null;
+  sprints: Interval[];
+}
+
+const NO_PI_KEY = "__no_pi__";
+
+/** The PIs by number, then "No PI" when there are sprints outside every PI. */
+function piGroups(tree: ReturnType<typeof buildIntervalTree<Interval>>): PiGroup[] {
+  const groups: PiGroup[] = tree.pis.map(({ interval, children }) => ({
+    key: interval.id,
+    pi: interval,
+    sprints: children,
+  }));
+  if (tree.standalone.length > 0) groups.push({ key: NO_PI_KEY, pi: null, sprints: tree.standalone });
+  return groups;
+}
+
+/** The group holding this interval (a sprint in it, or the PI itself). */
+function groupKeyOf(groups: PiGroup[], id: string): string | null {
+  return groups.find((g) => g.pi?.id === id || g.sprints.some((s) => s.id === id))?.key ?? null;
+}
+
+/**
+ * The group the row opens on (parent plan §6): the one holding `?interval=`,
+ * else the current PI (ACTIVE, else the one whose dates hold today), else the
+ * latest PI (highest number).
+ */
+function firstGroupKey(groups: PiGroup[], urlIntervalId: string | null, now: number): string | null {
+  const fromUrl = urlIntervalId ? groupKeyOf(groups, urlIntervalId) : null;
+  if (fromUrl) return fromUrl;
+  const pis = groups.filter((g) => g.pi !== null);
+  const active = pis.find((g) => g.pi!.status === "ACTIVE");
+  if (active) return active.key;
+  const current = pis.find(
+    (g) => new Date(g.pi!.startDate).getTime() <= now && now <= new Date(g.pi!.endDate).getTime(),
+  );
+  if (current) return current.key;
+  return pis.length > 0 ? pis[pis.length - 1].key : (groups[0]?.key ?? null);
+}
+
+/**
+ * One PI's sprints between ‹ and › (Team layout, plan §14). The arrows change
+ * only which group is listed, never the board. The PI pill scopes the board to
+ * the PI, as in the grouped row; "No PI" is a plain label.
+ */
+function PerPiGroup({
+  group,
+  hasPrev,
+  hasNext,
+  onPrev,
+  onNext,
+  shownId,
+  onSelect,
+  sprintPill,
+  now,
+}: {
+  group: PiGroup;
+  hasPrev: boolean;
+  hasNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  shownId: string | null;
+  onSelect: (id: string | null) => void;
+  sprintPill: (c: Interval) => ReactNode;
+  now: number;
+}) {
+  const arrow =
+    "inline-flex items-center rounded-full p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--primary-tint)] hover:text-[var(--primary)] disabled:pointer-events-none disabled:opacity-40";
+  const pi = group.pi;
+  const label = pi ? pi.name || `PI ${pi.number}` : "No PI";
+  const past = pi ? isPastProgramIncrement(pi, now) : false;
+  return (
+    <>
+      <button type="button" aria-label="Previous Program Increment" disabled={!hasPrev} onClick={onPrev} className={arrow}>
+        <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+      </button>
+      <div
+        role="group"
+        aria-label={label}
+        className={cn(
+          "inline-flex flex-wrap items-center gap-1 rounded-full border border-dashed px-1 py-0.5",
+          past || !pi ? "border-[var(--border)]" : "border-[var(--primary)]/40",
+        )}
+      >
+        {pi ? (
+          <button
+            type="button"
+            aria-pressed={pi.id === shownId}
+            onClick={() => onSelect(pi.id)}
+            className={cn(pillClass(pi.id === shownId), "inline-flex items-center gap-1 font-medium")}
+          >
+            <span className="sr-only">Show all work in </span>
+            {label}
+            {past && (
+              <span className="rounded bg-muted px-1 text-[10px] font-normal uppercase text-[var(--text-muted)]">
+                Past
+              </span>
+            )}
+          </button>
+        ) : (
+          <span className="px-1.5 text-xs font-medium text-[var(--text-muted)]">No PI</span>
+        )}
+        {group.sprints.map(sprintPill)}
+      </div>
+      <button type="button" aria-label="Next Program Increment" disabled={!hasNext} onClick={onNext} className={arrow}>
+        <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+      </button>
+    </>
+  );
+}
+
 /** Column skeleton shown while the intervals fetch resolves (so the Kanban can
  *  mount already seeded with the active sprint — see the gate above). */
 function KanbanBoardMountSkeleton() {
@@ -434,7 +629,15 @@ function KanbanBoardMountSkeleton() {
  * a second line. The goal starts at 8rem, grows into what the row has left and
  * truncates there, so a sentence-long goal costs one line at most.
  */
-function SprintSummaryLine({ sprint }: { sprint: IntervalWithCount }) {
+function SprintSummaryLine({
+  sprint,
+  itemCountOverride,
+}: {
+  sprint: IntervalWithCount;
+  /** A number replaces the sprint's own count; `null` hides the count; absent
+   *  keeps today's behaviour (Team layout's team count, plan §13). */
+  itemCountOverride?: number | null;
+}) {
   const start = new Date(sprint.startDate);
   const end = new Date(sprint.endDate);
   const now = new Date();
@@ -452,7 +655,11 @@ function SprintSummaryLine({ sprint }: { sprint: IntervalWithCount }) {
   // PI's own `workItems` count is structurally zero. Printing "0 items" over a
   // board full of rows would be worse than printing nothing.
   const isPi = sprint.intervalKind === "PROGRAM_INCREMENT";
-  const itemCount = isPi ? undefined : sprint._count?.workItems;
+  const itemCount = isPi
+    ? undefined
+    : itemCountOverride === undefined
+      ? sprint._count?.workItems
+      : (itemCountOverride ?? undefined);
   const report = sprint.report as {
     velocity?: number;
     completedStoryPoints?: number;

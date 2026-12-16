@@ -113,6 +113,7 @@ export function CreateWorkItemDialog({
   initialStartDate,
   initialDueDate,
   initialColumnKey,
+  initialTeamId,
   duplicateSource,
   onCreated,
 }: {
@@ -146,6 +147,12 @@ export function CreateWorkItemDialog({
    * column, the picker falls back to its first status.
    */
   initialColumnKey?: string | null;
+  /**
+   * The team to start on, a SEED like the dates (USMCPO-58 1b-ii: Team layout
+   * passes the picked team so a new item stays in the narrowed view). Applied
+   * only when the dialog opens, never while it is open: see the reset effect.
+   */
+  initialTeamId?: string | null;
   /** When set, the dialog opens as a "Duplicate work item" draft pre-filled from
    *  this source item (COSMOS-13). The user edits before creating; comments,
    *  activity, and status are never carried over (they aren't part of create). */
@@ -257,6 +264,14 @@ export function CreateWorkItemDialog({
     [memberOptions, assigneeSearch],
   );
 
+  // Read by the reset effect when the dialog opens. A ref, not a dependency:
+  // the reset wipes the form, and the header team can change while the dialog
+  // is open (a failed save reverts it), which must not blank what was typed.
+  const initialTeamIdRef = useRef(initialTeamId);
+  useEffect(() => {
+    initialTeamIdRef.current = initialTeamId;
+  }, [initialTeamId]);
+
   // Reset the form each time the dialog opens; default the project. In duplicate
   // mode the seed effect below owns initialization, so skip the reset — otherwise
   // a parent re-render (which recreates `projects`) would blank the pre-filled
@@ -276,7 +291,7 @@ export function CreateWorkItemDialog({
       setStartDate(initialStartDate ?? "");
       setDueDate(initialDueDate ?? "");
       setIntervalId(null);
-      setTeamId(null);
+      setTeamId(initialTeamIdRef.current ?? null);
       setDescription("");
       setSections(EMPTY_SECTIONS);
       setLabels(initialLabelsText);

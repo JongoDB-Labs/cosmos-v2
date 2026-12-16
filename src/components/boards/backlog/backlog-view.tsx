@@ -3,7 +3,7 @@
 import { useBoardQuery } from "@/components/boards/shared/use-board-query";
 import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
 import { useMemo, useState, useCallback, useRef } from "react";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadError } from "@/components/ui/load-error";
 import { loadErrorMessage } from "@/lib/query/load-state";
 import { useLoadState } from "@/hooks/use-load-state";
@@ -40,6 +40,8 @@ import { jsonFetch } from "@/lib/query/json-fetcher";
 import { useOrgQueryKey } from "@/lib/query/keys";
 import { FilterBar, emptyFilters, type BoardFilters } from "@/components/boards/shared/filter-bar";
 import { teamsByUser, type TeamLike } from "@/lib/teams/item-teams";
+import { useTeamStep, passesTeamStep, newItemTeamId } from "@/components/boards/shared/team-step";
+import type { StatusColumn } from "@/lib/boards/project-statuses";
 import { matchesFilters } from "@/lib/work-items/board-filters";
 import { useProjectStatuses } from "@/hooks/use-project-statuses";
 import { useOrgMutation } from "@/lib/query/use-org-mutation";
@@ -60,6 +62,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Button } from "@/components/ui/button";
 import { ActionMenu, type ActionMenuGroup } from "@/components/ui/action-menu";
 import { DeleteWorkItemDialog } from "@/components/work-items/delete-work-item-dialog";
 import { usePermissions, Permission } from "@/components/providers/permissions-provider";
@@ -73,6 +76,7 @@ import {
   BoardToolbar,
   BoardToolbarActions,
   BoardToolbarMeta,
+  BoardToggle,
   HideDoneToggle,
 } from "@/components/boards/shared/board-toolbar";
 import { BoardCreateMenu } from "@/components/boards/shared/board-create-menu";
@@ -162,6 +166,11 @@ export function BacklogView({
   const currentUserId = useCurrentUserId();
 
   const [hideDone, setHideDone] = useState(false);
+  // Team layout (USMCPO-58 1b-ii, plan §15): done AND cancelled are hidden by
+  // default, with a toggle to show them. Lives beside `hideDone`, which keeps
+  // today's behaviour when the switch is off; a refresh that flips the switch
+  // swaps between them without a remount.
+  const [showResolved, setShowResolved] = useState(false);
   // FR "Assigned to me": one-click filter to the current user, combinable with
   // "Hide done" (both fold into `visibleItems` below).
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -236,15 +245,36 @@ export function BacklogView({
   // nothing (board-filters.ts).
   const teams: TeamLike[] = useMemo(() => teamsQ.data ?? [], [teamsQ.data]);
   const teamsByUserId = useMemo(() => teamsByUser(teams), [teams]);
+  // Team layout (USMCPO-58 1b-ii): the header's team replaces the FilterBar's
+  // team on this board. Inactive → a pass-through, today's behaviour.
+  const teamStep = useTeamStep(filters, setFilters);
+  const { eff } = teamStep;
+  const barFilters = teamStep.barFilters;
   const barFiltered = useMemo(
     () =>
       items.filter((it) =>
         boardQuery.enabled
           ? boardQuery.keep(it)
-          : matchesFilters(it, filters, [], teamsByUserId, undefined, { intervalChildren }),
+          : matchesFilters(it, barFilters, [], teamsByUserId, undefined, { intervalChildren }),
       ),
-    [items, filters, boardQuery, intervalChildren, teamsByUserId],
+    [items, barFilters, boardQuery, intervalChildren, teamsByUserId],
   );
+  // The team step, after both filter surfaces (a CQL `team = …` clause and the
+  // header team both apply).
+  const teamFiltered = useMemo(
+    () => (eff.active ? barFiltered.filter((it) => passesTeamStep(eff, it, teamsByUserId)) : barFiltered),
+    [barFiltered, eff, teamsByUserId],
+  );
+  // Every status of the project, archived ones too, so a custom CANCELLED
+  // status counts even on a Backlog board with no columns of its own. Only
+  // while Team layout is active; same request and key as the Dashboard's.
+  const allStatusesQ = useQuery({
+    queryKey: useOrgQueryKey("statuses", projectId, "archived"),
+    queryFn: () => jsonFetch<StatusColumn[]>(`${basePath}/statuses?archived=true`),
+    enabled: eff.active,
+  });
+  // Fail open: while loading or after an error nothing is hidden.
+  const allStatuses = eff.active ? allStatusesQ.data : undefined;
   const members: OrgMember[] = useMemo(() => membersQ.data ?? [], [membersQ.data]);
 
   const loading =
@@ -436,13 +466,26 @@ export function BacklogView({
     [],
   );
 
+  // Active: after the team step and Assigned to me, before done/cancelled.
+  const mineFiltered = useMemo(
+    () =>
+      assignedToMe && currentUserId
+        ? teamFiltered.filter((i) => isAssignedTo(i, currentUserId))
+        : teamFiltered,
+    [teamFiltered, assignedToMe, currentUserId],
+  );
   const visibleItems = useMemo(() => {
+    if (eff.active) {
+      return showResolved || !allStatuses
+        ? mineFiltered
+        : mineFiltered.filter((i) => !isWorkItemResolved(i, allStatuses));
+    }
     let list = hideDone ? barFiltered.filter((i) => !isDone(i)) : barFiltered;
     if (assignedToMe && currentUserId) {
       list = list.filter((i) => isAssignedTo(i, currentUserId));
     }
     return list;
-  }, [barFiltered, hideDone, isDone, assignedToMe, currentUserId]);
+  }, [eff.active, showResolved, allStatuses, mineFiltered, barFiltered, hideDone, isDone, assignedToMe, currentUserId]);
 
   // Top "Backlog" section = items with no interval, ranked.
   const backlogItems = useMemo(
@@ -635,13 +678,20 @@ export function BacklogView({
       control twice. The bar's version has the same semantics, co-assignees
       included. */}
   <BoardToolbarActions>
-    <HideDoneToggle checked={hideDone} onChange={setHideDone} />
+    {eff.active ? (
+      <BoardToggle checked={showResolved} onChange={setShowResolved}>
+        Show done and cancelled
+      </BoardToggle>
+    ) : (
+      <HideDoneToggle checked={hideDone} onChange={setHideDone} />
+    )}
     <NewWorkItemButton
       ref={newIssueRef}
       orgId={orgId}
       projectId={projectId}
       projectKey={projectKey}
       boardId={boardId}
+      initialTeamId={newItemTeamId(eff)}
       onCreated={() => qc.invalidateQueries({ queryKey: itemsKey })}
     />
   </BoardToolbarActions>
@@ -653,11 +703,12 @@ export function BacklogView({
         <BoardQueryBar orgId={orgId} q={boardQuery} actions={boardActions} />
       ) : (
         <FilterBar
-          filters={filters}
-          onFilterChange={setFilters}
+          filters={barFilters}
+          onFilterChange={teamStep.onBarChange}
           members={membersQ.data ?? []}
           intervals={intervals}
           teams={teams}
+          hideTeamControl={teamStep.hideTeamControl}
           orgId={orgId}
           boardColumns={projectStatuses}
           actions={boardActions}
@@ -671,6 +722,17 @@ export function BacklogView({
             icon={ListChecks}
             title="No work items yet"
             description="Create work items to start building your product backlog."
+          />
+        </div>
+      ) : eff.active && totalVisible === 0 ? (
+        <div className="flex flex-1 items-center justify-center">
+          <TeamLayoutBacklogEmpty
+            barCount={barFiltered.length}
+            teamCount={teamFiltered.length}
+            mineCount={mineFiltered.length}
+            assignedToMe={assignedToMe}
+            teamName={teams.find((t) => eff.active && t.id === eff.teamId)?.name ?? "this team"}
+            onShowResolved={() => setShowResolved(true)}
           />
         </div>
       ) : totalVisible === 0 ? (
@@ -852,6 +914,53 @@ function DroppableList({
         {children}
       </div>
     </SortableContext>
+  );
+}
+
+/**
+ * Empty states with Team layout active (USMCPO-58 1b-ii, plan §15), checked in
+ * order on counts the view already has: other filters left nothing, then the
+ * team step, then Assigned to me, then only done or cancelled items remain.
+ * (No items at all is handled before this, with today's copy.)
+ */
+function TeamLayoutBacklogEmpty({
+  barCount,
+  teamCount,
+  mineCount,
+  assignedToMe,
+  teamName,
+  onShowResolved,
+}: {
+  barCount: number;
+  teamCount: number;
+  mineCount: number;
+  assignedToMe: boolean;
+  teamName: string;
+  onShowResolved: () => void;
+}) {
+  if (barCount === 0) {
+    return assignedToMe ? (
+      <EmptyState icon={ListChecks} title="Nothing assigned to you" description="No items here are assigned to you." />
+    ) : (
+      <EmptyState icon={ListChecks} title="No items match these filters." />
+    );
+  }
+  if (teamCount === 0) {
+    return <EmptyState icon={ListChecks} title={`No items for ${teamName} in this backlog.`} />;
+  }
+  if (mineCount === 0) {
+    return <EmptyState icon={ListChecks} title="Nothing assigned to you" description="No items here are assigned to you." />;
+  }
+  return (
+    <EmptyState
+      icon={ListChecks}
+      title="Everything here is done or cancelled."
+      action={
+        <Button variant="outline" size="sm" onClick={onShowResolved}>
+          Show done and cancelled
+        </Button>
+      }
+    />
   );
 }
 

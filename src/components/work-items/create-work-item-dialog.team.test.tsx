@@ -133,3 +133,57 @@ describe("CreateWorkItemDialog — Team (COSMOS-204)", () => {
     expect(screen.queryByRole("combobox", { name: "Team" })).toBeNull();
   });
 });
+
+// USMCPO-58 1b-ii: Team layout seeds the picked team so a new item stays in the
+// narrowed view. A seed only: editable, applied when the dialog opens, and
+// never applied while it is open (that would wipe the half-filled form).
+describe("CreateWorkItemDialog — initialTeamId seed (USMCPO-58)", () => {
+  function renderSeeded(initialTeamId: string | undefined, open = true) {
+    const ui = (team: string | undefined, isOpen: boolean) => (
+      <CreateWorkItemDialog
+        orgId="o1"
+        open={isOpen}
+        onOpenChange={vi.fn()}
+        projects={[{ id: "p1", key: "ENG", name: "Engineering" }]}
+        prefilledProjectId="p1"
+        initialTeamId={team}
+        onCreated={vi.fn()}
+      />
+    );
+    const r = render(ui(initialTeamId, open));
+    return { rerender: (team: string | undefined, isOpen = true) => r.rerender(ui(team, isOpen)) };
+  }
+
+  it("opens on the seeded team and sends it", async () => {
+    mockApi(TEAMS);
+    const user = userEvent.setup();
+    renderSeeded("team-pl");
+    const team = (await screen.findByRole("combobox", { name: "Team" })) as HTMLSelectElement;
+    expect(team.value).toBe("team-pl");
+    await fillRequired(user);
+    await user.click(screen.getByRole("button", { name: "Create work item" }));
+    await waitFor(() => expect(postBody()).not.toBeNull());
+    expect(postBody().teamId).toBe("team-pl");
+  });
+
+  it("a new seed while open keeps the typed title and the team", async () => {
+    mockApi(TEAMS);
+    const user = userEvent.setup();
+    const r = renderSeeded("team-pl");
+    const team = (await screen.findByRole("combobox", { name: "Team" })) as HTMLSelectElement;
+    await user.type(screen.getByLabelText("Title"), "Half typed");
+    r.rerender("team-cs");
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Half typed");
+    expect(team.value).toBe("team-pl");
+  });
+
+  it("the next open uses the newest seed", async () => {
+    mockApi(TEAMS);
+    const r = renderSeeded("team-pl");
+    await screen.findByRole("combobox", { name: "Team" });
+    r.rerender("team-cs", false);
+    r.rerender("team-cs", true);
+    const team = (await screen.findByRole("combobox", { name: "Team" })) as HTMLSelectElement;
+    await waitFor(() => expect(team.value).toBe("team-cs"));
+  });
+});

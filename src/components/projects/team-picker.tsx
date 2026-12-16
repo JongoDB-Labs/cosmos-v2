@@ -100,11 +100,20 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
   // The team filter is not used on other board types, feature pages, settings
   // or the builder. (A board URL the list does not hold: unknown, no note.)
   const unused = !page.slotPage && !slotOfBoard && !(page.boardUrl && !page.board);
+  const labels: Record<string, string> = { [ALL_TEAMS]: "All teams", ...Object.fromEntries(teams.map((t) => [t.id, t.name])) };
 
   return (
-    <div className="flex shrink-0 items-center gap-2" title="Filters the five board tabs. It does not change who can see what.">
+    // Long team names must not push the tabs and the settings button out of
+    // the header (#1511 review): the root is capped and every text truncates.
+    // The layout's identity group is shrink-0 and shared with switch-off
+    // projects, so the cap lives here, not there.
+    <div
+      data-testid="team-picker"
+      className="flex min-w-0 max-w-sm items-center gap-2"
+      title="Filters the five board tabs. It does not change who can see what."
+    >
       <Select
-        items={{ [ALL_TEAMS]: "All teams", ...Object.fromEntries(teams.map((t) => [t.id, t.name])) }}
+        items={labels}
         value={headerTeamId ?? ALL_TEAMS}
         onValueChange={(v) => onChange(v as string | null)}
       >
@@ -112,9 +121,11 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
           size="sm"
           aria-label="Team"
           aria-describedby={unused ? noteId : undefined}
-          className={cn("h-7 text-xs", unused && "opacity-60")}
+          className={cn("h-7 min-w-0 max-w-40 text-xs", unused && "opacity-60")}
         >
-          <SelectValue />
+          <SelectValue className="min-w-0">
+            {(v: string | null) => <span className="truncate">{labels[v ?? ALL_TEAMS] ?? ""}</span>}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={ALL_TEAMS}>All teams</SelectItem>
@@ -128,16 +139,21 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
       {locked && (
         <span
           role="note"
-          className="flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+          className="flex min-w-0 max-w-32 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
           aria-label={`This board belongs to ${teamName(locked.teamId)}`}
+          title={teamName(locked.teamId)}
         >
-          <Lock className="h-3 w-3" aria-hidden />
-          {teamName(locked.teamId)}
+          <Lock className="h-3 w-3 shrink-0" aria-hidden />
+          <span className="truncate">{teamName(locked.teamId)}</span>
         </span>
       )}
-      {fallbackNote && <span className="text-xs text-muted-foreground">{fallbackNote}</span>}
+      {fallbackNote && (
+        <span className="min-w-0 truncate text-xs text-muted-foreground" title={fallbackNote}>
+          {fallbackNote}
+        </span>
+      )}
       {unused && (
-        <span id={noteId} className="text-xs text-muted-foreground">
+        <span id={noteId} className="min-w-0 truncate text-xs text-muted-foreground">
           Team filter not used on this page
         </span>
       )}
