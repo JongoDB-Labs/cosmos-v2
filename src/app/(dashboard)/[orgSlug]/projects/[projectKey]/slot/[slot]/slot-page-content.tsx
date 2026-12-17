@@ -27,7 +27,7 @@ export async function SlotPageContent({ params }: PageParams) {
   if (!project || !(await canReadProject(ctx, project.id))) notFound();
   if (!isTeamLayout(project) || !isSlotKey(slot)) notFound();
 
-  const base = `/${orgSlug}/projects/${projectKey}`;
+  const base = `/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectKey)}`;
   const { tabsInput, flags } = await loadTeamLayoutInput(ctx, project, base);
   // A stale link heals: a board the viewer can see fills the slot now.
   const filled = slotBoard(tabsInput.boards, slot, tabsInput.headerTeamId);

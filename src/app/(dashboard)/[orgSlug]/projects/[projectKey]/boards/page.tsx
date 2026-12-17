@@ -11,5 +11,5 @@ type PageParams = {
  */
 export default async function BoardsIndexPage({ params }: PageParams) {
   const { orgSlug, projectKey } = await params;
-  redirect(`/${orgSlug}/projects/${projectKey}`);
+  redirect(`/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectKey)}`);
 }
