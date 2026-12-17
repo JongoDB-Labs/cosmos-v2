@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.585.0",
+    date: "2026-12-17",
+    title: "Stand-up on the Sprint tab",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Team layout projects: the Sprint tab has a Stand-up switch that groups the board by person and shows what changed since the last working day, new comments, and blocked work.",
+      },
+    ],
+  },
+  {
     version: "2.584.0",
     date: "2026-12-17",
     title: "Cosmo drafts larger plans",

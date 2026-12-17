@@ -40,7 +40,7 @@ vi.mock("@/components/boards/kanban/kanban-board", () => ({
 }));
 vi.mock("@/components/intervals/intervals-workspace", () => ({ IntervalsWorkspace: () => null }));
 vi.mock("@/components/projects/team-layout-context", () => ({
-  useTeamLayout: () => ({ teamLayout: h.on }),
+  useTeamLayout: () => ({ teamLayout: h.on, standup: false, setStandup: vi.fn(), writeTabPrefs: vi.fn() }),
   useEffectiveTeam: () => h.eff,
 }));
 

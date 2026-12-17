@@ -384,3 +384,35 @@ describe("KanbanCard title heading level", () => {
     expect(screen.getByRole("heading", { level: 4, name: "Test card" })).toBeTruthy();
   });
 });
+
+// USMCPO-58 1d — stand-up markers on a card.
+describe("KanbanCard stand-up markers", () => {
+  afterEach(() => {
+    cleanup();
+  });
+  const entry = { id: "w1", changes: [] as ("status" | "assignee" | "sprint")[], inProgress: false, movedToDone: false, newComments: 0 as number | null, blocked: false };
+
+  it("no chips without a summary entry", () => {
+    renderCard();
+    expect(screen.queryByTestId("standup-markers")).toBeNull();
+  });
+
+  it("one text chip per change, done, comments and blocked", () => {
+    renderCard({
+      standup: { ...entry, changes: ["status", "assignee", "sprint"], movedToDone: true, newComments: 3, blocked: true },
+      standupDay: "Fri",
+    });
+    for (const t of ["Status moved", "Reassigned", "Sprint changed", "Done since Fri", "3 new comments", "Blocked"]) {
+      expect(screen.getByText(t)).toBeTruthy();
+    }
+  });
+
+  it("no chip for false, zero or null; null comments show no comment chip", () => {
+    renderCard({ standup: { ...entry, newComments: null }, standupDay: "Fri" });
+    expect(screen.queryByTestId("standup-markers")).toBeNull();
+    cleanup();
+    renderCard({ standup: { ...entry, newComments: 0, blocked: true }, standupDay: "Fri" });
+    expect(screen.queryByText(/new comment/)).toBeNull();
+    expect(screen.getByText("Blocked")).toBeTruthy();
+  });
+});

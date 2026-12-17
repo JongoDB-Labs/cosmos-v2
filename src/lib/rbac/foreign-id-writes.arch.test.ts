@@ -187,6 +187,9 @@ const INLINE: Record<string, Record<string, string>> = {
   // draft_work_item_batch: the same draft rows, saved through createBatch and appendBatchRows.
   "src/lib/ai/executors/work-item-batches.ts": BATCH_ROW_FIELDS,
   "src/app/api/admin/auth-providers/route.ts": { clientId: "an OAuth app's client id at the identity provider, not a row" },
+  [`${API}projects/[projectId]/boards/[boardId]/standup/route.ts`]: {
+    ids: "a read: intersected with this project's non-archived items (loadStandupSummary); nothing is stored",
+  },
   [`${API}agent-policy/route.ts`]: {
     allowedProjectIds: "an allowlist that only narrows what the assistant may touch: an id that isn't the org's own project matches nothing",
   },

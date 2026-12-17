@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -198,6 +198,12 @@ interface FilterBarProps {
    * `teams={[]}` instead is not allowed (board-chrome-ownership arch test).
    */
   hideTeamControl?: boolean;
+  /**
+   * Show this swimlane, locked, with the stand-up note beside it. Display
+   * only: `filters.swimlaneBy` and the URL keep the user's own choice
+   * (stand-up, USMCPO-58 1d).
+   */
+  swimlaneLock?: SwimlaneKey;
   /**
    * Labels actually present on THIS board's items. Derived from what is on
    * screen rather than the org catalog, so the menu never offers a label that
@@ -472,21 +478,44 @@ const priorityColors: Record<string, string> = {
   LOW: "bg-green-500/20 text-green-400",
 };
 
+/** Why the swimlane is locked while stand-up groups the board by person. */
+export const STANDUP_SWIMLANE_NOTE = "Grouped by person for stand-up";
+
 /**
  * The swimlane choice on its own: presentation, not a filter (see the note in
  * filter-baseline), so a board using the query language keeps it beside the
  * query bar.
  */
-export function SwimlaneSelect({ value, onChange }: { value: SwimlaneKey; onChange: (v: SwimlaneKey) => void }) {
+export function SwimlaneSelect({
+  value,
+  onChange,
+  disabled = false,
+  note,
+}: {
+  value: SwimlaneKey;
+  onChange: (v: SwimlaneKey) => void;
+  /** Locked by the board (stand-up groups by person, USMCPO-58 1d). */
+  disabled?: boolean;
+  /** Why it is locked: visible beside the select and its description. */
+  note?: string;
+}) {
+  const noteId = useId();
+  const showNote = disabled && !!note;
   return (
     <div className="flex items-center gap-1">
       <span className="text-xs text-muted-foreground mr-1">Swimlanes:</span>
       <Select
         items={Object.fromEntries(SWIMLANE_OPTIONS.map((o) => [o.value, o.label]))}
         value={value}
+        disabled={disabled}
         onValueChange={(v) => onChange(VALID_SWIMLANES.has(v as string) ? (v as SwimlaneKey) : "none")}
       >
-        <SelectTrigger size="sm" aria-label="Group into swimlanes" className="h-7 text-xs">
+        <SelectTrigger
+          size="sm"
+          aria-label="Group into swimlanes"
+          aria-describedby={showNote ? noteId : undefined}
+          className="h-7 text-xs"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -497,6 +526,11 @@ export function SwimlaneSelect({ value, onChange }: { value: SwimlaneKey; onChan
           ))}
         </SelectContent>
       </Select>
+      {showNote && (
+        <span id={noteId} className="text-xs text-muted-foreground">
+          {note}
+        </span>
+      )}
     </div>
   );
 }
@@ -526,6 +560,7 @@ export function FilterBar({
   intervals,
   teams = [],
   hideTeamControl = false,
+  swimlaneLock,
   presentLabelNames = [],
   boardColumns = [],
   milestoneOptions = [],
@@ -737,7 +772,9 @@ export function FilterBar({
 
       {showSwimlane && (
         <SwimlaneSelect
-          value={filters.swimlaneBy}
+          value={swimlaneLock ?? filters.swimlaneBy}
+          disabled={swimlaneLock !== undefined}
+          note={swimlaneLock !== undefined ? STANDUP_SWIMLANE_NOTE : undefined}
           onChange={(swimlaneBy) => onFilterChange({ ...filters, swimlaneBy })}
         />
       )}
