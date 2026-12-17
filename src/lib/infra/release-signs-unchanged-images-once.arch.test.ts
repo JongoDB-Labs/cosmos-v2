@@ -45,11 +45,13 @@ const ALL = [APP, MIGRATE, POSTGRES, PROXY];
 
 // `signed` holds one signed ref per line. `verify` looks a ref up there and
 // `sign` adds it, unless the ref is listed in `lost` (cosign reports success,
-// nothing lands) or `refused` (cosign fails).
+// nothing lands) or `refused` (cosign fails). With `timeout` set, every `verify`
+// fails, whatever is signed.
 const COSIGN = `#!/bin/bash
 echo "cosign $*" >> "$FAKE/calls"
 ref="\${@: -1}"
 if [ "$1" = verify ]; then
+  [ -e "$FAKE/timeout" ] && { echo "Error: context deadline exceeded" >&2; exit 1; }
   if grep -qxF "$ref" "$FAKE/signed"; then echo '[{"critical":{}}]'; exit 0; fi
   for i in $(seq 1 30); do echo "detail $i" >&2; done
   echo "Error: no signatures found for $ref" >&2
@@ -68,7 +70,13 @@ name="\${4##*/}"; echo "sha256:\${name%%:*}"
 let dir = "";
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-type World = { signed?: string[]; lost?: string[]; refused?: string[]; registryDown?: boolean };
+type World = {
+  signed?: string[];
+  lost?: string[];
+  refused?: string[];
+  registryDown?: boolean;
+  timeout?: boolean;
+};
 function run(target: Step, world: World = {}) {
   dir = mkdtempSync(join(tmpdir(), "release-sign-"));
   const put = (name: string, text: string) => writeFileSync(join(dir, name), text);
@@ -81,6 +89,7 @@ function run(target: Step, world: World = {}) {
   put("lost", lines(world.lost));
   put("refused", lines(world.refused));
   if (world.registryDown) put("registry-down", "");
+  if (world.timeout) put("timeout", "");
 
   // How GitHub runs a `run:` step that names no `shell:`: no pipefail.
   const r = spawnSync("bash", ["-e", "-c", target.run ?? ""], {
@@ -141,6 +150,14 @@ describe("the signing step", () => {
     expect(r.signs).toEqual(ALL.map(sign));
     expect(r.log).toContain(`no signatures found for ${POSTGRES}`);
     expect(r.log).not.toContain("already signed");
+  });
+
+  it("signs once more when the check itself fails, and says so", () => {
+    const r = run(SIGN, { signed: ALL, timeout: true });
+    expect(r.status, r.log).toBe(0);
+    expect(r.signs).toEqual(ALL.map(sign));
+    expect(r.log).toMatch(/could not verify a signature: \S+postgres@sha256:postgres \(\d+s\)/);
+    expect(r.log).toContain("context deadline exceeded");
   });
 
   it("signs app and migrate even when they are already signed", () => {

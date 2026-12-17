@@ -392,15 +392,19 @@ jobs:
       # gcpkms://…) so gov verifiers can trust the KMS cert without public Rekor.
       # Both attestations attach to the SAME digest. No product/signing_mode gate.
       #
-      # Postgres and proxy are signed only when they have no valid signature yet.
+      # Postgres and proxy are signed only when the check below finds no valid
+      # signature, or cannot finish (then one extra signature is harmless).
       # They come out byte-identical release after release, and a signature
       # belongs to the digest, so signing every time only made the list longer.
       # At about 850 on the postgres digest, `cosign verify` (which downloads all
       # of them, and stops after three minutes) failed 17 of 26 releases at the
       # gate below. App and migrate are new in every release: always signed.
+      # So a postgres or proxy signature names the release that first signed that
+      # digest: verify it by repository, not by release tag.
       #
-      # cosign stays alone in the `if`: piped into `tail` there, the `if` would
-      # read tail's exit status, and an unsigned image would count as signed.
+      # cosign stays alone in the `if`, so the result does not hang on `pipefail`:
+      # without it, a pipe into `tail` there would make an unsigned image count as
+      # signed.
       - name: cosign sign (keyless — always)
         env:
           COSIGN_EXPERIMENTAL: "1"
@@ -422,7 +426,7 @@ jobs:
               echo "already signed: $ref ($((SECONDS - start))s)"
               return 0
             fi
-            echo "no valid signature yet: $ref ($((SECONDS - start))s) — signing. cosign said:"
+            echo "could not verify a signature: $ref ($((SECONDS - start))s) — signing. cosign said:"
             printf '%s\n' "$err" | tail -n 20
             cosign sign --yes "$ref"
           }
