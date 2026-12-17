@@ -50,13 +50,19 @@ const { chartMock, io } = vi.hoisted(() => {
   type Stub = {
     cb: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void;
     targets: Element[];
+    root: Element | Document | null;
+    rootMargin: string;
   };
   const io = { mode: "all" as "all" | "none", live: new Set<Stub>() };
   class StubIO {
     cb: Stub["cb"];
     targets: Element[] = [];
-    constructor(cb: Stub["cb"]) {
+    root: Stub["root"];
+    rootMargin: string;
+    constructor(cb: Stub["cb"], options?: IntersectionObserverInit) {
       this.cb = cb;
+      this.root = options?.root ?? null;
+      this.rootMargin = options?.rootMargin ?? "0px";
       io.live.add(this);
     }
     observe(el: Element) {
@@ -757,6 +763,46 @@ describe("charts mount only near the screen", () => {
         }
       }
     });
+
+  /** Each live observer watching a `data-lazy` element inside `scope`, by kind. */
+  const observersIn = (scope: Element) =>
+    [...io.live].flatMap((o) =>
+      o.targets
+        .filter((t) => scope.contains(t))
+        .map((t) => ({ kind: (t as HTMLElement).dataset.lazy, root: o.root, rootMargin: o.rootMargin })),
+    );
+
+  it("observes the nearest scrolling box: mount at 300px, keep at one screen of that box", async () => {
+    const { qc, container } = setup();
+    await ready(qc);
+    // jsdom has no Tailwind, so make the scrolling box explicit.
+    container.style.overflowY = "auto";
+    Object.defineProperty(container, "clientHeight", { configurable: true, value: 900 });
+    await chooseByTeam();
+    const obs = observersIn(region("Alpha"));
+    expect(obs).toEqual(
+      expect.arrayContaining([
+        { kind: "mount", root: container, rootMargin: "300px" },
+        { kind: "keep", root: container, rootMargin: "900px" },
+      ]),
+    );
+    expect(obs).toHaveLength(2);
+  });
+
+  it("with no scrolling box: the viewport, and keep at one window height", async () => {
+    const { qc } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    const obs = observersIn(region("Bravo"));
+    expect(obs).toEqual(
+      expect.arrayContaining([
+        { kind: "mount", root: null, rootMargin: "300px" },
+        { kind: "keep", root: null, rootMargin: `${window.innerHeight}px` },
+      ]),
+    );
+    expect(obs).toHaveLength(2);
+    expect(window.innerHeight).toBeGreaterThan(300);
+  });
 
   it("focus keeps a panel's charts mounted out of range; leaving the panel unmounts them", async () => {
     const { qc } = setup();
