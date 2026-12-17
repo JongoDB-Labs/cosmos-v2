@@ -54,7 +54,9 @@ function scrollParent(el: Element | null): Element | null {
  *
  * A recharts surface is a Tab stop, so this never unmounts while focus is
  * inside it; on `focusout` it decides with `relatedTarget` (where focus is
- * going), because `activeElement` is already `<body>` then.
+ * going), because `activeElement` is already `<body>` then. With no
+ * `relatedTarget` it waits a tick and reads `activeElement`, so a window blur
+ * (focus still inside) keeps the charts.
  */
 export function MountWhenVisible({ children }: { children: (mounted: boolean) => ReactNode }) {
   const keepRef = useRef<HTMLDivElement>(null);
@@ -85,11 +87,24 @@ export function MountWhenVisible({ children }: { children: (mounted: boolean) =>
     );
     near.observe(mountEl);
     keep.observe(keepEl);
+    let later: ReturnType<typeof setTimeout> | undefined;
     const onFocusOut = (e: FocusEvent) => {
-      if (outside.current && !keepEl.contains(e.relatedTarget as Node | null)) setMounted(false);
+      const to = e.relatedTarget as Node | null;
+      if (to) {
+        if (outside.current && !keepEl.contains(to)) setMounted(false);
+        return;
+      }
+      // No target: either the window lost focus (alt-tab; `activeElement`
+      // stays inside, and focus comes back here) or focus fell to <body> (a
+      // click on blank page). Decide once the move is over.
+      clearTimeout(later);
+      later = setTimeout(() => {
+        if (outside.current && !keepEl.contains(document.activeElement)) setMounted(false);
+      }, 0);
     };
     keepEl.addEventListener("focusout", onFocusOut);
     return () => {
+      clearTimeout(later);
       near.disconnect();
       keep.disconnect();
       keepEl.removeEventListener("focusout", onFocusOut);

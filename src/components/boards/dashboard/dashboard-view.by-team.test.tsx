@@ -856,6 +856,24 @@ describe("charts mount only near the screen", () => {
     }
   });
 
+  it("a window blur (focusout with no relatedTarget, focus still inside) keeps the charts", async () => {
+    const { qc } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    const alpha = region("Alpha");
+    const surface = await chart(alpha, "workload");
+    surface.focus();
+    ioFire(alpha, "mount", false);
+    ioFire(alpha, "keep", false);
+    // Alt-tab: the browser fires focusout with relatedTarget null, and
+    // activeElement stays on the chart so focus can return to it.
+    fireEvent.focusOut(surface, { relatedTarget: null });
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(document.activeElement).toBe(surface);
+    expect(within(alpha).getByTestId("chart-workload")).toBe(surface);
+    expect(within(alpha).queryByTestId("chart-burndown")).not.toBeNull();
+  });
+
   it("inside the mount box but outside the keep box: still mounted (the keep box is the wider one)", async () => {
     const { qc } = setup();
     await ready(qc);
