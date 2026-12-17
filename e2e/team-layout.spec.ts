@@ -105,13 +105,9 @@ async function pickTeam(page: Page, name: string) {
   }).toPass({ timeout: 30_000 });
   await option.click();
 }
-/**
- * On a Sprint board, wait for its own URL write: it adds the auto-picked sprint
- * as `?interval=`, debounced. One still pending when a team is picked or a tab
- * clicked replaces that move with the old board (seen on CI).
- */
-async function sprintBoardSettled(page: Page, slug: string) {
-  await page.waitForURL(new RegExp(`${BASE}/boards/${slug}\\?interval=`), { timeout: 30_000 });
+/** On a Sprint board: its page is open (with or without `?interval=` yet). */
+async function onBoard(page: Page, slug: string) {
+  await page.waitForURL((u) => u.pathname === `${BASE}/boards/${slug}`, { timeout: 30_000 });
 }
 async function openMore(page: Page) {
   await nav(page).getByRole("button", { name: /^More/ }).click();
@@ -143,6 +139,9 @@ test.beforeAll(async ({ browser, baseURL }) => {
   const project = await api<{ id: string }>(alice, "POST", `/api/v1/orgs/${orgId}/projects`, { name: `Team layout ${STAMP}`, key: KEY });
   const P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
   ids.org = orgId;
+  // On by default, and it adds a Filters tab. Off from the start, as the
+  // query-language test leaves it, so Bob's strip is the same at both ends.
+  await setQueryLanguage(alice.request, false);
   ids.project = project.id;
   await api(alice, "PUT", P, { enabledFeatures: ["goal"] });
 
@@ -303,12 +302,12 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await pickTeam(bob, "Charlie");
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintShared}`);
   await sprintTab.click();
-  await sprintBoardSettled(bob, slugs.sprintShared);
+  await onBoard(bob, slugs.sprintShared);
   await expect(bob.getByText(/No board for|No shared board/)).toHaveCount(0);
 
   // A from the Sprint page: the page moves to A's board.
   await pickTeam(bob, "Alpha");
-  await sprintBoardSettled(bob, slugs.sprintA);
+  await onBoard(bob, slugs.sprintA);
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintA}`);
 
   // B on the Sprint page: the page moves to B's board. Bravo's save is awaited
@@ -317,8 +316,10 @@ test("Bob: the picker chooses which boards the slots open", async () => {
     (r) => r.url().endsWith("/tab-prefs") && r.request().method() === "PUT" && (r.request().postData() ?? "").includes(ids.B),
   );
   await pickTeam(bob, "Bravo");
-  await sprintBoardSettled(bob, slugs.sprintB);
+  await onBoard(bob, slugs.sprintB);
   await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible();
+  // The board still puts its auto-picked sprint in the address bar.
+  await bob.waitForURL((u) => u.pathname === `${BASE}/boards/${slugs.sprintB}` && u.searchParams.has("interval"), { timeout: 30_000 });
 
   // Backlog with B: only A's board exists, so it shows with the fallback note.
   await nav(bob).getByRole("link", { name: "Backlog", exact: true }).click();
@@ -330,6 +331,60 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await bob.reload({ waitUntil: "domcontentloaded" });
   await expect(teamPicker(bob)).toContainText("Bravo", { timeout: 30_000 });
 });
+
+// USMCPO-73. The Sprint board adds `?interval=` to the address bar 200 ms after
+// it mounts. With the sprint list held, the move is made first; with the move's
+// response held, it is still pending when that write comes due.
+for (const how of ["tab", "team"] as const) {
+  test(`Bob: a ${how} picked while the Sprint board opens is not undone by its URL write`, async () => {
+    test.setTimeout(120_000);
+    const page = await bob.context().newPage();
+    const from = `${BASE}/boards/${slugs.sprintA}`;
+    const to = `${BASE}/boards/${how === "tab" ? slugs.backlogA : slugs.sprintB}`;
+    let releaseSprints!: () => void;
+    let releaseMove!: () => void;
+    let moveAsked!: () => void;
+    const sprints = new Promise<void>((r) => (releaseSprints = r));
+    const move = new Promise<void>((r) => (releaseMove = r));
+    const asked = new Promise<void>((r) => (moveAsked = r));
+    const lateWrites: string[] = [];
+    page.on("request", (r) => {
+      const u = new URL(r.url());
+      if (r.headers()["rsc"] && u.pathname === from && u.searchParams.has("interval")) lateWrites.push(r.url());
+    });
+    try {
+      await page.route((u) => u.pathname.endsWith(`/projects/${ids.project}/intervals`), async (route) => {
+        await sprints;
+        await route.continue().catch(() => {});
+      });
+      await page.route((u) => u.pathname === to, async (route) => {
+        const h = route.request().headers();
+        if (h["rsc"] && !h["next-router-prefetch"]) {
+          moveAsked();
+          await move;
+        }
+        await route.continue().catch(() => {});
+      });
+      await page.goto(from, { waitUntil: "domcontentloaded" });
+      await pickTeam(page, "Alpha");
+      if (how === "tab") await nav(page).getByRole("link", { name: "Backlog", exact: true }).click();
+      else await pickTeam(page, "Bravo");
+      await asked;
+      releaseSprints();
+      await expect(page.getByText(TITLES.alpha, { exact: true })).toBeVisible({ timeout: 30_000 });
+      // Timers fire in order: when this one has, the board's 200 ms one has too.
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+      expect(new URL(page.url()).pathname).toBe(from);
+      expect(lateWrites).toEqual([]);
+      releaseMove();
+      await page.waitForURL((u) => u.pathname === to, { timeout: 30_000 });
+    } finally {
+      releaseSprints();
+      releaseMove();
+      await page.close();
+    }
+  });
+}
 
 test("Bob: More hide and reorder survive a reload", async () => {
   test.setTimeout(120_000);

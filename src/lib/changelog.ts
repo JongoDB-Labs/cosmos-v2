@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.586.1",
+    date: "2026-12-17",
+    title: "Quick clicks on Sprint boards stick",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Clicking to another page right after a Sprint board opens no longer sends you back to the board.",
+      },
+    ],
+  },
+  {
     version: "2.585.0",
     date: "2026-12-17",
     title: "Stand-up on the Sprint tab",

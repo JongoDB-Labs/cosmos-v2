@@ -248,6 +248,7 @@ const kinds = (fn: unknown) => (fn as ReturnType<typeof vi.fn>).mock.calls.map((
 const WAIT = { timeout: 4000 };
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/acme/projects/P1/boards/b1"); // the mocked usePathname
   h.eff = { active: true, teamId: null, locked: false };
   h.search = "";
   h.replace.mockClear();
