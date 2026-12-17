@@ -44,6 +44,7 @@ import {
   type ToolContext as ExecutorToolContext,
 } from "./executors/_ctx";
 import { isOptionalUuid, isUuid } from "@/lib/ids";
+import { countsInSprint } from "@/lib/intervals/sprint-items";
 import { getReadableProjectIds } from "@/lib/work-items/query/scope";
 import { visibleProjectRecordsWhere } from "@/lib/rbac/project-access";
 import { logAudit } from "@/lib/audit";
@@ -937,7 +938,7 @@ async function queryIntervals(input: Record<string, unknown>, ctx: ToolContext) 
     orderBy: { number: "desc" },
     // A count filter cannot name each sprint's own project, so with no project
     // named, an item of another READABLE project that points at a sprint still counts.
-    include: { _count: { select: { workItems: { where: { orgId: ctx.orgId, projectId: projectFilter } } } } },
+    include: { _count: { select: { workItems: { where: { orgId: ctx.orgId, projectId: projectFilter, archivedAt: null } } } } },
   });
   return { count: intervals.length, intervals };
 }
@@ -1036,9 +1037,12 @@ async function generateIntervalBrief(input: Record<string, unknown>, ctx: ToolCo
   // Without it the brief still gives the counts, but no titles.
   const mayReadItems = !(await assertProjectRead(ctx, interval.projectId, "ITEM_READ"));
 
-  const items = await prisma.workItem.findMany({
-    where: { orgId: ctx.orgId, projectId: interval.projectId, intervalId: interval.id },
-  });
+  const sprint = interval;
+  const items = (
+    await prisma.workItem.findMany({
+      where: { orgId: ctx.orgId, projectId: interval.projectId, intervalId: interval.id },
+    })
+  ).filter((i) => countsInSprint(i, sprint));
   const totalPoints = items.reduce((s, i) => s + (i.storyPoints ?? 1), 0);
   const completedItems = items.filter((i) => i.completedAt);
   const completedPoints = completedItems.reduce((s, i) => s + (i.storyPoints ?? 1), 0);

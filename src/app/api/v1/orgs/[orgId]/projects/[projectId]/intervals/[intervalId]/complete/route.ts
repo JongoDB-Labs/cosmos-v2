@@ -36,8 +36,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       where: { id: intervalId, projectId, orgId },
       // Only this project's own items: an older, unchecked write may have left
       // another org's or project's item pointing at this sprint, and completing
-      // must not count or move it.
-      include: { workItems: { where: { orgId, projectId } } },
+      // must not count or move it. Archived items stay in this sprint, uncounted.
+      include: { workItems: { where: { orgId, projectId, archivedAt: null } } },
     });
 
     if (!interval) return new Response("Not found", { status: 404 });
@@ -83,7 +83,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           status: "COMPLETED",
           report: report as unknown as Prisma.InputJsonValue,
         },
-        include: { _count: { select: { workItems: { where: { orgId, projectId } } } } },
+        include: { _count: { select: { workItems: { where: { orgId, projectId, archivedAt: null } } } } },
       });
     }));
 

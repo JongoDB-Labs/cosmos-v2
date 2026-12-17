@@ -5,6 +5,7 @@ import { requirePermission } from "@/lib/rbac/check";
 import { Permission } from "@/lib/rbac/permissions";
 import { success, handleApiError } from "@/lib/api-helpers";
 import { requireProjectRead } from "@/lib/rbac/require-project-read";
+import { countsInSprint } from "@/lib/intervals/sprint-items";
 
 type RouteParams = { params: Promise<{ orgId: string }> };
 
@@ -42,16 +43,19 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     const analytics = await Promise.all(
       intervals.map(async (interval) => {
-        const items = await prisma.workItem.findMany({
-          where: { orgId, projectId, intervalId: interval.id },
-          select: {
-            id: true,
-            storyPoints: true,
-            completedAt: true,
-            columnEnteredAt: true,
-            createdAt: true,
-          },
-        });
+        const items = (
+          await prisma.workItem.findMany({
+            where: { orgId, projectId, intervalId: interval.id },
+            select: {
+              id: true,
+              storyPoints: true,
+              completedAt: true,
+              columnEnteredAt: true,
+              createdAt: true,
+              archivedAt: true,
+            },
+          })
+        ).filter((i) => countsInSprint(i, interval));
 
         const completedItems = items.filter((i) => i.completedAt);
         const velocity = completedItems.reduce(
