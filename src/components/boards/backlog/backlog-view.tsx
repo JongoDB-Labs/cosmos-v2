@@ -2,7 +2,7 @@
 
 import { useBoardQuery } from "@/components/boards/shared/use-board-query";
 import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
-import { useMemo, useState, useCallback, useRef } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadError } from "@/components/ui/load-error";
 import { loadErrorMessage } from "@/lib/query/load-state";
@@ -117,6 +117,9 @@ const PRIORITY_LABEL: Record<WorkItem["priority"], string> = {
   LOW: "Low",
 };
 
+/** Saves a reorder sends at once: hundreds together exhaust the server's database connections. */
+const REORDER_SAVES_AT_ONCE = 8;
+
 /** Prettify a raw column key (e.g. "in_progress" -> "In Progress"). */
 function prettifyKey(key: string): string {
   return key
@@ -182,9 +185,28 @@ export function BacklogView({
   const itemsKey = useOrgQueryKey("work-items", projectId);
   // Live updates: invalidate the backlog's items query when another client
   // mutates this project's work items (FR: issue updates without refresh).
+  // Debounced, as on Kanban: a reorder sends one event per saved row.
+  const pendingReload = useRef<{ timer: ReturnType<typeof setTimeout>; key: unknown[] } | null>(null);
   useWorkItemRealtime(orgId, projectId, () => {
-    void qc.invalidateQueries({ queryKey: itemsKey });
+    if (pendingReload.current) clearTimeout(pendingReload.current.timer);
+    const timer = setTimeout(() => {
+      pendingReload.current = null;
+      void qc.invalidateQueries({ queryKey: itemsKey });
+    }, 400);
+    pendingReload.current = { timer, key: itemsKey };
   });
+  // Leaving with a reload still waiting: mark the list stale, so the next view
+  // to use it loads it again.
+  useEffect(
+    () => () => {
+      const waiting = pendingReload.current;
+      if (!waiting) return;
+      clearTimeout(waiting.timer);
+      pendingReload.current = null;
+      void qc.invalidateQueries({ queryKey: waiting.key, refetchType: "none" });
+    },
+    [qc],
+  );
   const membersKey = useOrgQueryKey("members");
   const teamsKey = useOrgQueryKey("project-teams", projectId);
   const intervalsKey = useOrgQueryKey("intervals", projectId);
@@ -220,7 +242,19 @@ export function BacklogView({
     () => (board?.columns ?? []).slice().sort((a, b) => a.sortOrder - b.sortOrder),
     [board],
   );
-  const items: WorkItem[] = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
+  // Numbers of a reorder still being saved, laid over the loaded list. Kept out
+  // of the list itself, so a reload that lands mid-save can't undo the order on
+  // screen or feed a half-saved one into the next drag.
+  const [pendingOrder, setPendingOrder] = useState<Map<string, number> | null>(null);
+  const reordersRunning = useRef(0);
+  const items: WorkItem[] = useMemo(() => {
+    const loaded = itemsQ.data ?? [];
+    if (!pendingOrder) return loaded;
+    return loaded.map((i) => {
+      const sortOrder = pendingOrder.get(i.id);
+      return sortOrder === undefined || sortOrder === i.sortOrder ? i : { ...i, sortOrder };
+    });
+  }, [itemsQ.data, pendingOrder]);
 
   // The shared filter bar and the ONE shared predicate, same as every other
   // board. Layered on top of whatever the board itself already narrows.
@@ -333,26 +367,47 @@ export function BacklogView({
     return map;
   }, [intervals]);
 
-  // Persist a sortOrder change for a single item. The work-item route accepts a
-  // partial PUT (every field optional), which is the cosmos convention for
-  // re-ranking (kanban/table use the same endpoint + method).
-  const reorderMutation = useOrgMutation<
-    unknown,
-    Error,
-    { id: string; sortOrder: number }[]
-  >({
-    mutationFn: async (updates) => {
-      await Promise.all(
-        updates.map((u) =>
-          jsonFetch(`${basePath}/work-items/${u.id}`, {
-            method: "PUT",
-            body: JSON.stringify({ sortOrder: u.sortOrder }),
-          }),
-        ),
+  // Save a section's new numbers, one partial PUT per row whose number differs
+  // from the loaded list. One reorder at a time: the next waits until this one
+  // has saved and reloaded, so it also sends any row this one failed to save.
+  const reorderMutation = useOrgMutation<unknown, Error, Map<string, number>>({
+    scope: { id: `backlog-order:${projectId}` },
+    mutationFn: async (rank) => {
+      const updates = (qc.getQueryData<WorkItem[]>(itemsKey) ?? []).flatMap((i) => {
+        const sortOrder = rank.get(i.id);
+        return sortOrder === undefined || sortOrder === i.sortOrder ? [] : [{ id: i.id, sortOrder }];
+      });
+      const saved = new Map<string, number>();
+      const errors: unknown[] = [];
+      for (let at = 0; at < updates.length; at += REORDER_SAVES_AT_ONCE) {
+        const slice = updates.slice(at, at + REORDER_SAVES_AT_ONCE);
+        const results = await Promise.allSettled(
+          slice.map((u) =>
+            jsonFetch(`${basePath}/work-items/${u.id}`, {
+              method: "PUT",
+              body: JSON.stringify({ sortOrder: u.sortOrder }),
+            }),
+          ),
+        );
+        results.forEach((res, n) => {
+          if (res.status === "fulfilled") saved.set(slice[n].id, slice[n].sortOrder);
+          else errors.push(res.reason);
+        });
+      }
+      // Only the number, never the PUT's response: the query bar asks the
+      // server again about rows whose `updatedAt` changed.
+      qc.setQueryData<WorkItem[]>(itemsKey, (prev) =>
+        prev?.map((i) => (saved.has(i.id) ? { ...i, sortOrder: saved.get(i.id)! } : i)),
       );
+      if (errors.length > 0) throw errors[0];
     },
-    invalidate: [["work-items", projectId]],
     onError: (err) => notifyError(err, "Couldn't save the new order."),
+    // After a failure too, so the list then shows what was really saved.
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: itemsKey });
+      reordersRunning.current -= 1;
+      if (reordersRunning.current === 0) setPendingOrder(null);
+    },
   });
 
   // Reassign an item to an interval (or back to the backlog when intervalId is null).
@@ -521,36 +576,21 @@ export function BacklogView({
         const list = containers[move.container].slice();
         const [moved] = list.splice(move.fromIndex, 1);
         list.splice(move.toIndex, 0, moved);
-        if (!eff.active) {
-          // Team layout off: unchanged behaviour. Renumber the visible rows
-          // only and persist them all.
-          const rank = new Map(list.map((id, idx) => [id, idx]));
-          qc.setQueryData<WorkItem[]>(itemsKey, (prev) =>
-            (prev ?? []).map((i) => (rank.has(i.id) ? { ...i, sortOrder: rank.get(i.id)! } : i)),
-          );
-          reorderMutation.mutate(list.map((id, idx) => ({ id, sortOrder: idx })));
-          return;
-        }
-        // Team layout on: renumber the whole container, hidden rows included
-        // (other teams, done, filtered out), so a reorder in a team view keeps
-        // hidden rows in place. Persist only ranks that changed.
+        // Renumber the whole section, hidden rows included (filtered out, done,
+        // other teams), so a reorder in a narrowed view keeps them in place.
         const containerInterval = move.container === BACKLOG_CONTAINER ? null : move.container;
         const full = items.filter((i) => (i.intervalId ?? null) === containerInterval).sort(byRank);
-        const rank = rerankContainer(full.map((i) => i.id), list);
-        const before = new Map(items.map((i) => [i.id, i.sortOrder]));
-        qc.setQueryData<WorkItem[]>(itemsKey, (prev) =>
-          (prev ?? []).map((i) => (rank.has(i.id) ? { ...i, sortOrder: rank.get(i.id)! } : i)),
-        );
-        reorderMutation.mutate(
-          [...rank].filter(([id, r]) => before.get(id) !== r).map(([id, sortOrder]) => ({ id, sortOrder })),
-        );
+        const rank = rerankContainer(full, list);
+        setPendingOrder((prev) => new Map([...(prev ?? []), ...rank]));
+        reordersRunning.current += 1;
+        reorderMutation.mutate(rank);
       } else {
         // Moved to a different section → change its interval (null = back to
         // backlog). assignMutation applies the optimistic cache update.
         assignMutation.mutate({ id: move.itemId, intervalId: move.toIntervalId });
       }
     },
-    [containers, eff.active, items, byRank, qc, itemsKey, reorderMutation, assignMutation],
+    [containers, items, byRank, reorderMutation, assignMutation],
   );
 
   const openDetail = useCallback((item: WorkItem) => {

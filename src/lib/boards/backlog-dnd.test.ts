@@ -161,27 +161,62 @@ describe("buildIntervalSections", () => {
 
 describe("rerankContainer — reorder in a narrowed view", () => {
   const ranks = (m: Map<string, number>) => [...m].sort((a, b) => a[1] - b[1]).map(([id]) => id);
+  /** A section in rank order; numbered 0..n unless `numbers` is given. */
+  const full = (ids: string[], numbers?: number[]) => ids.map((id, i) => ({ id, sortOrder: numbers?.[i] ?? i }));
 
   it("keeps hidden rows in their slots", () => {
     // Full order a b X c Y d; shown a b c d; user moves d to the top.
-    expect(ranks(rerankContainer(["a", "b", "X", "c", "Y", "d"], ["d", "a", "b", "c"]))).toEqual([
+    expect(ranks(rerankContainer(full(["a", "b", "X", "c", "Y", "d"]), ["d", "a", "b", "c"]))).toEqual([
       "d", "a", "X", "b", "Y", "c",
     ]);
   });
 
   it("gives every row a unique rank", () => {
-    const m = rerankContainer(["a", "X", "b"], ["b", "a"]);
+    const m = rerankContainer(full(["a", "X", "b"]), ["b", "a"]);
     expect(new Set(m.values()).size).toBe(3);
     expect(m.size).toBe(3);
   });
 
   it("is plain 0..n when nothing is hidden", () => {
-    expect([...rerankContainer(["a", "b", "c"], ["c", "a", "b"])]).toEqual([
+    expect([...rerankContainer(full(["a", "b", "c"]), ["c", "a", "b"])]).toEqual([
       ["c", 0], ["a", 1], ["b", 2],
     ]);
   });
 
   it("puts a shown row missing from the full list last", () => {
-    expect(ranks(rerankContainer(["a", "X"], ["n", "a"]))).toEqual(["a", "X", "n"]);
+    expect(ranks(rerankContainer(full(["a", "X"]), ["n", "a"]))).toEqual(["a", "X", "n"]);
+  });
+
+  it("keeps gaps: only the moved rows change", () => {
+    expect([...rerankContainer(full(["a", "b", "c"], [0, 5, 9]), ["b", "a", "c"])]).toEqual([
+      ["b", 0], ["a", 5], ["c", 9],
+    ]);
+  });
+
+  it("splits repeated numbers, up to the next gap", () => {
+    expect([...rerankContainer(full(["a", "b", "c", "d"], [0, 0, 0, 9]), ["b", "a", "c", "d"])]).toEqual([
+      ["b", 0], ["a", 1], ["c", 2], ["d", 9],
+    ]);
+  });
+
+  it("any mix of repeats, gaps and hidden rows: numbers rise, hidden rows keep their slot", () => {
+    let seed = 7;
+    const rand = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let round = 0; round < 300; round++) {
+      let last = 0;
+      const rows = Array.from({ length: 2 + rand(30) }, (_, i) => ({ id: `r${i}`, sortOrder: (last += rand(4)) }));
+      const visible = rows.filter(() => rand(3) > 0).map((r) => r.id);
+      if (visible.length < 2) continue;
+      const [moved] = visible.splice(rand(visible.length), 1);
+      visible.splice(rand(visible.length + 1), 0, moved);
+      const out = [...rerankContainer(rows, visible)];
+      const order = out.map(([id]) => id);
+      expect(order.filter((id) => visible.includes(id))).toEqual(visible);
+      rows.forEach((r, slot) => {
+        if (!visible.includes(r.id)) expect(order[slot]).toBe(r.id);
+        expect(out[slot][1]).toBeGreaterThanOrEqual(r.sortOrder);
+        if (slot > 0) expect(out[slot][1]).toBeGreaterThan(out[slot - 1][1]);
+      });
+    }
   });
 });
