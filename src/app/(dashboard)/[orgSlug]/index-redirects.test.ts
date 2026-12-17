@@ -19,7 +19,9 @@ const PAGES = [
 
 describe.each(PAGES)("%s", (_name, Page, normal) => {
   const go = async (orgSlug: string) => {
+    redirect.mockClear();
     await Page({ params: Promise.resolve({ orgSlug, projectKey: "FSC" }) });
+    expect(redirect).toHaveBeenCalledTimes(1);
     return redirect.mock.lastCall?.[0] as string;
   };
 

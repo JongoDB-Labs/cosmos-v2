@@ -21,7 +21,6 @@ import ts from "typescript";
 /** Calls whose result is safe in a target, whatever param they were given. Each with its reason. */
 const SAFE_CALLS = new Map([
   ["encodeURIComponent", "the fix itself"],
-  ["programManagementHref", "encodes the slug"],
   ["ssoReturnTo", "encodes the slug, and checks the rest with safeReturnTo"],
   ["oidc.buildAuthorizationUrl", "the identity provider's address; ours is only a query parameter in it"],
   ["slotBoard", "finds a board; the param only selects it"],
@@ -67,8 +66,8 @@ type Fn = ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression;
 const isFn = (n: ts.Node): n is Fn => ts.isFunctionDeclaration(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n);
 const visitAll = (n: ts.Node, f: (n: ts.Node) => void) => { f(n); ts.forEachChild(n, (c) => visitAll(c, f)); };
 
-/** Each redirect in `source` whose target holds an unencoded param, as `line: call`. */
-function unencoded(source: string): string[] {
+/** Each redirect in `source` whose target holds an unencoded param, as `line: call`. Every redirect goes in `seen`. */
+function unencoded(source: string, seen: string[] = []): string[] {
   const name = "file.tsx";
   const sf = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const host: ts.CompilerHost = {
@@ -217,13 +216,17 @@ function unencoded(source: string): string[] {
     if (ts.isPropertyAccessExpression(c)) return REDIRECTS.has(c.name.text);
     if (!ts.isIdentifier(c)) return false;
     const { decl } = lookUp(c);
+    // `const go = redirect`
+    if (decl && ts.isVariableDeclaration(decl) && decl.initializer && ts.isIdentifier(decl.initializer)) return isRedirect(decl.initializer);
     return REDIRECTS.has(decl && ts.isImportSpecifier(decl) ? (decl.propertyName ?? decl.name).text : c.text);
   };
 
   const out: string[] = [];
   visitAll(sf, (n) => {
-    if (!ts.isCallExpression(n) || !isRedirect(n.expression) || !n.arguments[0] || !kindOf(n.arguments[0])) return;
-    out.push(`${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${text(n).replace(/\s+/g, " ")}`);
+    if (!ts.isCallExpression(n) || !isRedirect(n.expression) || !n.arguments[0]) return;
+    const at = `${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${text(n).replace(/\s+/g, " ")}`;
+    seen.push(at);
+    if (kindOf(n.arguments[0])) out.push(at);
   });
   return out;
 }
@@ -238,10 +241,12 @@ const page = (body: string) => `
 
 describe("redirects encode URL params", () => {
   it("no redirect in src puts an unencoded param in its target", () => {
+    const seen: string[] = [];
     const bad = walk("src").flatMap((f) => {
       const src = readFileSync(f, "utf8");
-      return /redirect/i.test(src) ? unencoded(src).map((b) => `${f}:${b}`) : [];
+      return /redirect/i.test(src) ? unencoded(src, seen).map((b) => `${f}:${b}`) : [];
     });
+    expect(seen, "found no redirects in src: the walk is broken").not.toEqual([]);
     expect(bad, "wrap the param in encodeURIComponent(); if a helper already makes it safe, name it in SAFE_CALLS with the reason").toEqual([]);
   });
 
@@ -281,6 +286,7 @@ describe("redirects encode URL params", () => {
     ["a param read by name", 'const p = await params; redirect(`/${p["orgSlug"]}`);'],
     ["params read with Promise.all", "const [{ orgSlug: s }, sp] = await Promise.all([params, searchParams]); redirect(`/${s}`);"],
     ["params assigned later", "let p; p = await params; redirect(`/${p.orgSlug}`);"],
+    ["redirect kept in a variable", "const go = redirect; go(`/${orgSlug}`);"],
     ["a renamed param", "const { orgSlug: slug } = await params; redirect(`/${slug}`);"],
     ["a param read in place", "redirect(`/${(await params).orgSlug}`);"],
     ["a changed param", "redirect(`/${orgSlug.toLowerCase()}`);"],
@@ -309,7 +315,6 @@ describe("redirects encode URL params", () => {
     ["a local helper that encodes", "const h = (s: string) => `/${encodeURIComponent(s)}`; redirect(`${h(orgSlug)}/x`);"],
     ["a local wrapper given a fixed target", 'const go = (o: O) => redirect(o.to); go({ to: "/x", from: orgSlug });'],
     ["a variable built from itself", 'let to = "/x"; to = to + "/y"; redirect(to);'],
-    ["a helper known to be safe", "redirect(programManagementHref(orgSlug, {}));"],
     ["params encoded with map", 'redirect("/" + [orgSlug, projectKey].map(encodeURIComponent).join("/"));'],
     ["a row found by an awaited lookup", "const p = await findProject(ctx, projectKey); redirect(`/x/${p.key}`);"],
     ["a row found in Promise.all", "const [p] = await Promise.all([findProject(ctx, projectKey)]); redirect(`/x/${p.key}`);"],
