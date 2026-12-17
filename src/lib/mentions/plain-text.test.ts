@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { mentionsToPlainText, userMentionLabels } from "./plain-text";
+import {
+  mentionsToPlainText,
+  personMentionIds,
+  personMentionsAsText,
+  userMentionLabels,
+} from "./plain-text";
+import { personChipTokens } from "./person-chip-tokens.testkit";
 import { refKey } from "./refs";
 
 const BOB = "516528f3-ff55-4f62-b3d9-3aa73f1c62cc";
@@ -94,5 +100,99 @@ describe("userMentionLabels", () => {
 
   it("is empty for an empty list", () => {
     expect(userMentionLabels([]).size).toBe(0);
+  });
+});
+
+describe("personMentionsAsText — bot text never shows a person chip", () => {
+  const ANA = "0b8f6a2e-3c1d-4e5f-9a7b-1c2d3e4f5a6b";
+  const NAMES = new Map([[ANA, "Ana"]]);
+  const conv = (s: string, names: ReadonlyMap<string, string> = NAMES) =>
+    personMentionsAsText(s, names);
+
+  it("turns a known person token into plain @Name", () => {
+    expect(conv(`hi <@${ANA}> there`)).toBe("hi @Ana there");
+  });
+
+  it("uses @someone for an unknown person, never the id", () => {
+    const out = conv(`hi <@${BOB}>`);
+    expect(out).toBe("hi @someone");
+    expect(out).not.toContain(BOB);
+  });
+
+  it("finds an upper-case id through the lower-case key", () => {
+    expect(conv(`<@${ANA.toUpperCase()}>`)).toBe("@Ana");
+  });
+
+  it("converts every form the renderer shows as a person chip", () => {
+    for (const t of [`<@user:${ANA}>`, `<@User:${ANA}>`, `<@WORKITEM:x>`, `<@zz:x>`]) {
+      const out = conv(`a ${t} b`);
+      expect(personChipTokens(out)).toEqual([]);
+      expect(out).toMatch(/^a @\S+ b$/);
+    }
+    expect(conv(`<@user:${ANA}>`)).toBe("@Ana");
+  });
+
+  it("keeps entity tokens exactly", () => {
+    const s = "see <@workItem:abc> in <@project:p1> with <@crmContact:c9>";
+    expect(conv(s)).toBe(s);
+  });
+
+  it("returns clean text unchanged", () => {
+    const s = "No tokens here. @Ana, <b>, <@ nope>, a < b > c.";
+    expect(conv(s)).toBe(s);
+  });
+
+  it("uses @someone for a name that could change how the post renders", () => {
+    const bad = ["<@x>", "[a](https://e.x)", "Ana\nB", "**A**", "`a`", "https://e.x", "a".repeat(65), "", "  "];
+    for (const name of bad) {
+      expect(conv(`<@${ANA}>`, new Map([[ANA, name]]))).toBe("@someone");
+    }
+  });
+
+  it("keeps ordinary names, trimmed", () => {
+    for (const name of ["Ana", "José María", "O'Neil", "Anne-Marie Smith", "Li Wei 2", "Zoë"]) {
+      expect(conv(`<@${ANA}>`, new Map([[ANA, ` ${name} `]]))).toBe(`@${name}`);
+    }
+  });
+
+  it("eats leading '<' so no new token forms", () => {
+    expect(conv(`<<@${ANA}>>`)).toBe("@Ana>");
+    expect(conv(`<<<@${ANA}>>>`)).toBe("@Ana>>");
+    expect(personChipTokens(conv(`<@user:<@${ANA}>>`))).toEqual([]);
+    // Entity token behind "<"s is kept as written.
+    expect(conv("<<@workItem:x>")).toBe("<<@workItem:x>");
+  });
+
+  it("property: no person-chip token survives in nasty mixes", () => {
+    const parts = ["<", "<", "@", ">", ":", "user", "User", "workItem", "WORKITEM", "zz", ANA, "x", "-", " ", "\n", "`"];
+    let seed = 7;
+    const rnd = (n: number) => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed % n;
+    };
+    for (let i = 0; i < 5000; i++) {
+      let s = "";
+      const len = 1 + rnd(30);
+      for (let j = 0; j < len; j++) s += parts[rnd(parts.length)];
+      const out = conv(s);
+      expect(personChipTokens(out), JSON.stringify(s)).toEqual([]);
+    }
+  });
+
+  it("stays fast on a long run of '<' (no quadratic backtracking)", () => {
+    for (const s of ["<".repeat(100_000), "<".repeat(100_000) + "@"]) {
+      const t = performance.now();
+      conv(s);
+      expect(performance.now() - t).toBeLessThan(100);
+    }
+  });
+});
+
+describe("personMentionIds", () => {
+  it("lists lower-cased ids of person tokens only, once each", () => {
+    const A = "0B8F6A2E-3C1D-4E5F-9A7B-1C2D3E4F5A6B";
+    expect(
+      personMentionIds(`<@${A}> <@user:${BOB}> <@workItem:w1> <@zz:q> <<@${A}>`),
+    ).toEqual([A.toLowerCase(), BOB, "q"]);
   });
 });
