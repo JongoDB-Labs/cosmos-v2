@@ -36,6 +36,16 @@ import { allocateTicketNumber, allocateSortOrder } from "@/lib/work-items/alloca
 import { intervalRequirementError } from "@/lib/work-items/interval-required.server";
 import { foreignRef, refsError } from "@/lib/rbac/foreign-refs";
 import { escapeLike } from "@/lib/query/like";
+import { publishToOrg } from "@/lib/realtime/broker";
+
+/** Tell open boards, as the app's own routes do. The write is done: a live-update error never fails the tool. */
+function publishChange(orgId: string, type: string, data: { projectId: string } & Record<string, unknown>) {
+  try {
+    publishToOrg(orgId, type, data);
+  } catch {
+    /* boards catch up on their next refresh */
+  }
+}
 
 // ─── Schemas ─────────────────────────────────────────────────────────────
 
@@ -707,6 +717,11 @@ export async function deleteWorkItem(
   if (outOfScope) return { error: "Work item not found" };
 
   await prisma.workItem.delete({ where: { id: existing.id } });
+  publishChange(ctx.orgId, "work-item.deleted", {
+    id: existing.id,
+    projectId: existing.projectId,
+    ticketNumber: existing.ticketNumber,
+  });
   return { deleted: true, id: existing.id, ticketNumber: existing.ticketNumber, title: existing.title };
 }
 
@@ -966,7 +981,7 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
   // BOTH ends must be work items in THIS org+project (no cross-project edges).
   const ends = await prisma.workItem.findMany({
     where: { id: { in: [fromId, toId] }, orgId: ctx.orgId, projectId },
-    select: { id: true },
+    select: { id: true, projectId: true },
   });
   if (ends.length !== 2) return { error: "Both items must be in this project" };
 
@@ -1001,6 +1016,8 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
     data: { orgId: ctx.orgId, sourceItemId: fromId, targetItemId: toId, type },
     select: { id: true, type: true, sourceItemId: true, targetItemId: true, createdAt: true },
   });
+  // The row's project id, not the input's: listeners compare it as exact text.
+  publishChange(ctx.orgId, "work-item-link.created", { projectId: ends[0].projectId, link });
   return { created: true, id: link.id, link };
 }
 
@@ -1026,10 +1043,11 @@ export async function unlinkItems(input: Record<string, unknown>, ctx: ToolConte
   // Scope the link to this org + project (via its source item's project).
   const existing = await prisma.workItemLink.findFirst({
     where: { id: linkId, orgId: ctx.orgId, sourceItem: { projectId } },
-    select: { id: true },
+    select: { id: true, sourceItem: { select: { projectId: true } } },
   });
   if (!existing) return { error: "Link not found" };
 
   await prisma.workItemLink.delete({ where: { id: existing.id } });
+  publishChange(ctx.orgId, "work-item-link.deleted", { projectId: existing.sourceItem.projectId, linkId: existing.id });
   return { deleted: true, id: existing.id };
 }

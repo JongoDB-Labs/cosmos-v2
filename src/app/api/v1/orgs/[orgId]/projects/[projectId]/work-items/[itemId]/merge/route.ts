@@ -66,6 +66,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     try {
       for (const id of [itemId, intoId]) publishToOrg(orgId, "work-item.updated", { id, projectId });
+      // A merge moves the duplicate's links and always adds a DUPLICATES one.
+      publishToOrg(orgId, "work-item-link.created", { projectId });
     } catch {
       /* never let a broker error break the response */
     }
