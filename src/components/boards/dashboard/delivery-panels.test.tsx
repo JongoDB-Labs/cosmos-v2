@@ -5,11 +5,30 @@
 // what is tested here is that the disclosure reaches the screen — because a
 // median cycle time over 3 of 96 finished items renders identically to one over
 // all 96, and the coverage line is the only thing distinguishing them.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterAll } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { CycleTimePanel, ThroughputPanel, WorkTypeMixPanel } from "./delivery-panels";
+import {
+  CarryoverPanel,
+  CycleTimePanel,
+  PiObjectivesPanel,
+  ScopeChangePanel,
+  ThroughputPanel,
+  WorkTypeMixPanel,
+} from "./delivery-panels";
 import type { DeliveryItemLike } from "@/lib/dashboard/delivery-metrics";
 import type { Interval } from "@/types/models";
+
+// The snapshots below hold no dates, but pin the zone anyway so nothing in
+// this file can depend on the machine.
+const tz = vi.hoisted(() => {
+  const was = process.env.TZ;
+  process.env.TZ = "UTC";
+  return was;
+});
+afterAll(() => {
+  if (tz === undefined) delete process.env.TZ;
+  else process.env.TZ = tz;
+});
 
 function item(over: Partial<DeliveryItemLike> = {}): DeliveryItemLike {
   return {
@@ -215,4 +234,47 @@ describe("work type mix reports both cuts and its estimate coverage", () => {
       screen.getByText(/1 of 4 items are estimated, so counts are the reliable measure/),
     ).toBeInTheDocument();
   });
+});
+
+// USMCPO-58 1c: the scope tag. Without `scope` these panels must render
+// exactly as before 1c; the snapshots were written against the 1c base.
+describe("scope tag on the team-blind panels", () => {
+  const sprints = [
+    interval({ id: "c", number: 1, name: "Sprint C", status: "COMPLETED", startDate: "2026-02-02T00:00:00Z", endDate: "2026-02-13T00:00:00Z" }),
+    interval({ id: "v", number: 2, name: "Sprint V", status: "COMPLETED", parentId: "pi", startDate: "2026-02-23T00:00:00Z", endDate: "2026-03-06T00:00:00Z" }),
+    interval({ id: "s", number: 3, name: "Sprint S", status: "ACTIVE", parentId: "pi", startDate: "2026-03-09T00:00:00Z", endDate: "2026-03-20T00:00:00Z" }),
+  ];
+  const pis = [
+    interval({ id: "pi", number: 0, name: "PI One", intervalKind: "PROGRAM_INCREMENT", status: "ACTIVE", startDate: "2026-02-01T00:00:00Z", endDate: "2026-04-30T00:00:00Z" }),
+    ...sprints,
+  ];
+  const items = [
+    item({ id: "a", intervalId: "c", done: true }),
+    item({ id: "b", intervalId: "s" }),
+    item({ id: "d", intervalId: "s", done: true }),
+  ];
+  const changes = [
+    { workItemId: "x", from: "v", to: "s", at: "2026-03-09T10:00:00Z" },
+    { workItemId: "b", from: null, to: "s", at: "2026-03-10T10:00:00Z" },
+  ];
+  const objectives = [{ id: "o", title: "Ship it", status: "IN_PROGRESS", progress: 40, intervalId: "pi", committed: true }];
+
+  const cases: Array<[string, () => React.ReactElement]> = [
+    ["scope change", () => <ScopeChangePanel items={items} intervals={sprints} changes={changes} />],
+    ["scope change, loading", () => <ScopeChangePanel items={[]} intervals={sprints} changes={[]} loading />],
+    ["scope change, no sprints", () => <ScopeChangePanel items={[]} intervals={[]} changes={[]} />],
+    ["carry-over", () => <CarryoverPanel items={items} intervals={sprints} changes={changes} />],
+    ["carry-over, loading", () => <CarryoverPanel items={[]} intervals={sprints} changes={[]} loading />],
+    ["PI objectives", () => <PiObjectivesPanel intervals={pis} objectives={objectives} />],
+    ["PI objectives, loading", () => <PiObjectivesPanel intervals={pis} objectives={[]} loading />],
+    ["PI objectives, no PI", () => <PiObjectivesPanel intervals={sprints} objectives={[]} />],
+  ];
+
+  for (const [name, el] of cases) {
+    it(`${name}: no scope renders as before`, () => {
+      const { container } = render(el());
+      expect(screen.queryByTestId("scope-tag")).toBeNull();
+      expect(container.innerHTML).toMatchSnapshot();
+    });
+  }
 });
