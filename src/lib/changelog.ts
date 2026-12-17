@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.586.2",
+    date: "2026-12-17",
+    title: "Blocked filter stays up to date",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Boards filtered by blocked or linked items now update right away when a link is added or removed, without a reload.",
+      },
+    ],
+  },
+  {
     version: "2.585.1",
     date: "2026-12-17",
     title: "Safer bot replies in chat",
