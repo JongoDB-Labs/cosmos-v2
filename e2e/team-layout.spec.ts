@@ -1,5 +1,6 @@
 import { test, expect } from "./fixtures/auth";
 import { setQueryLanguage, resetQueryLanguage } from "./fixtures/work-items-query";
+import { runAxe, blocking } from "./fixtures/axe";
 import type { Browser, Locator, Page } from "@playwright/test";
 
 /**
@@ -23,6 +24,11 @@ import type { Browser, Locator, Page } from "@playwright/test";
  * second filter, the locked Review board keeps its team, and done/cancelled
  * are hidden on Backlog; run with the query language off and then on. Also
  * §16 fix 6: a team picked just before leaving the page is still saved.
+ *
+ * 1c adds its own describe block and project (the 1b seed has no Dashboard
+ * board and turns the switch on in the UI): Combined / By team on a shared
+ * Dashboard board, the desktop grid round trip, keyboard drill-down, and the
+ * scope tags on Across time, with axe on each.
  *
  * Serial: each step builds on the last. Mutating; runs in the CI e2e job.
  */
@@ -502,4 +508,195 @@ test("switch off: Bob's old strip, hidden tab and landing page are back exactly"
   expect(now).toEqual(oldStrip);
   await expect(bob.getByText("Hidden (1)")).toBeVisible();
   await expect(nav(bob)).toHaveCount(0);
+});
+
+/**
+ * USMCPO-58 1c — Dashboard "Combined / By team" and the scope tags.
+ *
+ * Its own project, seeded like 1b's (teams A, B, C; Bob and Carol plain
+ * members on A and B; Alice on A), with Team layout switched on through the
+ * API, a shared DASHBOARD board and an ACTIVE sprint holding an A item, a B
+ * item, a no-team item assigned to Alice, and a no-team item assigned to Bob
+ * (on A and B, so it counts in both). The viewer is Bob, at desktop width.
+ */
+test.describe("1c: Dashboard By team", () => {
+  const KEY_1C = `TD${STAMP}`;
+  const BASE_1C = `/${ORG}/projects/${KEY_1C}`;
+  let dashSlug = "";
+
+  async function seedDashboardProject() {
+    const orgs = await api<{ id: string; slug: string }[]>(alice, "GET", "/api/v1/orgs");
+    const orgId = orgs.find((o) => o.slug === ORG)!.id;
+    const project = await api<{ id: string }>(alice, "POST", `/api/v1/orgs/${orgId}/projects`, {
+      name: `Team dashboard ${STAMP}`,
+      key: KEY_1C,
+    });
+    const P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
+    const members = await api<{ id: string; user: { id: string; email: string } }[]>(alice, "GET", `/api/v1/orgs/${orgId}/members`);
+    const om = (email: string) => members.find((m) => m.user.email === email)!;
+    for (const email of ["bob@test.local", "carol@test.local"]) {
+      await api(alice, "PUT", `${P}/members`, { orgMemberId: om(email).id, role: "MEMBER" });
+    }
+    let pms = await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`);
+    if (!pms.some((m) => m.email === "alice@test.local")) {
+      await api(alice, "PUT", `${P}/members`, { orgMemberId: om("alice@test.local").id, role: "MANAGER" });
+      pms = await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`);
+    }
+    const pm = (email: string) => pms.find((m) => m.email === email)!.id;
+    const team: Record<string, string> = {};
+    for (const [k, name] of [["A", "Alpha"], ["B", "Bravo"], ["C", "Charlie"]] as const) {
+      team[k] = (await api<{ id: string }>(alice, "POST", `${P}/teams`, { name })).id;
+    }
+    for (const t of ["A", "B"]) {
+      for (const email of ["bob@test.local", "carol@test.local"]) {
+        await api(alice, "POST", `${P}/teams/${team[t]}`, { projectMemberId: pm(email) });
+      }
+    }
+    await api(alice, "POST", `${P}/teams/${team.A}`, { projectMemberId: pm("alice@test.local") });
+    await api(alice, "PUT", P, { settings: { teamLayout: true } });
+
+    const dash = await api<{ id: string; slug: string }>(alice, "POST", `${P}/boards`, { name: "Team Dashboard", type: "DASHBOARD" });
+    dashSlug = dash.slug;
+    const day = 24 * 3600 * 1000;
+    const pi = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+      name: `PI ${STAMP}`, intervalKind: "PROGRAM_INCREMENT", status: "ACTIVE",
+      startDate: new Date(Date.now() - 30 * day).toISOString(), endDate: new Date(Date.now() + 60 * day).toISOString(),
+    });
+    const sprint = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+      name: `Sprint ${STAMP}`, intervalKind: "SPRINT", parentId: pi.id, status: "ACTIVE",
+      startDate: new Date(Date.now() - 3 * day).toISOString(), endDate: new Date(Date.now() + 10 * day).toISOString(),
+    });
+    const items: [string, Record<string, unknown>][] = [
+      [`TD ${STAMP} Alpha item`, { teamId: team.A }],
+      [`TD ${STAMP} Bravo item`, { teamId: team.B, columnKey: "done" }],
+      [`TD ${STAMP} Alice item`, { assigneeId: om("alice@test.local").user.id }],
+      [`TD ${STAMP} Bob item`, { assigneeId: om("bob@test.local").user.id }],
+    ];
+    for (const [title, extra] of items) {
+      await api(alice, "POST", `${P}/work-items`, { title, columnKey: "todo", intervalId: sprint.id, ...extra });
+    }
+  }
+
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    await seedDashboardProject();
+  });
+
+  const grid = (page: Page) => page.locator(".react-grid-layout").first();
+  /** Waits until the grid's width stops changing (FitWidth measures after paint). */
+  async function gridSettled(page: Page) {
+    let last = -1;
+    await expect(async () => {
+      const w = (await grid(page).boundingBox())?.width ?? 0;
+      const same = w > 0 && w === last;
+      last = w;
+      expect(same).toBe(true);
+    }).toPass({ timeout: 30_000, intervals: [250, 250, 500] });
+  }
+  /** Each grid cell's box relative to the grid, by its title. */
+  async function cellBoxes(page: Page): Promise<Record<string, { x: number; y: number; w: number; h: number }>> {
+    const g = (await grid(page).boundingBox())!;
+    const out: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    for (const cell of await grid(page).locator(".react-grid-item").all()) {
+      const title = (await cell.locator("h3").first().textContent())?.trim() ?? "";
+      const b = (await cell.boundingBox())!;
+      out[title] = { x: Math.round(b.x - g.x), y: Math.round(b.y - g.y), w: Math.round(b.width), h: Math.round(b.height) };
+    }
+    return out;
+  }
+  const COMBINED_CELLS = [
+    "Overview", "Status Distribution", "Priority Distribution", "Assignee Workload",
+    "Interval Burndown", "Recent Activity", "Blocked Work", "Work Type Mix",
+  ];
+
+  test("Bob: By team panels, a hole-free grid, and Combined comes back exactly", async () => {
+    test.setTimeout(180_000);
+    await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+    const group = bob.getByRole("group", { name: "Team view" });
+    await expect(group).toBeVisible({ timeout: 30_000 });
+    await gridSettled(bob);
+    const before = await cellBoxes(bob);
+    expect(Object.keys(before).sort()).toEqual([...COMBINED_CELLS].sort());
+
+    await group.getByRole("button", { name: "By team" }).click();
+    await expect(group.getByRole("button", { name: "By team" })).toHaveAttribute("aria-pressed", "true");
+    for (const name of ["Alpha", "Bravo", "Charlie", "No team"]) {
+      await expect(bob.getByRole("region", { name, exact: true })).toBeVisible();
+    }
+    await expect(bob.getByText("An item can count in more than one team.")).toBeVisible();
+    const alpha = bob.getByRole("region", { name: "Alpha", exact: true });
+    await alpha.scrollIntoViewIfNeeded();
+    await expect(alpha.locator(".recharts-surface")).toHaveCount(2, { timeout: 30_000 });
+
+    await gridSettled(bob);
+    const byTeam = await cellBoxes(bob);
+    expect(Object.keys(byTeam).sort()).toEqual(
+      ["Status Distribution", "Priority Distribution", "Work Type Mix", "Recent Activity", "Blocked Work"].sort(),
+    );
+    // BY_TEAM_LAYOUT_LG: three across, then two across, no hole.
+    const [st, pr, wt, ac, bl] = ["Status Distribution", "Priority Distribution", "Work Type Mix", "Recent Activity", "Blocked Work"].map((k) => byTeam[k]);
+    expect(st.y).toBe(pr.y);
+    expect(pr.y).toBe(wt.y);
+    expect(st.x).toBeLessThan(pr.x);
+    expect(pr.x).toBeLessThan(wt.x);
+    expect(ac.y).toBe(bl.y);
+    expect(ac.y).toBeGreaterThan(st.y);
+    expect(ac.x).toBe(st.x);
+    expect(ac.x).toBeLessThan(bl.x);
+    expect(Math.abs(ac.w - bl.w)).toBeLessThanOrEqual(1);
+    expect(ac.w).toBeGreaterThan(st.w);
+
+    expect(blocking(await runAxe(bob))).toEqual([]);
+
+    await group.getByRole("button", { name: "Combined" }).click();
+    await expect(group.getByRole("button", { name: "Combined" })).toHaveAttribute("aria-pressed", "true");
+    await gridSettled(bob);
+    const after = await cellBoxes(bob);
+    expect(after).toEqual(before);
+  });
+
+  test("Bob: skip link, keyboard drill-down and focus return", async () => {
+    test.setTimeout(120_000);
+    await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+    const group = bob.getByRole("group", { name: "Team view" });
+    await expect(group).toBeVisible({ timeout: 30_000 });
+    await group.getByRole("button", { name: "By team" }).click();
+    await expect(bob.getByRole("region", { name: "Bravo", exact: true })).toBeVisible();
+
+    const skip = bob.getByRole("link", { name: "Skip to other charts" });
+    await skip.focus();
+    await bob.keyboard.press("Enter");
+    await expect(bob.getByText(/^Item charts below show/)).toBeFocused();
+
+    const bravo = bob.getByRole("region", { name: "Bravo", exact: true });
+    await bravo.getByRole("button", { name: /^Bravo: Total Items/ }).focus();
+    await bob.keyboard.press("Tab");
+    const completed = bravo.getByRole("button", { name: /^Bravo: Completed/ });
+    await expect(completed).toBeFocused();
+    await bob.keyboard.press("Enter");
+    const dialog = bob.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("heading").first()).toContainText("Bravo: Completed");
+    await bob.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(completed).toBeFocused();
+  });
+
+  test("Bob: Across time tags the team-blind panels, and axe passes on both scopes", async () => {
+    test.setTimeout(120_000);
+    await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+    await expect(bob.getByRole("group", { name: "Team view" })).toBeVisible({ timeout: 30_000 });
+    await bob.getByRole("tab", { name: "Across time" }).click();
+    await expect(bob.getByRole("heading", { name: "Commitment and scope change" })).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText("Reading the interval history…")).toHaveCount(0, { timeout: 30_000 });
+    await expect(bob.getByTestId("scope-tag").filter({ hasText: /all teams/i })).toHaveCount(2);
+    await expect(bob.getByTestId("scope-tag").filter({ hasText: /whole project/i })).toHaveCount(1);
+    expect(blocking(await runAxe(bob))).toEqual([]);
+
+    await bob.getByRole("tab", { name: "By increment" }).click();
+    await expect(bob.getByRole("heading", { name: `PI ${STAMP} objectives` })).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText("Reading objectives…")).toHaveCount(0, { timeout: 30_000 });
+    await expect(bob.getByTestId("scope-tag").filter({ hasText: /whole project/i })).toHaveCount(2);
+    expect(blocking(await runAxe(bob))).toEqual([]);
+  });
 });
