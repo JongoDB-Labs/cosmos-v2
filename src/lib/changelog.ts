@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "fix",
-        text: "Chat bots now show people they name as plain @names, so a bot reply can't pass for a link to someone's drafted plan items.",
+        text: "Chat bots now show the people they name as plain @names instead of person chips, so a bot reply can no longer copy the person chip in the Note-taker's link to someone's drafted plan items. A bot only shows names of people in your organization.",
       },
     ],
   },

@@ -19,6 +19,7 @@ import { DRAFT_TOOL } from "@/lib/assistant/artifacts";
 import { DRAFT_CHUNK_MAX } from "@/lib/openapi/schemas/work-item-batch";
 import { closeOpenFence, draftLinkLines, stripDraftLinkLines } from "@/lib/chat/notetaker-drafts.server";
 import { personMentionIds, personMentionsAsText } from "@/lib/mentions/plain-text";
+import { isUuid } from "@/lib/ids";
 
 /**
  * In-channel AI bots — config-driven by the `chat_bots` table, run through v2's
@@ -228,6 +229,8 @@ export async function runChatBot(args: {
       channelName: channel.name,
       channelTopic: channel.topic,
     });
+    // The names a bot post may print: org members only.
+    const shownNames = await orgMemberNames(args.orgId, namesById);
 
     const invoker =
       (await prisma.user.findUnique({
@@ -334,7 +337,7 @@ export async function runChatBot(args: {
       // line below is not swallowed by it. The strip needs the raw tokens, so
       // it runs first.
       const stripped = stripDraftLinkLines(result.text);
-      const names = await withOrgNames(stripped, args.orgId, namesById);
+      const names = await withOrgNames(stripped, args.orgId, shownNames);
       const body = closeOpenFence(personMentionsAsText(stripped, names) || "(no response)");
       const lines = await draftLinkLines({
         toolCalls: result.toolCalls,
@@ -371,7 +374,7 @@ export async function runChatBot(args: {
       });
       // People as plain "@Name" text: bot text never shows a person chip.
       const raw = result.text ?? "";
-      const answer = personMentionsAsText(raw, await withOrgNames(raw, args.orgId, namesById)).trim();
+      const answer = personMentionsAsText(raw, await withOrgNames(raw, args.orgId, shownNames)).trim();
       const grounded =
         answer.length > 0 && !answer.toUpperCase().startsWith(ANSWERER_SILENT_TOKEN);
       if (grounded) {
@@ -398,7 +401,7 @@ export async function runChatBot(args: {
         model,
         tools,
         tenantClass,
-        namesById,
+        namesById: shownNames,
       });
     }
   } catch (err) {
@@ -414,33 +417,55 @@ export async function runChatBot(args: {
   }
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/**
+ * The entries of `namesById` that belong to members of THIS org (removed
+ * members are filtered by the client). `namesById` holds anyone a recent
+ * message names, from any org, so only this subset may be printed in a bot
+ * post. One query. A failed lookup keeps no names: everyone shows as "@someone".
+ */
+async function orgMemberNames(
+  orgId: string,
+  namesById: ReadonlyMap<string, string>,
+): Promise<ReadonlyMap<string, string>> {
+  if (namesById.size === 0) return namesById;
+  const rows = await prisma.orgMember
+    .findMany({ where: { orgId, userId: { in: [...namesById.keys()] } }, select: { userId: true } })
+    .catch((err: unknown) => {
+      console.warn("[chat-bot] org member name lookup failed:", err instanceof Error ? err.message : String(err));
+      return [];
+    });
+  const members = new Set(rows.map((r) => r.userId));
+  return new Map([...namesById].filter(([id]) => members.has(id)));
+}
 
 /**
- * `namesById` plus the names of people the text names who are not in it, so a
- * saved bot post shows "@Name" for a person the model found through a tool.
- * Members of THIS org only (removed members are filtered by the client); any
- * other id stays unknown and shows as "@someone". At most 50 ids, one query,
- * and no query when nothing is unknown. A failed lookup is not fatal: the post
- * goes out with the names it already has.
+ * `names` (org members only, from `orgMemberNames`) plus the names of people
+ * the text names who are not in it, so a saved bot post shows "@Name" for a
+ * person the model found through a tool. Members of THIS org only; any other
+ * id stays unknown and shows as "@someone". At most 50 ids, one query, and no
+ * query when nothing is unknown. A failed lookup is not fatal: the post goes
+ * out with the names it already has.
  */
 async function withOrgNames(
   text: string,
   orgId: string,
-  namesById: ReadonlyMap<string, string>,
+  names: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, string>> {
   const unknown = personMentionIds(text)
-    .filter((id) => UUID_RE.test(id) && !namesById.has(id))
+    .filter((id) => isUuid(id) && !names.has(id))
     .slice(0, 50);
-  if (unknown.length === 0) return namesById;
+  if (unknown.length === 0) return names;
   const members = await prisma.orgMember
     .findMany({
       where: { orgId, userId: { in: unknown } },
       select: { user: { select: { id: true, displayName: true } } },
     })
-    .catch(() => []);
-  if (members.length === 0) return namesById;
-  const out = new Map(namesById);
+    .catch((err: unknown) => {
+      console.warn("[chat-bot] name lookup failed:", err instanceof Error ? err.message : String(err));
+      return [];
+    });
+  if (members.length === 0) return names;
+  const out = new Map(names);
   for (const m of members) out.set(m.user.id, m.user.displayName);
   return out;
 }
@@ -483,7 +508,7 @@ async function runStreamingAssistant(args: {
   model: string;
   tools: typeof cosmosTools;
   tenantClass: "gov" | "commercial";
-  /** Names of people in the channel's recent messages, for "@Name" text. */
+  /** Org members named in the channel's recent messages (from orgMemberNames), for "@Name" text. */
   namesById: ReadonlyMap<string, string>;
 }): Promise<void> {
   const bus = getBus();
