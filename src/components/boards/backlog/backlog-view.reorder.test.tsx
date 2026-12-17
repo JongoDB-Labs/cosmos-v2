@@ -52,7 +52,9 @@ vi.mock("@/hooks/use-work-item-realtime", () => ({
     h.live = onChange;
   },
 }));
-vi.mock("@/components/boards/shared/board-query-bar", () => ({ BoardQueryBar: () => null }));
+vi.mock("@/components/boards/shared/board-query-bar", () => ({
+  BoardQueryBar: (p: { actions?: React.ReactNode }) => <>{p.actions}</>,
+}));
 vi.mock("@/components/boards/shared/use-board-query", () => ({
   useBoardQuery: () => ({
     enabled: h.queryHides !== null,
