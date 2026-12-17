@@ -27,9 +27,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       where: { id: intervalId, projectId, orgId },
       include: {
         workItems: {
-          // The org's own items only: an older, unchecked write may have left
-          // another org's item pointing at this sprint.
-          where: { orgId },
+          // This project's own items only: an older, unchecked write may have
+          // left another org's or project's item pointing at this sprint.
+          where: { orgId, projectId },
           // Full-text index internals: never part of the WorkItem contract, so
           // not fetched (respond() would otherwise reject the row outside prod).
           omit: { searchVector: true },
@@ -38,7 +38,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
         },
-        _count: { select: { workItems: { where: { orgId } } } },
+        _count: { select: { workItems: { where: { orgId, projectId } } } },
       },
     });
 
@@ -74,7 +74,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           ...(data.status !== undefined && { status: data.status }),
           ...(data.parentId !== undefined && { parentId: data.parentId }),
         },
-        include: { _count: { select: { workItems: true } } },
+        include: { _count: { select: { workItems: { where: { orgId, projectId } } } } },
       }),
     );
 

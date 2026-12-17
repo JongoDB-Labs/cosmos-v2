@@ -7,6 +7,9 @@
 //   - reads that list a sprint's items or an item's children show only the
 //     org's own rows, even where an older write left another org's row
 //     pointing here;
+//   - completing, reading and counting a sprint covers only its own project's
+//     items, not another project's item an older write left pointing at it
+//     (USMCPO-70);
 //   - the assistant's create_meeting holds a sprint to the meeting's project,
 //     as the REST route does;
 //   - deleting a work-item type counts only the org's own items as using it;
@@ -30,11 +33,14 @@ vi.mock("@/lib/cache/queries", async (importOriginal) => ({
 }));
 
 import { POST as completeInterval } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/intervals/[intervalId]/complete/route";
-import { GET as getInterval } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/intervals/[intervalId]/route";
+import { GET as getInterval, PUT as putInterval } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/intervals/[intervalId]/route";
+import { GET as listIntervalsRoute } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/intervals/route";
 import { POST as mergeItem } from "@/app/api/v1/orgs/[orgId]/projects/[projectId]/work-items/[itemId]/merge/route";
 import { POST as createTimeEntry } from "@/app/api/v1/orgs/[orgId]/time-entries/route";
 import { POST as classify } from "@/app/api/v1/orgs/[orgId]/classifications/route";
 import { createMeeting as createMeetingTool } from "@/lib/ai/executors/meetings";
+import { completeInterval as completeIntervalTool, listIntervals as listIntervalsTool } from "@/lib/ai/executors/projects";
+import { executeTool } from "@/lib/ai/tool-executor";
 import { createWorkItemRow } from "@/lib/work-items/write.server";
 import { DELETE as deleteType } from "@/app/api/v1/orgs/[orgId]/work-item-types/[typeId]/route";
 
@@ -69,6 +75,8 @@ const sprint = (orgId: string, projectId: string, status: "ACTIVE" | "PLANNED" =
 /** What an older, unchecked write could leave behind: another org's item pointing at ours. */
 const plantInterval = (itemId: string, intervalId: string) =>
   prisma.$executeRaw`UPDATE work_items SET interval_id = ${intervalId}::uuid WHERE id = ${itemId}::uuid`;
+const intervalOf = async (itemId: string) =>
+  (await prisma.workItem.findUniqueOrThrow({ where: { id: itemId }, select: { intervalId: true } })).intervalId;
 const plantParent = (itemId: string, parentId: string) =>
   prisma.$executeRaw`UPDATE work_items SET parent_id = ${parentId}::uuid WHERE id = ${itemId}::uuid`;
 
@@ -95,7 +103,7 @@ afterAll(async () => {
 });
 
 describe("completing a sprint moves unfinished items only into this project's sprints", () => {
-  const complete = (projectId: string, intervalId: string, moveTo: string) =>
+  const complete = (projectId: string, intervalId: string, moveTo: string | null) =>
     completeInterval(json("POST", { moveIncompleteToIntervalId: moveTo }), {
       params: Promise.resolve({ orgId: orgA, projectId, intervalId }),
     });
@@ -130,6 +138,103 @@ describe("completing a sprint moves unfinished items only into this project's sp
     await plantInterval(theirs.id, active.id);
     expect((await complete(p1, active.id, next.id)).status).toBe(200);
     expect((await prisma.workItem.findUniqueOrThrow({ where: { id: theirs.id } })).intervalId).toBe(active.id);
+  });
+
+  it("completes into the next sprint when another project's item points at this one", async () => {
+    h.ctx = ownerSession();
+    const [active, next] = [await sprint(orgA, p1, "ACTIVE"), await sprint(orgA, p1)];
+    const [mine, other] = [await item(orgA, p1), await item(orgA, p2)];
+    await plantInterval(mine.id, active.id);
+    await plantInterval(other.id, active.id);
+    const res = await complete(p1, active.id, next.id);
+    expect(res.status).toBe(200);
+    const { report } = await res.json();
+    expect(report.totalItems).toBe(1);
+    expect(report.carriedItemIds).toEqual([mine.id]);
+    expect(await intervalOf(mine.id)).toBe(next.id);
+    expect(await intervalOf(other.id)).toBe(active.id);
+  });
+
+  it("completing to the backlog leaves another project's item where it was", async () => {
+    h.ctx = ownerSession();
+    const active = await sprint(orgA, p1, "ACTIVE");
+    const [mine, done, other] = [await item(orgA, p1), await item(orgA, p1), await item(orgA, p2)];
+    await prisma.workItem.update({ where: { id: done.id }, data: { columnKey: "done" } });
+    for (const i of [mine, done, other]) await plantInterval(i.id, active.id);
+    const res = await complete(p1, active.id, null);
+    expect(res.status).toBe(200);
+    expect(await intervalOf(mine.id)).toBeNull();
+    expect(await intervalOf(other.id)).toBe(active.id);
+    // The response's count is what the sprint still holds: the done item only.
+    expect((await res.json())._count.workItems).toBe(1);
+  });
+
+  it("the assistant's complete_interval counts and moves only this project's items", async () => {
+    const [active, next] = [await sprint(orgA, p1, "ACTIVE"), await sprint(orgA, p1)];
+    const [mine, other, theirs] = [await item(orgA, p1), await item(orgA, p2), await item(orgB, pB)];
+    for (const i of [mine, other, theirs]) await plantInterval(i.id, active.id);
+    const out = (await completeIntervalTool(
+      { projectId: p1, intervalId: active.id, moveIncompleteToIntervalId: next.id },
+      { orgId: orgA, userId: owner, auth: ownerSession() },
+    )) as { error?: string; report: { totalItems: number; carriedItemIds: string[] } };
+    expect(out.error).toBeUndefined();
+    expect(out.report.totalItems).toBe(1);
+    expect(out.report.carriedItemIds).toEqual([mine.id]);
+    expect(await intervalOf(mine.id)).toBe(next.id);
+    expect(await intervalOf(other.id)).toBe(active.id);
+    expect(await intervalOf(theirs.id)).toBe(active.id);
+  });
+});
+
+describe("a sprint's reads and counts cover only its own project's items", () => {
+  type Counted = { id: string; _count: { workItems: number } };
+  const routeParams = (intervalId: string) => ({ params: Promise.resolve({ orgId: orgA, projectId: p1, intervalId }) });
+  /** A p1 sprint with one p1 item, and one item each from p2, the hidden project and another org. */
+  const planted = async () => {
+    const s = await sprint(orgA, p1);
+    const mine = await item(orgA, p1);
+    for (const i of [mine, await item(orgA, p2), await item(orgA, hidden), await item(orgB, pB)]) await plantInterval(i.id, s.id);
+    return { s, mine };
+  };
+  const countOf = (rows: Counted[], id: string) => rows.find((r) => r.id === id)?._count.workItems;
+
+  it("a sprint's items and count leave out another project's item", async () => {
+    h.ctx = ownerSession();
+    const { s, mine } = await planted();
+    const body = await (await getInterval(json("GET"), routeParams(s.id))).json();
+    expect(body.workItems.map((i: { id: string }) => i.id)).toEqual([mine.id]);
+    expect(body._count.workItems).toBe(1);
+  });
+
+  it("updating a sprint answers with only this project's items counted", async () => {
+    h.ctx = ownerSession();
+    const { s } = await planted();
+    const body = await (await putInterval(json("PUT", { goal: "x" }), routeParams(s.id))).json();
+    expect(body._count.workItems).toBe(1);
+  });
+
+  it("the sprint list counts only this project's items", async () => {
+    h.ctx = ownerSession();
+    const { s } = await planted();
+    const res = await listIntervalsRoute(json("GET"), { params: Promise.resolve({ orgId: orgA, projectId: p1 }) });
+    expect(countOf(await res.json(), s.id)).toBe(1);
+  });
+
+  it("the assistant's sprint lists count only this project's items", async () => {
+    const { s } = await planted();
+    const tool = { orgId: orgA, userId: owner, auth: ownerSession() };
+    const listed = (await listIntervalsTool({ projectId: p1 }, tool)) as { intervals: Counted[] };
+    expect(countOf(listed.intervals, s.id)).toBe(1);
+    const queried = (await executeTool("query_intervals", { projectId: p1 }, tool)) as { intervals: Counted[] };
+    expect(countOf(queried.intervals, s.id)).toBe(1);
+  });
+
+  it("query_intervals with no project counts nothing from a project the caller can't see", async () => {
+    const { s } = await planted();
+    const tool = { orgId: orgA, userId: member, auth: memberSession() };
+    const out = (await executeTool("query_intervals", { limit: 20 }, tool)) as { intervals: Counted[] };
+    // p1's and p2's items: both projects are readable. Not the hidden project's or the other org's.
+    expect(countOf(out.intervals, s.id)).toBe(2);
   });
 });
 

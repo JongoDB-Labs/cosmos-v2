@@ -46,7 +46,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         ...(query.status && { status: query.status }),
       },
       include: {
-        _count: { select: { workItems: true } },
+        _count: { select: { workItems: { where: { orgId, projectId } } } },
       },
       orderBy: { number: "desc" },
     });

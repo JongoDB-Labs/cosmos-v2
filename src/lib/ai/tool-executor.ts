@@ -916,25 +916,28 @@ async function queryIntervals(input: Record<string, unknown>, ctx: ToolContext) 
   if (!auth) return { error: "Insufficient permissions" };
   const readable = await getReadableProjectIds(auth, "SPRINT_READ");
 
-  const where: Prisma.IntervalWhereInput = { orgId: ctx.orgId };
+  let projectFilter: string | { in: string[] };
   if (isUuid(input.projectId)) {
     // The FULL gate on the named path: `assertProjectRead(…, "SPRINT_READ")` runs
     // `requireAccess` for SPRINT_READ on that project.
     const outOfScope = await assertProjectRead(ctx, input.projectId, "SPRINT_READ");
     if (outOfScope) return outOfScope;
-    where.projectId = input.projectId;
+    projectFilter = input.projectId;
   } else {
     // An EMPTY readable set must mean nothing, never "no filter". The set is asked
     // about SPRINT_READ, so a rule denying a project's sprints drops that project here too.
-    where.projectId = { in: readable };
+    projectFilter = { in: readable };
   }
+  const where: Prisma.IntervalWhereInput = { orgId: ctx.orgId, projectId: projectFilter };
   if (input.status) where.status = input.status as "PLANNED" | "ACTIVE" | "COMPLETED";
 
   const intervals = await prisma.interval.findMany({
     where,
     take: Math.min((input.limit as number) || 10, 20),
     orderBy: { number: "desc" },
-    include: { _count: { select: { workItems: true } } },
+    // A count filter cannot name each sprint's own project, so with no project
+    // named, an item of another READABLE project that points at a sprint still counts.
+    include: { _count: { select: { workItems: { where: { orgId: ctx.orgId, projectId: projectFilter } } } } },
   });
   return { count: intervals.length, intervals };
 }
