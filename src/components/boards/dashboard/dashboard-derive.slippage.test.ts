@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { WorkItem } from "@/types/models";
 import type { StatusColumn } from "@/lib/boards/project-statuses";
+import { defaultCeremonyInterval } from "@/lib/intervals/ceremony-intervals";
 import {
   categoryMapOf,
   dashboardMetrics,
@@ -142,7 +143,7 @@ describe("the grouped list", () => {
     expect(groupSlipped(late, map).reduce((sum, g) => sum + g.rows.length, 0)).toBe(4);
     expect(dashboardMetrics(items, categoryMapOf([]), map, NOW).overdue).toBe(4);
     const bag = deriveBoardWidgetData({
-      items, columns: [], statuses: STATUSES, members: [], intervals: [], projectKey: "A", now: NOW,
+      items, columns: [], statuses: STATUSES, members: [], intervals: [], burndownInterval: defaultCeremonyInterval([]), projectKey: "A", now: NOW,
     });
     expect(bag.metrics.overdue).toBe(4);
   });

@@ -174,7 +174,8 @@ function stubFetch() {
 }
 
 function renderBoard() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // `retryDelay: 0`: the intervals query's own retry rule overrides `retry: false` (USMCPO-64).
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
   return render(
     <QueryClientProvider client={qc}>
       <DashboardView orgId="o1" projectId="p1" projectKey="ACME" boardId="b1" />
@@ -206,17 +207,19 @@ describe("Sprint Health — filtering", () => {
     // The board renders BOTH a mobile stack and a desktop grid, hiding one with
     // CSS — so every metric appears twice in the DOM. Assert on all of them:
     // if only one copy were filtered that would itself be a bug.
+    // The Current sprint tab shows the ACTIVE sprint s1: items 1 and 2
+    // (USMCPO-64). The search below still has to move the number.
     await waitFor(() => {
       const totals = screen.getAllByTestId("metric-total-items");
       expect(totals.length).toBeGreaterThan(0);
-      totals.forEach((t) => expect(t).toHaveTextContent("5"));
+      totals.forEach((t) => expect(t).toHaveTextContent("2"));
     });
 
     const search = screen.getAllByPlaceholderText(/search/i)[0];
-    fireEvent.change(search, { target: { value: "Payment" } });
+    fireEvent.change(search, { target: { value: "webhooks" } });
 
     await waitFor(() =>
-      screen.getAllByTestId("metric-total-items").forEach((t) => expect(t).toHaveTextContent("2")),
+      screen.getAllByTestId("metric-total-items").forEach((t) => expect(t).toHaveTextContent("1")),
     );
   });
 });
@@ -358,17 +361,18 @@ describe("Sprint Health — the delivery panels are actually reachable", () => {
     await waitFor(() => {
       const rows = screen.getAllByTestId("work-type-unknown");
       expect(rows.length).toBeGreaterThan(0);
-      rows.forEach((el) => expect(el).toHaveTextContent("5 · 100%"));
+      // Items 1 and 2 are the ACTIVE sprint's (USMCPO-64).
+      rows.forEach((el) => expect(el).toHaveTextContent("2 · 100%"));
     });
 
     fireEvent.change(screen.getAllByPlaceholderText(/search/i)[0], {
-      target: { value: "Payment" },
+      target: { value: "webhooks" },
     });
 
     await waitFor(() =>
       screen
         .getAllByTestId("work-type-unknown")
-        .forEach((el) => expect(el).toHaveTextContent("2 · 100%")),
+        .forEach((el) => expect(el).toHaveTextContent("1 · 100%")),
     );
   });
 });

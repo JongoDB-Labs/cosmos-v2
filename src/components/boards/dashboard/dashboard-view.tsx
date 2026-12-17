@@ -3,14 +3,21 @@
 import { useBoardQuery } from "@/components/boards/shared/use-board-query";
 import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTeamStep, passesTeamStep } from "@/components/boards/shared/team-step";
 import { LoadError } from "@/components/ui/load-error";
 import { loadErrorMessage } from "@/lib/query/load-state";
 import { useLoadState } from "@/hooks/use-load-state";
 import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import { GridLayout, verticalCompactor } from "react-grid-layout";
-import { jsonFetch } from "@/lib/query/json-fetcher";
+import { FetchError, jsonFetch } from "@/lib/query/json-fetcher";
+import {
+  activeIntervalIds,
+  holdsCurrentSprint,
+  intervalPick,
+  intervalsRetry,
+  type IntervalPick,
+} from "@/lib/query/interval-pick";
 import { useOrgQueryKey } from "@/lib/query/keys";
 import { useOrgMutation } from "@/lib/query/use-org-mutation";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -51,19 +58,22 @@ import { WidgetGrid } from "./widget-grid";
 import { FitWidth } from "./fit-width";
 import { TeamPanels } from "./team-panels";
 import { sharedMax, splitByTeam, teamPanels } from "./team-split";
-import { defaultCeremonyInterval } from "@/lib/intervals/ceremony-intervals";
+import { isProgramIncrement } from "@/lib/intervals/pi-lifecycle";
 import {
   activeBurndown,
   categoryMapOf,
   dashboardMetrics,
   deriveBoardWidgetData,
   groupSlipped,
+  inSprint,
   memberNamesOf,
   prioritySeries,
   slippageStatuses,
   slippedItems,
   statusSeries,
+  tabScope,
   type OverviewRows,
+  type TabScope,
 } from "./dashboard-derive";
 import {
   readBuilderWidgets,
@@ -81,14 +91,57 @@ const SLIPPAGE_LABEL = widgetMetricLabel("overdue");
 
 /** Stable while loading, so memos keyed on the list do not re-run every render. */
 const NO_STATUSES: StatusColumn[] = [];
+const NO_INTERVALS: Interval[] = [];
+const NO_DELIVERY: ReturnType<typeof toDeliveryItems> = [];
+/** Off the Current sprint tab: no scope work runs. */
+const NO_SCOPE: TabScope = { kind: "none", sprint: null, burndown: null };
 
 /**
- * The list a clicked card or chart opens. Most hold the rows as they were at
- * the click; slippage holds none and reads the board's live ones, so the list
- * and the card it was opened from always show the same number.
+ * What a clicked card or chart lists, as data (never rows or a closure), so an
+ * open list is resolved again on every render: it follows a scope change, a
+ * refetch, an item that moves, and a status-category refresh (USMCPO-64).
+ * An assignee bar keeps the user ids behind its label at the click.
+ */
+type DrillMatch =
+  | { by: "all" }
+  | { by: "category"; key: string }
+  | { by: "priority"; key: string }
+  | { by: "assignees"; userIds: string[] };
+
+function drillMatches(i: WorkItem, match: DrillMatch, catOf: (i: WorkItem) => string): boolean {
+  switch (match.by) {
+    case "all":
+      return true;
+    case "category":
+      return catOf(i) === match.key;
+    case "priority":
+      return i.priority === match.key;
+    case "assignees":
+      return !!i.assigneeId && match.userIds.includes(i.assigneeId);
+  }
+}
+
+/** The line at the top of the Current sprint tab: what it shows (wording approved, USMCPO-64). */
+function scopeLine(scope: TabScope, stale: boolean): string {
+  let text: string;
+  if (scope.kind === "noAccess") text = "Showing all items (you can't see sprints).";
+  else if (scope.kind === "none") text = "No sprints yet — showing all items.";
+  else if (scope.kind === "pick" || scope.kind === "filter") text = "Showing your filter's results.";
+  else {
+    const s = scope.sprint;
+    const state = s?.status === "ACTIVE" ? "active" : s?.status === "COMPLETED" ? "last completed" : "planned";
+    text = `Showing ${s?.name ?? ""} (${state}).`;
+  }
+  return stale ? `${text} The interval list could not be refreshed.` : text;
+}
+
+/**
+ * The list a clicked card or chart opens. Most are resolved live from a
+ * match; slippage reads the board's live rows, so the list and the card it was
+ * opened from always show the same number.
  */
 type Drill =
-  | { kind: "rows"; title: string; rows: WorkItem[] }
+  | { kind: "rows"; title: string; match: DrillMatch }
   | { kind: "slippage" }
   // By team (USMCPO-58 1c): which panel and which count, never rows, so the
   // open list always shows the panel's current rows.
@@ -232,6 +285,9 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       {
         queryKey: intervalsKey,
         queryFn: () => jsonFetch<Interval[]>(`${basePath}/intervals`),
+        // A 403 is never retried: a retry that failed differently would hide
+        // that the viewer can't read sprints (USMCPO-64).
+        retry: intervalsRetry,
       },
       {
         // Scope churn is the one panel that cannot be derived from the items
@@ -300,7 +356,40 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // time regardless of whether the data changed.
   const items: WorkItem[] = useMemo(() => itemsQ.data ?? [], [itemsQ.data]);
   const members: OrgMember[] = useMemo(() => membersQ.data ?? [], [membersQ.data]);
-  const intervals: Interval[] = useMemo(() => intervalsQ.data ?? [], [intervalsQ.data]);
+  // ── Can this viewer read intervals? (USMCPO-64) ─────────────────────────────
+  //
+  // The intervals route needs SPRINT_READ; the board needs only BOARD_READ and
+  // ITEM_READ, so a 403 is a lasting state, not a failure. A latch, so a cached
+  // list never comes back after a denial: it counts reads (never time stamps,
+  // which tie under a frozen clock). Only a later successful read clears it; a
+  // second 403 latches again.
+  const qc = useQueryClient();
+  const intervalsDataCount = qc.getQueryState(intervalsKey)?.dataUpdateCount ?? 0;
+  const [denied, setDenied] = useState<{ errorCount: number; dataCount: number } | null>(null);
+  if (
+    intervalsQ.error instanceof FetchError &&
+    intervalsQ.error.status === 403 &&
+    intervalsQ.errorUpdateCount !== denied?.errorCount
+  ) {
+    setDenied({ errorCount: intervalsQ.errorUpdateCount, dataCount: intervalsDataCount });
+  }
+  const noAccess = denied !== null && intervalsDataCount === denied.dataCount;
+  // A first read that failed (not a 403): the tab can't know its sprint.
+  const intervalsUnavailable = intervalsQ.isError && intervalsQ.data === undefined && !noAccess;
+  // A failed refresh: the last list is kept, and the tab says so.
+  const intervalsStale = intervalsQ.isError && intervalsQ.data !== undefined && !noAccess;
+  // Empty under noAccess, so no tab, panel or sheet shows a cached interval.
+  const intervals: Interval[] = useMemo(
+    () => (noAccess ? NO_INTERVALS : (intervalsQ.data ?? NO_INTERVALS)),
+    [noAccess, intervalsQ.data],
+  );
+  // `currentSprint()` is sent as these ids (see use-board-query): the board's
+  // own ACTIVE intervals, so its rows and its pick come from one list.
+  const activeIdsKey = !noAccess && intervalsQ.data ? activeIntervalIds(intervalsQ.data).join(",") : null;
+  const currentSprintIds = useMemo(
+    () => (activeIdsKey === null ? undefined : activeIdsKey ? activeIdsKey.split(",") : []),
+    [activeIdsKey],
+  );
   const statuses = statusesQ.data ?? NO_STATUSES;
   const slippageLookup = useMemo(() => slippageStatuses(statuses, columns), [statuses, columns]);
 
@@ -359,7 +448,31 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // One instant for the whole pass, so a due-date filter cannot classify two
   // items differently because the clock ticked between them.
   // With the query language on, the bar and the board's scope are one CQL query (boards/shared/use-board-query).
-  const boardQuery = useBoardQuery({ orgId, projectId, config: board?.config, rows: items as unknown as Record<string, unknown>[] });
+  const boardQuery = useBoardQuery({
+    orgId,
+    projectId,
+    config: board?.config,
+    rows: items as unknown as Record<string, unknown>[],
+    currentSprintIds,
+  });
+  const scopeWhere = boardQuery.scopeWhere;
+  // A filter-bar interval pick made before a denial would keep filtering while
+  // the Interval select is hidden, so it is cleared.
+  if (noAccess && filters.intervalId) setFilters({ ...filters, intervalId: emptyFilters.intervalId });
+
+  // `currentSprint()` sent as a function (no ACTIVE interval here) while the
+  // server may already see a new sprint: read intervals again, once per
+  // predicate reply. `intervalsKey` is a new array every render, so the ref
+  // guard is what keeps this from restarting the read on each one.
+  const lastReread = useRef<unknown>(null);
+  useEffect(() => {
+    if (scopeWhere.state !== "ready" || !scopeWhere.where || !scopeWhere.reply) return;
+    if (lastReread.current === scopeWhere.reply) return;
+    if (noAccess || currentSprintIds === undefined || currentSprintIds.length > 0) return;
+    if (!holdsCurrentSprint(scopeWhere.where)) return;
+    lastReread.current = scopeWhere.reply;
+    void qc.invalidateQueries({ queryKey: intervalsKey });
+  }, [scopeWhere, noAccess, currentSprintIds, qc, intervalsKey]);
   // A PI selection in the Interval filter means the PI's own work and any
   // sprint under it (3d90c48e).
   const intervalChildren = useMemo(() => intervalChildrenById(intervals), [intervals]);
@@ -385,10 +498,49 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         : matchesFilters(i, barFilters, [], teamsByUserId, now, { intervalChildren }),
     );
   }, [items, barFilters, boardQuery, intervalChildren, teamsByUserId]);
-  // What every widget, saved widget and drill-down reads.
+  // Every filter, the team step included: the other tabs read this.
   const filteredItems = useMemo(
     () => (eff.active ? preTeamItems.filter((i) => passesTeamStep(eff, i, teamsByUserId)) : preTeamItems),
     [preTeamItems, eff, teamsByUserId],
+  );
+
+  // ── The Current sprint tab's scope (USMCPO-64) ─────────────────────────────
+  //
+  // The tab shows one interval: the one the filter picks, else the current
+  // sprint (the rule the burndown always used). The pick is read from the
+  // predicate's reply, the same reply that decides the rows.
+  const onCurrent = healthView === "current";
+  // The body shows no counts while the rows are not settled.
+  const bodyPending = onCurrent && scopeWhere.state === "pending";
+  const notEstablished: { title: string; error: unknown; retry: () => unknown } | null = !onCurrent
+    ? null
+    : intervalsUnavailable
+      ? { title: "Failed to load sprints", error: intervalsQ.error, retry: intervalsQ.refetch }
+      : scopeWhere.state === "error"
+        ? { title: "Failed to apply the filter", error: scopeWhere.error, retry: scopeWhere.retry }
+        : null;
+  const barIntervalId = barFilters.intervalId;
+  const pick: IntervalPick | null = useMemo(() => {
+    if (!onCurrent || noAccess) return null;
+    if (scopeWhere.state === "refused") return { kind: "filter" };
+    if (scopeWhere.state !== "ready") return null;
+    if (scopeWhere.where) return intervalPick(scopeWhere.where, intervals, preTeamItems);
+    if (boardQuery.enabled) return { kind: "none" };
+    // The filter bar: one loaded interval that is not a PI. A PI means the PI
+    // and its sprints, and an unknown id can't be narrowed on.
+    if (!barIntervalId) return { kind: "none" };
+    const iv = intervals.find((i) => i.id === barIntervalId);
+    return iv && !isProgramIncrement(iv.intervalKind) ? { kind: "pick", id: iv.id } : { kind: "filter" };
+  }, [onCurrent, noAccess, scopeWhere, intervals, preTeamItems, boardQuery.enabled, barIntervalId]);
+  const scope = useMemo(
+    () => (!onCurrent ? NO_SCOPE : tabScope({ pick: pick ?? { kind: "none" }, intervals, noAccess })),
+    [onCurrent, pick, intervals, noAccess],
+  );
+  // What every widget, saved widget and drill-down on the tab reads. On the
+  // other tabs it is `filteredItems` itself.
+  const sprintItems = useMemo(
+    () => inSprint(filteredItems, onCurrent ? (scope.sprint?.id ?? null) : null),
+    [filteredItems, onCurrent, scope],
   );
 
   // Every number below comes from `dashboard-derive.ts`, which the saved
@@ -399,23 +551,23 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const memberMap = useMemo(() => memberNamesOf(members), [members]);
 
   const metrics = useMemo(
-    () => dashboardMetrics(filteredItems, columnCategoryMap, slippageLookup, new Date()),
-    [filteredItems, columnCategoryMap, slippageLookup],
+    () => dashboardMetrics(sprintItems, columnCategoryMap, slippageLookup, new Date()),
+    [sprintItems, columnCategoryMap, slippageLookup],
   );
 
   // The card shows this array's length and its list shows these rows, so the
   // two cannot disagree.
   const slipped = useMemo(
-    () => slippedItems(filteredItems, slippageLookup, new Date()),
-    [filteredItems, slippageLookup],
+    () => slippedItems(sprintItems, slippageLookup, new Date()),
+    [sprintItems, slippageLookup],
   );
 
   const statusData = useMemo(
-    () => statusSeries(filteredItems, columnCategoryMap),
-    [filteredItems, columnCategoryMap],
+    () => statusSeries(sprintItems, columnCategoryMap),
+    [sprintItems, columnCategoryMap],
   );
 
-  const priorityData = useMemo(() => prioritySeries(filteredItems), [filteredItems]);
+  const priorityData = useMemo(() => prioritySeries(sprintItems), [sprintItems]);
 
   // Drill-down (FR 81918e0e): clicking a metric or chart segment opens a list
   // of the matching tickets.
@@ -427,9 +579,9 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // `work-items` cache entry this board's numbers are computed from.
   const [drill, setDrill] = useState<Drill | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
-  // An open drill-down captured its rows from the old team's list, so a change
-  // of the effective team closes it (rows and slippage). A By team drill reads
-  // its rows from the panels, which ignore the header, so it stays (1c).
+  // A change of the effective team closes an open drill-down (rows and
+  // slippage). A By team drill reads its rows from the panels, which ignore
+  // the header, so it stays (1c).
   const effTeamKey = eff.active ? (eff.teamId ?? "__all__") : "__off__";
   const lastEffTeamKey = useRef(effTeamKey);
   useEffect(() => {
@@ -437,36 +589,43 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     lastEffTeamKey.current = effTeamKey;
     setDrill((d) => (d?.kind === "split" ? d : null));
   }, [effTeamKey]);
-  const openDrill = (title: string, filter: (i: WorkItem) => boolean) =>
-    setDrill({ kind: "rows", title, rows: filteredItems.filter(filter) });
+  const openDrill = (title: string, match: DrillMatch) => setDrill({ kind: "rows", title, match });
   const catOf = (i: WorkItem) => columnCategoryMap.get(i.columnKey) ?? "TODO";
 
   // Workload data (shares `assigneeLabel` with the drill-down below so the bar
   // a user clicks and the tickets it lists always describe the same bucket).
   const workloadData = useMemo(
-    () => workloadBuckets(filteredItems, memberMap),
-    [filteredItems, memberMap],
+    () => workloadBuckets(sprintItems, memberMap),
+    [sprintItems, memberMap],
   );
 
   // Burndown for the active interval, via the SHARED computation
   // (lib/intervals/burndown.ts — points vs counts, weekends, day boundaries and
   // reopened items are all handled there, once).
+  // The tab's interval (a one-item list: drawn whatever its status).
   const burndownData = useMemo(
-    () => activeBurndown(filteredItems, intervals, columnCategoryMap, new Date()),
-    [filteredItems, intervals, columnCategoryMap],
+    () => activeBurndown(sprintItems, scope.burndown ? [scope.burndown] : [], columnCategoryMap, new Date()),
+    [sprintItems, scope, columnCategoryMap],
   );
 
-  // One adaptation of the filtered set, shared by all three delivery panels, so
-  // "done" and "type" cannot come to mean different things on the same screen.
+  // One adaptation of the tab's set, shared by Blocked Work and Work Type Mix,
+  // so "done" and "type" cannot come to mean different things on the same
+  // screen. Built only on the tab that shows them.
+  const sprintDeliveryItems = useMemo(
+    () => (onCurrent ? toDeliveryItems(sprintItems, columns) : NO_DELIVERY),
+    [onCurrent, sprintItems, columns],
+  );
+  // Across time reads the unnarrowed filtered set; built only there.
+  const onAcross = healthView === "across";
   const deliveryItems = useMemo(
-    () => toDeliveryItems(filteredItems, columns),
-    [filteredItems, columns],
+    () => (onAcross ? toDeliveryItems(filteredItems, columns) : NO_DELIVERY),
+    [onAcross, filteredItems, columns],
   );
   // Scope change and carry-over read the list before the team step (parent
   // plan: "a second deliveryItems before the team step"); 1c labels them.
   const preTeamDeliveryItems = useMemo(
-    () => (eff.active ? toDeliveryItems(preTeamItems, columns) : deliveryItems),
-    [eff.active, preTeamItems, columns, deliveryItems],
+    () => (!onAcross ? NO_DELIVERY : eff.active ? toDeliveryItems(preTeamItems, columns) : deliveryItems),
+    [onAcross, eff.active, preTeamItems, columns, deliveryItems],
   );
 
   // ── The widget layout this board has saved, if any ─────────────────────────
@@ -516,17 +675,19 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     // Short-circuit on a board with no saved widgets: it renders the stock
     // panels and never reads the bag, so deriving a row per filtered item there
     // would be a cost paid by every default dashboard for nothing.
-    if (activeWidgets.length === 0) return EMPTY_WIDGET_DATA;
+    // The saved grid renders only on the Current sprint tab.
+    if (activeWidgets.length === 0 || !onCurrent) return EMPTY_WIDGET_DATA;
     return deriveBoardWidgetData({
-      items: filteredItems,
+      items: sprintItems,
       columns,
       statuses,
       members,
       intervals,
+      burndownInterval: scope.burndown,
       projectKey,
       now: new Date(),
     });
-  }, [activeWidgets, filteredItems, columns, statuses, members, intervals, projectKey]);
+  }, [activeWidgets, onCurrent, sprintItems, columns, statuses, members, intervals, scope, projectKey]);
 
   // ── By team (USMCPO-58 1c) ──────────────────────────────────────────────────
   //
@@ -538,12 +699,11 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const teamsReady = teamsQ.isSuccess;
   const canSplit = eff.active && !boardLocked && teamsReady && teams.length > 0;
   const splitWanted = canSplit && teamView === "byTeam" && healthView === "current";
-  // Picked once per pass: the interval Combined's burn-down uses.
-  const activeInterval = useMemo(() => defaultCeremonyInterval(intervals), [intervals]);
-  // The list before the team step: the split ignores the header's team.
+  // The list before the team step (the split ignores the header's team),
+  // narrowed to the tab's scope like Combined.
   const split = useMemo(
-    () => (splitWanted ? splitByTeam(preTeamItems, teams, teamsByUserId) : null),
-    [splitWanted, preTeamItems, teams, teamsByUserId],
+    () => (splitWanted ? splitByTeam(inSprint(preTeamItems, scope.sprint?.id ?? null), teams, teamsByUserId) : null),
+    [splitWanted, preTeamItems, scope, teams, teamsByUserId],
   );
   const pass = useMemo(() => {
     const now = new Date();
@@ -552,24 +712,27 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         ? teamPanels(split.buckets, {
             categories: columnCategoryMap,
             lookup: slippageLookup,
-            active: activeInterval,
+            active: scope.burndown,
             memberMap,
             now,
           })
         : [];
     return { now, panels };
-  }, [split, columnCategoryMap, slippageLookup, activeInterval, memberMap]);
+  }, [split, columnCategoryMap, slippageLookup, scope, memberMap]);
   const panels = pass.panels;
   const byTeam = splitWanted && split !== null && !split.unknownTeam;
   const onDrill = useCallback(
     (key: string, list: keyof OverviewRows) => setDrill({ kind: "split", key, list }),
-    [],
+    [setDrill],
   );
   // A split drill never outlives its panel: gone when the split is (a board
   // change resets the view first), when its bucket is, or on a fatal error.
   const splitBucket =
     drill?.kind === "split" ? panels.find((p) => p.key === drill.key) : undefined;
   if (drill?.kind === "split" && (!byTeam || !splitBucket || load.fatal)) setDrill(null);
+  // While the tab holds (rows unsettled, or not established), an open list
+  // would show an old scope: it closes (USMCPO-64).
+  else if (drill && (bodyPending || notEstablished)) setDrill(null);
 
   // Wait for the personal layout too, or a person with one would watch the
   // shared layout paint and then be swapped out from under them.
@@ -614,7 +777,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
           <MetricCard
             label="Total Items"
             value={metrics.total}
-            onClick={() => openDrill("All items", () => true)}
+            onClick={() => openDrill("All items", { by: "all" })}
           />
           <MetricCard
             label="Completed"
@@ -623,13 +786,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             // relaxed 3:1 that large bold text is allowed. The red and blue
             // values beside it clear 3:1 at this size and are left alone.
             color="text-[var(--status-done-text)]"
-            onClick={() => openDrill("Completed", (i) => catOf(i) === "DONE")}
+            onClick={() => openDrill("Completed", { by: "category", key: "DONE" })}
           />
           <MetricCard
             label="In Progress"
             value={metrics.inProgress}
             color="text-blue-500"
-            onClick={() => openDrill("In Progress", (i) => catOf(i) === "IN_PROGRESS")}
+            onClick={() => openDrill("In Progress", { by: "category", key: "IN_PROGRESS" })}
           />
           <MetricCard
             label={SLIPPAGE_LABEL}
@@ -648,9 +811,8 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       body: (
         <StatusChart
           data={statusData}
-          onSliceClick={(name) =>
-            openDrill(name, (i) => catOf(i).replace("_", " ") === name)
-          }
+          // The slice's name is its category with " " for "_" (statusSeries).
+          onSliceClick={(name) => openDrill(name, { by: "category", key: name.replace(" ", "_") })}
         />
       ),
     },
@@ -661,7 +823,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         <PriorityChart
           data={priorityData}
           onSliceClick={(name) =>
-            openDrill(`${name} priority`, (i) => i.priority === name.toUpperCase())
+            openDrill(`${name} priority`, { by: "priority", key: name.toUpperCase() })
           }
         />
       ),
@@ -672,8 +834,20 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       body: (
         <WorkloadChart
           data={workloadData}
+          // The ids behind the bar's label now, from the bar's own items: the
+          // "Unknown" bar holds every assignee missing from the member list.
           onSliceClick={(name) =>
-            openDrill(name, (i) => assigneeLabel(i, memberMap) === name)
+            openDrill(name, {
+              by: "assignees",
+              userIds: [
+                ...new Set(
+                  sprintItems
+                    .filter((i) => assigneeLabel(i, memberMap) === name)
+                    .map((i) => i.assigneeId)
+                    .filter((id): id is string => !!id),
+                ),
+              ],
+            })
           }
         />
       ),
@@ -686,14 +860,14 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     {
       key: "activity",
       title: "Recent Activity",
-      body: <ActivityFeed items={filteredItems} projectKey={projectKey} />,
+      body: <ActivityFeed items={sprintItems} projectKey={projectKey} />,
     },
     {
       key: "impediments",
       title: "Blocked Work",
       body: (
         <ImpedimentsPanel
-          items={deliveryItems}
+          items={sprintDeliveryItems}
           links={linksQ.data ?? []}
           loading={linksQ.isLoading}
           bare
@@ -708,7 +882,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       key: "worktype",
       title: "Work Type Mix",
       // `bare`: the grid cell already draws the border and the heading.
-      body: <WorkTypeMixPanel items={deliveryItems} bare />,
+      body: <WorkTypeMixPanel items={sprintDeliveryItems} bare />,
     },
   ];
 
@@ -717,7 +891,9 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       ? slipped
       : drill?.kind === "split"
         ? (splitBucket?.rows[drill.list] ?? [])
-        : (drill?.rows ?? []);
+        : drill?.kind === "rows"
+          ? sprintItems.filter((i) => drillMatches(i, drill.match, catOf))
+          : [];
   const drillTitle =
     drill?.kind === "slippage"
       ? SLIPPAGE_LABEL
@@ -941,8 +1117,23 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             </div>
           )}
         </div>
+      ) : notEstablished ? (
+        /* The tab can't know its rows or its interval (USMCPO-64): no counts
+           at all, never unnarrowed ones. The bar above stays, so the query
+           can still be changed. */
+        <LoadError
+          title={notEstablished.title}
+          description={loadErrorMessage(notEstablished.error)}
+          onRetry={() => void notEstablished.retry()}
+        />
+      ) : bodyPending ? (
+        <DashboardSkeleton />
       ) : (
       <>
+      {/* What the tab shows (USMCPO-64). */}
+      <p data-testid="tab-scope" className="px-4 pt-3 text-sm text-[var(--text-muted)]">
+        {scopeLine(scope, intervalsStale)}
+      </p>
       {/* By team (USMCPO-58 1c): the panels and the caption render once at
           every width, above both the mobile stack and the desktop grid. */}
       {splitWanted && split?.unknownTeam ? (
@@ -956,7 +1147,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             panels={panels}
             max={sharedMax(panels)}
             onDrill={onDrill}
-            active={activeInterval}
+            active={scope.burndown}
             categories={columnCategoryMap}
             now={pass.now}
             skipTo={captionId}
@@ -1083,6 +1274,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         orgId={orgId}
         projectId={projectId}
         boardId={boardId}
+        intervals={intervals}
       />
     </>
   );
