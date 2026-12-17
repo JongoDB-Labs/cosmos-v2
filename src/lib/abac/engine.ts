@@ -21,7 +21,8 @@
  *     "unresolvable" → the deny still fires (never silently bypassed). This is
  *     the fix for the fail-open-deny defect.
  *   - Numeric comparisons coerce numeric strings so a deny can't silently no-op.
- *   - Ids compare by value, as the database compares them, not by spelling.
+ *   - Attribute conditions on ids compare by value, as the database compares
+ *     them, not by spelling. (owns_resource still compares exactly.)
  *   - Attribute paths are own-property-only; __proto__/constructor/prototype
  *     segments and non-string paths are rejected. (R-6)
  *   - Malformed conditions are filtered at coerce time (no crash on bad JSON).

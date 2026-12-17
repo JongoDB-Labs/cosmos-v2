@@ -45,6 +45,8 @@ describe("canonicalUuid agrees with Postgres", () => {
     ["a hyphen inside a group", `ab-${hex.slice(2)}`],
     ["an opening brace only", `{${ID}`],
     ["a closing brace only", `${ID}}`],
+    ["an opening brace and a trailing digit", `{${ID}0`],
+    ["a leading digit and a closing brace", `0${ID}}`],
     ["too few digits", hex.slice(1)],
     ["too many digits", `${hex}0`],
     ["a letter outside hex", ID.replace("a", "g")],
