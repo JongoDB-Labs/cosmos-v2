@@ -19,6 +19,7 @@ import { archiveAction, copyLinkAction } from "@/lib/work-items/item-actions";
 import { useOrgSlug } from "@/lib/query/keys";
 import { highlightLabel, highlightStyle, type WorkItemHighlight } from "@/lib/work-items/highlights";
 import type { WorkItem, OrgMember } from "@/types/models";
+import type { StandupItem } from "@/lib/boards/standup";
 
 interface KanbanCardProps {
   item: WorkItem;
@@ -36,6 +37,13 @@ interface KanbanCardProps {
   onRangeSelect?: (id: string) => void;
   /** The title's heading level: one below its column's (3 on a flat board, 4 in a swimlane). */
   headingLevel?: 3 | 4;
+  /**
+   * Stand-up (USMCPO-58 1d): this card's entry in the summary. Absent on every
+   * board but a Sprint board in stand-up mode, and while it loads.
+   */
+  standup?: StandupItem;
+  /** The last working day's short weekday ("Fri"), for "Done since Fri". */
+  standupDay?: string;
 }
 
 type Priority = WorkItem["priority"];
@@ -67,6 +75,8 @@ export function KanbanCard({
   onCtrlSelect,
   onRangeSelect,
   headingLevel = 3,
+  standup,
+  standupDay,
 }: KanbanCardProps) {
   const Title = headingLevel === 4 ? "h4" : "h3";
   const {
@@ -331,6 +341,8 @@ export function KanbanCard({
           </Title>
         </div>
 
+        {standup && <StandupChips standup={standup} day={standupDay ?? ""} />}
+
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span
@@ -420,5 +432,36 @@ function MoreAssignees({ count, others }: { count: number; others: NonNullable<W
         +{count}
       </span>
     </>
+  );
+}
+
+/**
+ * Stand-up markers (USMCPO-58 1d): text chips for what changed since the last
+ * working day. Text, so colour is never the only signal; no chip for a false,
+ * zero or null value.
+ */
+function StandupChips({ standup, day }: { standup: StandupItem; day: string }) {
+  const chips: string[] = [];
+  if (standup.changes.includes("status")) chips.push("Status moved");
+  if (standup.changes.includes("assignee")) chips.push("Reassigned");
+  if (standup.changes.includes("sprint")) chips.push("Sprint changed");
+  if (standup.movedToDone) chips.push(`Done since ${day}`);
+  if (standup.newComments) chips.push(`${standup.newComments} new ${standup.newComments === 1 ? "comment" : "comments"}`);
+  if (standup.blocked) chips.push("Blocked");
+  if (chips.length === 0) return null;
+  return (
+    <ul className="mb-2 flex flex-wrap gap-1" data-testid="standup-markers">
+      {chips.map((c) => (
+        <li
+          key={c}
+          className={cn(
+            "rounded border px-1.5 py-0.5 text-[10px] font-medium",
+            c === "Blocked" ? "border-[var(--status-blocked-text)] text-[var(--status-blocked-text)]" : "text-muted-foreground",
+          )}
+        >
+          {c}
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -33,6 +33,7 @@ import { KanbanCard } from "./kanban-card";
 import {
   FilterBar,
   SwimlaneSelect,
+  STANDUP_SWIMLANE_NOTE,
   parseFilters,
   serializeFilters,
   withFilterParams,
@@ -69,7 +70,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CheckSquare, X } from "lucide-react";
+import { CheckSquare, Loader2, X } from "lucide-react";
 import { usePermissions, Permission } from "@/components/providers/permissions-provider";
 import { useWorkItemRealtime } from "@/hooks/use-work-item-realtime";
 import { useQueryClient } from "@tanstack/react-query";
@@ -102,6 +103,17 @@ import type {
   Interval,
 } from "@/types/models";
 import { intervalChildrenById } from "@/lib/intervals/interval-tree";
+import { useCqlSchema } from "@/components/work-items/cql/use-cql";
+import { useStandupSummary, type StandupStatusKind } from "@/components/boards/scrum/use-standup-summary";
+import { StandupLiveRefresh } from "@/components/boards/scrum/standup-live-refresh";
+import { personRowCounts } from "@/lib/boards/standup";
+
+/** What K tells the Sprint board's status line (USMCPO-58 1d). */
+export interface StandupStatus {
+  kind: StandupStatusKind;
+  /** Stable: a retry through the summary's scheduler. */
+  retry?: () => void;
+}
 
 export interface TeamCountReport {
   boardId: string;
@@ -145,6 +157,14 @@ interface KanbanBoardProps {
    * should earn their space. Cross-sprint boards keep it.
    */
   showMilestoneFilter?: boolean;
+  /**
+   * Stand-up (USMCPO-58 1d). `undefined`: not available, today's board.
+   * `false`: available, off. `true`: lanes by primary assignee, markers on the
+   * cards, counts on the person rows. Only the Sprint board passes it.
+   */
+  standupMode?: boolean;
+  /** Stand-up's state for the Sprint board's status line; called when the kind changes. */
+  onStandupStatus?: (s: StandupStatus) => void;
 }
 
 // Separator for composite swimlane droppable ids: `${laneId}::${columnKey}`.
@@ -189,6 +209,8 @@ function KanbanBoardInner({
   onIntervalChange,
   onTeamCount,
   showMilestoneFilter = true,
+  standupMode,
+  onStandupStatus,
 }: KanbanBoardProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -724,6 +746,66 @@ function KanbanBoardInner({
   // language); a CQL `team = …` clause and the header team both apply.
   const filteredItems = barFiltered.filter((item) => passesTeamStep(teamStep.eff, item, teamsByUserId));
 
+  // ── Stand-up (USMCPO-58 1d) ───────────────────────────────────────────
+  // Above every early return: the summary and its status keep running while
+  // the board shows its skeleton or an error.
+  const standupOn = standupMode === true;
+  // The cards drawn: team-stepped items whose status is a column of this board.
+  const columnKeySet = new Set(columns.map((c) => c.key));
+  const standupCardIds = filteredItems.filter((i) => columnKeySet.has(i.columnKey)).map((i) => i.id);
+  const cqlFlagLoading = useCqlSchema(orgId).isLoading;
+  const standupSettled =
+    !loading &&
+    !error &&
+    itemsLoadedFor === identity &&
+    intervalsSettled &&
+    !cqlFlagLoading &&
+    !(boardQuery.enabled && boardQuery.pending) &&
+    (!(teamStep.eff.active && teamStep.eff.teamId) || teamsLoadedFor === identity);
+  const standup = useStandupSummary({
+    orgId,
+    projectId,
+    boardId,
+    cardIds: standupCardIds,
+    enabled: standupOn,
+    settled: standupSettled,
+  });
+  const standupDay = standup.since.toLocaleDateString(undefined, { weekday: "short" });
+  // Tell the Sprint board's status line, only when the kind changes (kept in
+  // a ref, so a new callback identity never re-sends). Sent again when
+  // stand-up becomes available.
+  const onStandupStatusRef = useRef(onStandupStatus);
+  useEffect(() => {
+    onStandupStatusRef.current = onStandupStatus;
+  }, [onStandupStatus]);
+  const standupKindSent = useRef<StandupStatusKind | null>(null);
+  const standupKind: StandupStatusKind = standupOn ? standup.kind : "idle";
+  const standupRetry = standup.retry;
+  useEffect(() => {
+    if (standupMode === undefined) {
+      standupKindSent.current = null;
+      return;
+    }
+    if (standupKindSent.current === standupKind) return;
+    standupKindSent.current = standupKind;
+    onStandupStatusRef.current?.({ kind: standupKind, retry: standupRetry });
+  }, [standupMode, standupKind, standupRetry]);
+  const refreshBoardLinks = useCallback(() => {
+    // fetchQuery joins a links read already in flight, which may predate the change.
+    void qc.cancelQueries({ queryKey: linksKey, exact: true }).then(() => fetchData({ silent: true, fresh: true }));
+  }, [qc, linksKey, fetchData]);
+  const standupLive = standupOn ? (
+    <StandupLiveRefresh
+      orgId={orgId}
+      projectId={projectId}
+      onRefresh={standup.requestRefresh}
+      onLinksChanged={refreshBoardLinks}
+      onResync={standup.onResync}
+    />
+  ) : null;
+  /** Stand-up's swimlane: by person while on; the user's own choice is kept. */
+  const swimlaneBy = standupOn ? "assignee" : filters.swimlaneBy;
+
   // The Sprint board's team "N items" (plan §13): the effective team's items
   // in the selected sprint, over the full loaded list (no search, no filters).
   const countTeamId = teamStep.eff.active ? teamStep.eff.teamId : null;
@@ -778,7 +860,7 @@ function KanbanBoardInner({
   // (laneId, laneLabel) for an item under the active axis. laneId === "" is the
   // empty / "none" bucket (Unassigned, No interval, …).
   const swimlaneKeyOf = (item: WorkItem): { id: string; label: string } => {
-    switch (filters.swimlaneBy) {
+    switch (swimlaneBy) {
       case "assignee":
         return {
           id: item.assigneeId ?? "",
@@ -816,7 +898,7 @@ function KanbanBoardInner({
   };
 
   function computeLanes() {
-    if (filters.swimlaneBy === "none") return null;
+    if (swimlaneBy === "none") return null;
     const map = new Map<
       string,
       { id: string; label: string; items: WorkItem[] }
@@ -1243,29 +1325,47 @@ function KanbanBoardInner({
   }, [basePath, applyItems]);
 
   if (loading) {
-    return <KanbanBoardSkeleton />;
+    return (
+      <>
+        {standupLive}
+        <KanbanBoardSkeleton />
+      </>
+    );
   }
 
   if (error) {
     return (
-      <LoadError
+      <>
+        {standupLive}
+        <LoadError
         title="Failed to load board"
         description={loadErrorMessage(error)}
         onRetry={() => void fetchData()}
-      />
+        />
+      </>
     );
   }
 
   // A picked team needs the roster: its work includes its members' items that
   // name no team. Without it those rows would silently drop out.
   if (teamStep.eff.active && teamStep.eff.teamId && teamsLoadedFor !== identity) {
-    if (teamsFailedFor !== identity) return <KanbanBoardSkeleton />;
+    if (teamsFailedFor !== identity) {
+      return (
+        <>
+          {standupLive}
+          <KanbanBoardSkeleton />
+        </>
+      );
+    }
     return (
-      <LoadError
-        title="Failed to load teams"
-        description="The team list could not be loaded, so this team's work cannot be shown."
-        onRetry={() => void fetchData()}
-      />
+      <>
+        {standupLive}
+        <LoadError
+          title="Failed to load teams"
+          description="The team list could not be loaded, so this team's work cannot be shown."
+          onRetry={() => void fetchData()}
+        />
+      </>
     );
   }
 
@@ -1454,9 +1554,15 @@ function KanbanBoardInner({
 
   return (
     <div className="flex flex-col h-full">
+      {standupLive}
       {boardQuery.enabled ? (
         <BoardQueryBar orgId={orgId} q={boardQuery} actions={boardActions}>
-          <SwimlaneSelect value={filters.swimlaneBy} onChange={(swimlaneBy) => setFilters((f) => ({ ...f, swimlaneBy }))} />
+          <SwimlaneSelect
+            value={swimlaneBy}
+            disabled={standupOn}
+            note={standupOn ? STANDUP_SWIMLANE_NOTE : undefined}
+            onChange={(next) => setFilters((f) => ({ ...f, swimlaneBy: next }))}
+          />
         </BoardQueryBar>
       ) : (
           <FilterBar
@@ -1466,6 +1572,7 @@ function KanbanBoardInner({
             intervals={intervals}
             teams={teams}
             hideTeamControl={teamStep.hideTeamControl}
+            swimlaneLock={standupOn ? "assignee" : undefined}
             presentLabelNames={presentLabelNames}
             boardColumns={columns}
             milestoneOptions={showMilestoneFilter ? milestones : []}
@@ -1524,6 +1631,13 @@ function KanbanBoardInner({
                   <span className="inline-flex items-center justify-center rounded-full bg-muted px-1.5 text-[11px] font-medium text-muted-foreground min-w-[20px] h-5">
                     {lane.items.length}
                   </span>
+                  {standupOn && (
+                    <StandupRowCounts
+                      laneCards={lane.items.filter((i) => columnKeySet.has(i.columnKey))}
+                      standup={standup}
+                      day={standupDay}
+                    />
+                  )}
                 </div>
                 {/* Keyboard-reachable: a horizontally scrollable region needs
                     to be focusable, or its off-screen columns cannot be reached
@@ -1549,6 +1663,8 @@ function KanbanBoardInner({
                       onCtrlSelect={ctrlSelect}
                       onRangeSelect={handleRangeSelect}
                       unavailable={isUnavailable(col.key)}
+                      standupById={standupOn ? standup.summaryById : undefined}
+                      standupDay={standupDay}
                     />
                   ))}
                 </div>
@@ -1648,6 +1764,38 @@ function KanbanBoardInner({
         onOpenItem={handleOpenItemById}
       />
     </div>
+  );
+}
+
+/**
+ * A person row's stand-up counts (USMCPO-58 1d): "N in progress · N done since
+ * Fri · N blocked", over the cards drawn in the lane. A spinner while the
+ * summary loads; nothing at all after an error or over the cap, so no old
+ * number stays on screen.
+ */
+function StandupRowCounts({
+  laneCards,
+  standup,
+  day,
+}: {
+  laneCards: readonly { id: string }[];
+  standup: ReturnType<typeof useStandupSummary>;
+  day: string;
+}) {
+  if (standup.cap || standup.kind === "error" || standup.kind === "retrying") return null;
+  const counts = personRowCounts(laneCards, standup.summaryById, standup.missingIsLoading);
+  if (counts.inProgress === null) {
+    return (
+      <span className="inline-flex items-center text-xs text-muted-foreground" data-testid="standup-row-loading">
+        <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+        <span className="sr-only">Loading stand-up</span>
+      </span>
+    );
+  }
+  return (
+    <span className="text-xs text-muted-foreground" data-testid="standup-row-counts">
+      {counts.inProgress} in progress · {counts.doneSince} done since {day} · {counts.blocked} blocked
+    </span>
   );
 }
 

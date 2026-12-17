@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { KanbanBoard, type TeamCountReport } from "@/components/boards/kanban/kanban-board";
+import { KanbanBoard, type StandupStatus, type TeamCountReport } from "@/components/boards/kanban/kanban-board";
 import { useEffectiveTeam, useTeamLayout } from "@/components/projects/team-layout-context";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Target, CalendarDays, Plus, ListChecks, ChevronRight, ChevronLeft, History } from "lucide-react";
+import { Target, CalendarDays, Plus, ListChecks, ChevronRight, ChevronLeft, History, UserRound } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Sheet,
@@ -54,8 +54,43 @@ export function SprintBoard({
   const [selectedId, setSelectedId] = useState<string | null | undefined>(undefined);
   // Team layout (USMCPO-58 1b-ii): the sprint picker lists one Program
   // Increment at a time (§14) and "N items" counts the picked team (§13).
-  const { teamLayout } = useTeamLayout();
+  const { teamLayout, standup, setStandup, writeTabPrefs } = useTeamLayout();
   const eff = useEffectiveTeam();
+  // Stand-up (USMCPO-58 1d): only where the team step is active, which inside
+  // a SprintBoard means Team layout on (useEffectiveTeam). Its status line.
+  const standupToggleRef = useRef<HTMLButtonElement>(null);
+  const [standupLine, setStandupLine] = useState<StandupLine>(IDLE_LINE);
+  // A row that comes back never shows an old error, Retry or message.
+  const [lineActive, setLineActive] = useState(eff.active);
+  if (lineActive !== eff.active) {
+    setLineActive(eff.active);
+    if (!eff.active) setStandupLine(IDLE_LINE);
+  }
+  const handleStandupStatus = useCallback((s: StandupStatus) => {
+    setStandupLine((prev) => nextStandupLine(prev, s));
+  }, []);
+  const toggleStandup = () => {
+    const next = !standup;
+    setStandup(next);
+    void writeTabPrefs({ standup: next });
+    setStandupLine((prev) => ({
+      ...prev,
+      text: next ? "Stand-up on: grouped by person" : "Stand-up off",
+      source: "toggle",
+    }));
+  };
+  const standupToggle = eff.active ? (
+    <button
+      ref={standupToggleRef}
+      type="button"
+      aria-pressed={standup}
+      onClick={toggleStandup}
+      className={cn(pillClass(standup), "inline-flex items-center gap-1")}
+    >
+      <UserRound className="h-3 w-3" aria-hidden />
+      Stand-up
+    </button>
+  ) : null;
   // `?interval=` as the page opened, read once before the Kanban mounts (it
   // waits for intervals) and so before it writes its auto-picked sprint to the
   // URL. From `useSearchParams`, not `window.location`: on an in-app move the
@@ -170,14 +205,26 @@ export function SprintBoard({
               shownId={shown?.id ?? null}
               onSelect={setSelectedId}
               onManage={() => setManageOpen(true)}
-              trailing={summary}
+              trailing={
+                <>
+                  {summary}
+                  {standupToggle}
+                </>
+              }
               perPi={teamLayout}
               urlIntervalId={urlIntervalId}
             />
           ) : (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">{summary}</div>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {summary}
+              {standupToggle}
+            </div>
           )}
         </div>
+      )}
+
+      {eff.active && (
+        <StandupStatusRow line={standupLine} toggleRef={standupToggleRef} />
       )}
 
       <div className="min-h-0 flex-1">
@@ -204,6 +251,8 @@ export function SprintBoard({
             // months and cuts across sprints, so the control filters an
             // all-or-nothing set here.
             showMilestoneFilter={false}
+            standupMode={eff.active ? standup : undefined}
+            onStandupStatus={handleStandupStatus}
           />
         )}
       </div>
@@ -228,6 +277,108 @@ export function SprintBoard({
       </Sheet>
 
     </div>
+  );
+}
+
+/** S's stand-up status line (plan §3 "Status line"). */
+interface StandupLine {
+  /** What the status element says; "" while empty. */
+  text: string;
+  /** Who set the text: a toggle message is never cleared by "idle". */
+  source: "toggle" | "cap" | "error" | "loaded" | null;
+  /** K's last kind. */
+  kind: StandupStatus["kind"];
+  /** A cap or error since the last loaded: the next "loaded" is announced. */
+  announceLoaded: boolean;
+  retry?: () => void;
+}
+
+const IDLE_LINE: StandupLine = { text: "", source: null, kind: "idle", announceLoaded: false };
+
+const CAP_TEXT = "Too many items for stand-up. Pick a sprint or a filter.";
+const ERROR_TEXT = "Couldn't load stand-up changes";
+
+/** The line after K reports `s`. */
+function nextStandupLine(prev: StandupLine, s: StandupStatus): StandupLine {
+  const base = { ...prev, kind: s.kind, retry: s.retry ?? prev.retry };
+  switch (s.kind) {
+    case "cap":
+      return { ...base, text: CAP_TEXT, source: "cap", announceLoaded: true };
+    case "error":
+      return { ...base, text: ERROR_TEXT, source: "error", announceLoaded: true };
+    case "retrying":
+      // After an error the error text stays; from a cap the cap text goes.
+      return prev.source === "cap" ? { ...base, text: "", source: null } : base;
+    case "loaded":
+      if (prev.announceLoaded) return { ...base, text: "Stand-up changes loaded", source: "loaded", announceLoaded: false };
+      return prev.source === "cap" || prev.source === "error" ? { ...base, text: "", source: null } : base;
+    case "idle":
+      return prev.source === "cap" || prev.source === "error" ? { ...base, text: "", source: null } : base;
+  }
+}
+
+/**
+ * The row under the sprint bar: one polite status element (text only) and,
+ * after an error, Retry. Mounted whenever stand-up is available, also while
+ * the board loads, so its first message is announced. Empty, it takes no
+ * height.
+ */
+function StandupStatusRow({ line, toggleRef }: { line: StandupLine; toggleRef: RefObject<HTMLButtonElement | null> }) {
+  const showRetry = (line.kind === "error" || line.kind === "retrying") && !!line.retry;
+  return (
+    <div className={cn("flex min-h-0 items-center gap-2 px-6 text-xs", (line.text || showRetry) && "py-1")}>
+      <p role="status" data-testid="standup-status" className="text-[var(--text-muted)]">
+        {line.text}
+      </p>
+      {showRetry && (
+        <StandupRetryButton
+          retrying={line.kind === "retrying"}
+          onRetry={line.retry!}
+          toggleRef={toggleRef}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Retry stand-up". Stays in place while the retry runs (aria-disabled,
+ * "Retrying…"), so keyboard focus is not lost. When it leaves the DOM while
+ * focused (the retry, or a refresh, succeeded), focus moves to the Stand-up
+ * toggle in the same bar.
+ */
+function StandupRetryButton({
+  retrying,
+  onRetry,
+  toggleRef,
+}: {
+  retrying: boolean;
+  onRetry: () => void;
+  toggleRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = ref.current;
+    return () => {
+      // Runs before the node leaves the DOM. The toggle as it is THEN is the
+      // one to focus, so the ref is read here on purpose.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      if (button && document.activeElement === button) toggleRef.current?.focus();
+    };
+  }, [toggleRef]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label="Retry stand-up"
+      aria-disabled={retrying || undefined}
+      onClick={() => {
+        if (!retrying) onRetry();
+      }}
+      className="rounded border border-[var(--border)] px-2 py-0.5 text-xs hover:bg-[var(--primary-tint)]"
+    >
+      {retrying ? "Retrying…" : "Retry"}
+    </button>
   );
 }
 

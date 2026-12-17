@@ -8,6 +8,7 @@ import {
 import { cn } from "@/lib/utils";
 import { KanbanCard } from "./kanban-card";
 import type { BoardColumn, WorkItem, OrgMember } from "@/types/models";
+import type { StandupItem } from "@/lib/boards/standup";
 
 interface KanbanColumnProps {
   column: BoardColumn;
@@ -37,6 +38,10 @@ interface KanbanColumnProps {
   headingLevel?: 2 | 3;
   /** The card being dragged can't move here under the project's workflow: dimmed, still droppable (the server decides). */
   unavailable?: boolean;
+  /** Stand-up (USMCPO-58 1d): the summary by item id; absent off stand-up. */
+  standupById?: ReadonlyMap<string, StandupItem> | null;
+  /** The last working day's short weekday, for the cards' "Done since …". */
+  standupDay?: string;
 }
 
 export function KanbanColumn({
@@ -53,6 +58,8 @@ export function KanbanColumn({
   onRangeSelect,
   headingLevel = 2,
   unavailable = false,
+  standupById,
+  standupDay,
 }: KanbanColumnProps) {
   const Heading = headingLevel === 3 ? "h3" : "h2";
   const { setNodeRef, isOver } = useDroppable({ id: droppableId ?? column.key });
@@ -141,6 +148,8 @@ export function KanbanColumn({
               onCtrlSelect={onCtrlSelect}
               onRangeSelect={onRangeSelect}
               headingLevel={headingLevel === 3 ? 4 : 3}
+              standup={standupById?.get(item.id)}
+              standupDay={standupDay}
             />
           ))}
         </SortableContext>
