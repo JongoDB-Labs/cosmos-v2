@@ -49,6 +49,16 @@ describe("merge live events", () => {
     expect(linkEvents()).toEqual([[orgId, "work-item-link.created", { projectId }]]);
   });
 
+  it("names the project as the database stores it, however the URL spelled the id", async () => {
+    const [survivor, dup] = [await item("survivor 2"), await item("duplicate 2")];
+    const res = await merge(
+      new NextRequest("http://localhost/x", { method: "POST", body: JSON.stringify({ intoId: survivor.id }), headers: { "Content-Type": "application/json" } }),
+      { params: Promise.resolve({ orgId, projectId: projectId.toUpperCase(), itemId: dup.id }) },
+    );
+    expect(res.status).toBe(200);
+    expect(linkEvents()).toEqual([[orgId, "work-item-link.created", { projectId }]]);
+  });
+
   it("sends none when the merge is refused", async () => {
     const only = await item("only");
     expect((await post(only.id, only.id)).status).toBeGreaterThanOrEqual(400);

@@ -31,7 +31,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
     const items = await prisma.workItem.findMany({
       where: { id: { in: [itemId, intoId] }, orgId, projectId },
-      select: { id: true, createdById: true, assigneeId: true, ticketNumber: true },
+      select: { id: true, createdById: true, assigneeId: true, ticketNumber: true, projectId: true },
     });
     const dup = items.find((i) => i.id === itemId);
     const survivor = items.find((i) => i.id === intoId);
@@ -67,7 +67,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     try {
       for (const id of [itemId, intoId]) publishToOrg(orgId, "work-item.updated", { id, projectId });
       // A merge moves the duplicate's links and always adds a DUPLICATES one.
-      publishToOrg(orgId, "work-item-link.created", { projectId });
+      // The row's project id, not the URL's: listeners compare it as exact text.
+      publishToOrg(orgId, "work-item-link.created", { projectId: survivor.projectId });
     } catch {
       /* never let a broker error break the response */
     }

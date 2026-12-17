@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, waitFor, cleanup, act, screen } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, notifyManager } from "@tanstack/react-query";
 
 const url = vi.hoisted(() => ({ cql: "" }));
 vi.mock("next/navigation", () => ({
@@ -90,6 +90,7 @@ beforeEach(() => {
   }) as never);
 });
 afterEach(() => {
+  notifyManager.setScheduler((cb) => setTimeout(cb, 0));
   cleanup();
   qc.clear();
 });
@@ -162,6 +163,34 @@ describe("BoardIdsLiveRefresh", () => {
     await settle();
     expect(requests).toBe(2);
     release();
+    await waitFor(() => expect(cards()).toBe("b"));
+    await settle();
+    expect(requests).toBe(3);
+  });
+
+  it("a refresh that starts and ends before React hears of it still gets its follow-up", async () => {
+    open();
+    await waitFor(() => expect(cards()).toBe("a"));
+    // A busy main thread: React Query's render notifications wait for a manual flush.
+    const queued: (() => void)[] = [];
+    notifyManager.setScheduler((cb) => void queued.push(cb));
+    const release = hold();
+    const running = qc.refetchQueries({ queryKey: ["org", "acme", "board-ids", "p1"] });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(requests).toBe(2);
+    // The link changes while that refresh runs, so its answer is old.
+    serverIds = ["b"];
+    emit("work-item-link.created");
+    await settle();
+    expect(requests).toBe(2);
+    release();
+    await act(async () => {
+      await running;
+    });
+    notifyManager.setScheduler((cb) => setTimeout(cb, 0));
+    act(() => queued.splice(0).forEach((cb) => cb()));
     await waitFor(() => expect(cards()).toBe("b"));
     await settle();
     expect(requests).toBe(3);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRealtimeEvents } from "@/hooks/use-realtime-events";
 import { orgQueryKey, useOrgSlug } from "@/lib/query/keys";
 
@@ -34,12 +34,19 @@ export function BoardIdsLiveRefresh({ orgId, projectId }: { orgId: string; proje
     if (!dirty.current) void qc.invalidateQueries({ queryKey });
   }, [qc, queryKey]);
 
-  // Only notices the end of a fetch: `refresh` reads the cache itself, since
-  // this count can lag behind it.
-  const fetching = useIsFetching({ queryKey });
-  useEffect(() => {
-    if (fetching === 0 && dirty.current) refresh();
-  }, [fetching, refresh]);
+  // The end of that fetch, heard from the cache itself: a rendered fetch count
+  // can miss a fetch that starts and ends between two renders.
+  useEffect(
+    () =>
+      qc.getQueryCache().subscribe(() => {
+        if (!dirty.current || qc.isFetching({ queryKey }) > 0) return;
+        // After the cache has finished telling everyone about this change.
+        queueMicrotask(() => {
+          if (dirty.current) refresh();
+        });
+      }),
+    [qc, queryKey, refresh],
+  );
 
   useEffect(() => {
     // Links may have changed while no board was listening.

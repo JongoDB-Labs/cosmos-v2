@@ -38,15 +38,6 @@ import { foreignRef, refsError } from "@/lib/rbac/foreign-refs";
 import { escapeLike } from "@/lib/query/like";
 import { publishToOrg } from "@/lib/realtime/broker";
 
-/** Tell open boards, as the app's own routes do. The write is done: a live-update error never fails the tool. */
-function publishChange(orgId: string, type: string, data: { projectId: string } & Record<string, unknown>) {
-  try {
-    publishToOrg(orgId, type, data);
-  } catch {
-    /* boards catch up on their next refresh */
-  }
-}
-
 // ─── Schemas ─────────────────────────────────────────────────────────────
 
 const createWorkItemSchema = z.object({
@@ -717,11 +708,17 @@ export async function deleteWorkItem(
   if (outOfScope) return { error: "Work item not found" };
 
   await prisma.workItem.delete({ where: { id: existing.id } });
-  publishChange(ctx.orgId, "work-item.deleted", {
-    id: existing.id,
-    projectId: existing.projectId,
-    ticketNumber: existing.ticketNumber,
-  });
+  // Tell open boards, as the app's route does. The delete is done: a
+  // live-update error never fails the tool.
+  try {
+    publishToOrg(ctx.orgId, "work-item.deleted", {
+      id: existing.id,
+      projectId: existing.projectId,
+      ticketNumber: existing.ticketNumber,
+    });
+  } catch {
+    /* boards catch up on their next refresh */
+  }
   return { deleted: true, id: existing.id, ticketNumber: existing.ticketNumber, title: existing.title };
 }
 
@@ -1017,7 +1014,11 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
     select: { id: true, type: true, sourceItemId: true, targetItemId: true, createdAt: true },
   });
   // The row's project id, not the input's: listeners compare it as exact text.
-  publishChange(ctx.orgId, "work-item-link.created", { projectId: ends[0].projectId, link });
+  try {
+    publishToOrg(ctx.orgId, "work-item-link.created", { projectId: ends[0].projectId, link });
+  } catch {
+    /* the link is made; boards catch up on their next refresh */
+  }
   return { created: true, id: link.id, link };
 }
 
@@ -1048,6 +1049,10 @@ export async function unlinkItems(input: Record<string, unknown>, ctx: ToolConte
   if (!existing) return { error: "Link not found" };
 
   await prisma.workItemLink.delete({ where: { id: existing.id } });
-  publishChange(ctx.orgId, "work-item-link.deleted", { projectId: existing.sourceItem.projectId, linkId: existing.id });
+  try {
+    publishToOrg(ctx.orgId, "work-item-link.deleted", { projectId: existing.sourceItem.projectId, linkId: existing.id });
+  } catch {
+    /* the link is gone; boards catch up on their next refresh */
+  }
   return { deleted: true, id: existing.id };
 }
