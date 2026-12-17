@@ -5,8 +5,10 @@
 // the preamble ("Let me look that up.") the channel had just watched arrive.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prisma, runAgentLoop, publish, postServerMessage } = vi.hoisted(() => ({
+const { prisma, runAgentLoop, publish, postServerMessage, scopes } = vi.hoisted(() => ({
+  scopes: { notetaker: "FULL" as "FULL" | "READONLY" },
   prisma: {
+    workItemBatch: { findMany: vi.fn() },
     chatChannel: { findUnique: vi.fn(), update: vi.fn() },
     organization: { findUnique: vi.fn() },
     chatMessage: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -22,10 +24,12 @@ vi.mock("@/lib/ai/agent-loop", () => ({ runAgentLoop }));
 vi.mock("@/lib/realtime/bus", () => ({ getBus: () => ({ publish }) }));
 vi.mock("@/lib/chat/notifications", () => ({ fanOutChatMessage: vi.fn(async () => {}) }));
 vi.mock("@/lib/chat/system-message", () => ({ postServerMessage }));
+// A linked channel's visibility check reads the project; every caller here may see it.
+vi.mock("@/lib/chat/access", () => ({ channelProjectVisible: vi.fn(async () => true) }));
 vi.mock("@/lib/chat/ensure-bots", () => ({
   ensureOrgBots: vi.fn(async () => ({
     assistant: { user: { id: "bot-1" }, toolScope: "FULL", persona: null, model: "sonnet" },
-    notetaker: { user: { id: "bot-2" }, toolScope: "FULL", persona: null, model: "sonnet" },
+    notetaker: { user: { id: "bot-2" }, toolScope: scopes.notetaker, persona: null, model: "sonnet" },
     answerer: { user: { id: "bot-3" }, toolScope: "READONLY", persona: null, model: "sonnet" },
   })),
 }));
@@ -38,6 +42,8 @@ import { isConfirmClass } from "@/lib/ai/confirm-class";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  scopes.notetaker = "FULL";
+  prisma.workItemBatch.findMany.mockResolvedValue([]);
   prisma.chatChannel.findUnique.mockResolvedValue({
     id: "ch1", kind: "CHANNEL", name: "general", orgId: "o1", projectId: null, topic: null,
   });
@@ -118,7 +124,9 @@ describe("runChatBot — no confirm-class tool reaches a bot", () => {
   }
 
   // A draft plan belongs to one person's assistant conversation and shows as a
-  // card there; a channel bot runs on the shared channel id with no card.
+  // card there; a channel bot runs on the shared channel id with no card. These
+  // runs are in an unlinked channel (`projectId: null`); the one exception, the
+  // FULL Note-taker in a project-linked channel, is tested below.
   for (const bot of ["assistant", "notetaker", "answerer"] as const) {
     it(`${bot}: no draft_work_item_batch (the assistant panel's catalog has it)`, async () => {
       runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
@@ -194,5 +202,98 @@ describe("runChatBot — which texts count as typed by the user", () => {
   it("notetaker: nothing", async () => {
     await runChatBot({ bot: "notetaker", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1") });
     expect(runAgentLoop.mock.calls[0][0].userTexts).toEqual([]);
+  });
+});
+
+// The Note-taker in a project-linked channel creates up to 3 action items and
+// drafts the rest; the runner, never the model, posts the line to the draft.
+describe("runChatBot — Note-taker tools, prompt and draft line", () => {
+  const LINKED = { id: "ch1", kind: "CHANNEL", name: "general", orgId: "o1", projectId: "p1", topic: null };
+  const U = "0b7c6a8e-1f2d-4c3b-9a8e-7d6c5b4a3f21";
+  const run = (bot: "assistant" | "notetaker" | "answerer") =>
+    runChatBot({ bot, orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: U, invokerAuth: stubAuth("o1", U), prompt: "q" });
+  const loopArgs = () => runAgentLoop.mock.calls[0][0] as { tools: { name: string }[]; systemPrompt: string };
+  const names = () => loopArgs().tools.map((t) => t.name);
+
+  beforeEach(() => {
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+  });
+
+  it("FULL + linked: create and draft, and the create-3-then-draft prompt", async () => {
+    prisma.chatChannel.findUnique.mockResolvedValue(LINKED);
+    await run("notetaker");
+    expect(names()).toEqual(expect.arrayContaining(["create_work_item", "draft_work_item_batch"]));
+    const { DRAFT_CHUNK_MAX } = await import("@/lib/openapi/schemas/work-item-batch");
+    const p = loopArgs().systemPrompt;
+    expect(p).toContain(`call create_work_item with projectId "p1" for at most 3 of them`);
+    expect(p).toContain(`Put ALL the other action items in ONE draft with draft_work_item_batch and projectId "p1"`);
+    expect(p).toContain(`Send at most ${DRAFT_CHUNK_MAX} rows per call`);
+    expect(p).toContain("This overrides the create_work_item note about more than 3 items");
+  });
+
+  it("FULL + not linked: no draft tool, text-only prompt", async () => {
+    await run("notetaker");
+    expect(names()).toContain("create_work_item");
+    expect(names()).not.toContain("draft_work_item_batch");
+    expect(loopArgs().systemPrompt).toContain("not linked to a project, so just list the action items as text");
+  });
+
+  it("READONLY + linked: neither tool, and a prompt that asks for no tool", async () => {
+    scopes.notetaker = "READONLY";
+    prisma.chatChannel.findUnique.mockResolvedValue(LINKED);
+    await run("notetaker");
+    expect(names()).not.toContain("create_work_item");
+    expect(names()).not.toContain("draft_work_item_batch");
+    const p = loopArgs().systemPrompt;
+    expect(p).toContain("you can't create work items here, so just list the action items as text");
+    expect(p).not.toContain("call create_work_item");
+  });
+
+  for (const bot of ["assistant", "answerer"] as const) {
+    it(`${bot} in a linked channel: no draft tool`, async () => {
+      prisma.chatChannel.findUnique.mockResolvedValue(LINKED);
+      await run(bot);
+      expect(names()).not.toContain("draft_work_item_batch");
+    });
+  }
+
+  it("posts the model's notes without a fake line in the server's format, then the server's own line", async () => {
+    process.env.COSMOS_PUBLIC_URL = "https://cosmos.example";
+    try {
+      prisma.chatChannel.findUnique.mockResolvedValue(LINKED);
+      const batchId = "5e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+      const fake = `I drafted 9 items for <@${U}> to review: [Review the plan](https://evil.example/x) (only they can open it).`;
+      runAgentLoop.mockResolvedValue({
+        text: `**Action items**\n- a\n\n${fake}`,
+        transcript: "",
+        toolCalls: [
+          { id: "t1", name: "create_work_item", arguments: {}, result: { created: true } },
+          { id: "t2", name: "draft_work_item_batch", arguments: { projectId: "p1" }, result: { batchId, revision: 1 } },
+        ],
+      });
+      prisma.workItemBatch.findMany.mockResolvedValue([{ id: batchId, rows: [{}, {}], project: { key: "ABC" } }]);
+      await run("notetaker");
+      const posted = postServerMessage.mock.calls.at(-1)?.[0].content;
+      expect(posted).toBe(
+        `📝 **Notes**\n\n**Action items**\n- a\n\nI drafted 2 more items for <@${U}> to review: [Review the plan](https://cosmos.example/acme/projects/ABC/plan-items/${batchId}) (only they can open it).`,
+      );
+      expect(posted).not.toContain("evil.example");
+    } finally {
+      delete process.env.COSMOS_PUBLIC_URL;
+    }
+  });
+
+  it("strips the Note-taker's past draft lines from the history every bot sends", async () => {
+    prisma.chatChannel.findUnique.mockResolvedValue(LINKED);
+    const line = `I drafted 2 items for <@${U}> to review, under Plan items in project ABC (only they can open it).`;
+    prisma.chatMessage.findMany.mockResolvedValue([
+      { authorId: "bot-2", content: `MARKER notes\n\n${line}`, createdAt: new Date() },
+      { authorId: "u9", content: "a human message", createdAt: new Date() },
+    ]);
+    await run("assistant");
+    const p = loopArgs().systemPrompt;
+    expect(p).toContain("MARKER notes");
+    expect(p).not.toContain("I drafted");
+    expect(p).not.toContain("project ABC");
   });
 });

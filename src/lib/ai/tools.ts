@@ -49,6 +49,14 @@ export interface ToolDefinition {
    */
   confirm?: boolean;
   /**
+   * The tool can create a work item. The agent loop lets at most
+   * `ITEM_CREATE_CAP` such calls create an item in one run and refuses the
+   * rest before they run (see `item-creating.ts`). Every core tool that can
+   * reach a `create…` writer of `work-items/write.server.ts` must carry this
+   * tag; an arch test fails otherwise.
+   */
+  createsWorkItems?: true;
+  /**
    * For a confirm-class tool: the arguments that name what the call acts on
    * (`delete_board`: `boardId`; `add_team_member`: `userId`). The preview
    * counts these ids and the confirmation binds them. An argument that only
@@ -114,6 +122,7 @@ export const cosmosTools: ToolDefinition[] = [
   },
   {
     name: "create_work_item",
+    createsWorkItems: true,
     description:
       "Create a new work item. Pass `type` (e.g. 'task', 'story', 'bug', 'epic' — sector-aware lookup) OR a specific `workItemTypeId`. `columnKey` defaults to 'todo'. Returns `assigneeName` alongside `assigneeId` — report the NAME back to the user. If `draft_work_item_batch` is in your tools, use it instead for more than 3 items, or when the user wants to review first.",
     input_schema: {

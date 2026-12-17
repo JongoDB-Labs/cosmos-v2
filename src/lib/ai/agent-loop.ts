@@ -17,6 +17,7 @@ import { conservativeCeiling, effectiveCeiling, maxByRank, rankOf } from "@/lib/
 import type { ClassificationLevel } from "@prisma/client";
 import type { AuthContext } from "@/lib/rbac/check";
 import { DRAFT_TOOL } from "@/lib/assistant/artifacts";
+import { ITEM_CREATE_CAP, ITEM_CREATING_NAMES, capRefusal, isInternalFailure, isItemCreating, isRefusal, usesSlot } from "./item-creating";
 
 /** Native tools that send their arguments outside Cosmos. */
 const OUTSIDE_NATIVE_TOOLS: ReadonlySet<string> = new Set(["fetch_url", "fetch_found_url"]);
@@ -73,28 +74,34 @@ export interface AgentToolCall {
 export const CLICK_DONE_REPLY = "Done.";
 export const CLICK_NOT_DONE_REPLY = "Not done.";
 
-/** A refusal or failure, as the chip reads it (`{ error }`); anything else is done, a no-op included. */
-function isRefusal(result: unknown): boolean {
-  return result !== null && typeof result === "object" && !Array.isArray(result) && typeof (result as { error?: unknown }).error === "string";
-}
-
 /**
  * The reply when a run ends at the tool-call limit. A draft call applied
- * nothing, so it is never counted as an applied action; when a draft was saved
- * the reply says so, and that nothing was created. It never offers to continue
- * the draft: the next turn's prompt is message text only, so the model would
- * not have the draft's id and would start a second one.
+ * nothing, and a refused call applied nothing, so neither is counted as an
+ * applied action; when a draft was saved the reply says so. It never offers to
+ * continue the draft: the next turn's prompt is message text only, so the
+ * model would not have the draft's id and would start a second one.
+ *
+ * `creating` names the item-creating tools of the run (omitted: none). When one
+ * of them threw (it may have thrown after its item was committed), the reply
+ * never says nothing was created.
  */
-export function toolLimitReply(toolCalls: readonly { name: string; result: unknown }[]): string {
-  const applied = toolCalls.filter((c) => c.name !== DRAFT_TOOL).length;
+export function toolLimitReply(
+  toolCalls: readonly { name: string; result: unknown }[],
+  creating: ReadonlySet<string> = new Set(),
+): string {
+  const applied = toolCalls.filter((c) => c.name !== DRAFT_TOOL && !isRefusal(c.result)).length;
   const drafted = toolCalls.some((c) => c.name === DRAFT_TOOL && !isRefusal(c.result));
-  const draftNote = "I saved part of the plan as a draft (shown above) but reached the tool-call limit. Nothing was created. Open the draft to review it and add the rest there.";
+  const uncertain = toolCalls.some((c) => creating.has(c.name) && isInternalFailure(c.name, c.result));
+  const checkBoard = "Some items may have been created; check the board before you add them again.";
+  const draftNote = `I saved part of the plan as a draft (shown above) but reached the tool-call limit. ${uncertain ? checkBoard : "Nothing was created."} Open the draft to review it and add the rest there.`;
   if (applied > 0) {
     const text = `I applied ${applied} action${applied === 1 ? "" : "s"} (shown above) but reached the tool-call limit before I could wrap up. They were applied — tell me to continue and I'll pick up where I left off, or narrow the request.`;
-    return drafted ? `${text} I also saved part of the plan as a draft; nothing in the draft was created. Open the draft to review it and add the rest there.` : text;
+    if (!drafted) return uncertain ? `${text} ${checkBoard}` : text;
+    return `${text} I also saved part of the plan as a draft; ${uncertain ? "some items may have been created, so check the board before you add them again." : "nothing in the draft was created."} Open the draft to review it and add the rest there.`;
   }
   if (drafted) return draftNote;
-  return "I couldn't complete that within the tool-call budget — please narrow the request.";
+  const couldNot = "I couldn't complete that within the tool-call budget — please narrow the request.";
+  return uncertain ? `${couldNot} ${checkBoard}` : couldNot;
 }
 
 export interface AgentLoopResult {
@@ -271,6 +278,11 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
     offeredTools.filter(isConfirmClass).map((t) => [t.name, t.confirmTargets]),
   );
   const confirmClass: ReadonlySet<string> = new Set(confirmTargets.keys());
+  // Item-creating tools: tagged, or named on the list. The name check holds a
+  // caller-supplied def without the tag to the cap too (dispatch is by name).
+  const creating: ReadonlySet<string> = new Set(
+    offeredTools.filter((t) => isItemCreating(t) || ITEM_CREATING_NAMES.has(t.name)).map((t) => t.name),
+  );
   // Tools that send what they are given outside Cosmos (see the handle check below).
   // Handles minted or resolved in this run belong to this conversation, user and org.
   const handleScope = { conversationId: opts.conversationId, userId: opts.userId, orgId: opts.orgId };
@@ -286,6 +298,8 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
   const model = opts.model ?? DEFAULT_MODEL;
   const messages: ModelMessage[] = [{ role: "user", content: opts.initialPrompt }];
   const toolCalls: AgentToolCall[] = [];
+  // Item-creating calls of this run that may have created an item (`usesSlot`).
+  let itemsCreated = 0;
   let finalText = "";
   let streamed = "";
   const turnTexts: string[] = [];
@@ -435,6 +449,15 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
         const notClickable = { error: "That change can't be confirmed with a button. Nothing was changed. Ask for it again and reply to its preview." };
         toolResultBlocks.push({ type: "tool_result" as const, tool_use_id: u.id, content: JSON.stringify(notClickable) });
         toolCalls.push({ id: u.id, name: u.name, arguments: u.input, result: notClickable });
+        continue;
+      }
+      // ── ITEM CAP ─────────────────────────────────────────────────────────────
+      // At most ITEM_CREATE_CAP item-creating calls may create an item in one run.
+      // Refused before anything is resolved or run; the refusal names no row data.
+      if (creating.has(u.name) && itemsCreated >= ITEM_CREATE_CAP) {
+        const refusal = capRefusal(u.name);
+        toolResultBlocks.push({ type: "tool_result" as const, tool_use_id: u.id, content: JSON.stringify(refusal) });
+        toolCalls.push({ id: u.id, name: u.name, arguments: u.input, result: refusal });
         continue;
       }
       // ── NO HANDLES OUT OF COSMOS ─────────────────────────────────────────────
@@ -645,6 +668,7 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
         // What the confirmed preview bound (an email's final text), from the row.
         ...(confirmedBound !== undefined && { confirmedBound }),
       });
+      if (creating.has(u.name) && usesSlot(u.name, output)) itemsCreated++;
       // C1 FIX: fold the resolved handles' mint-time ceiling into the result's
       // effective gate ceiling (max-by-rank). Resolving a CUI-minted handle forces
       // this turn's result to be gated at ≥CUI ⇒ rank ≥ FOUO ⇒ WITHHELD for BOTH
@@ -749,7 +773,7 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
   }
 
   if (!finalText) {
-    finalText = toolLimitReply(toolCalls);
+    finalText = toolLimitReply(toolCalls, creating);
     turnTexts.push(finalText);
   }
   return { text: finalText, transcript: turnTexts.join("\n\n"), toolCalls };
