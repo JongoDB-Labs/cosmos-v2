@@ -17,6 +17,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { BY_TEAM_LAYOUT_LG } from "./dashboard-view";
 
 const SOURCE = readFileSync(
   join("src", "components", "boards", "dashboard", "dashboard-view.tsx"),
@@ -106,5 +107,32 @@ describe("every widget has a grid position at every breakpoint", () => {
         seen.set(c.at, c.key);
       }
     }
+  });
+});
+
+// USMCPO-58 1c: By team swaps the grid to its own layout. Imported, not parsed:
+// the constant is exported for this test.
+describe("the By team desktop layout", () => {
+  it("places exactly the widgets By team keeps, with no overlap", () => {
+    const kept = widgetKeys().filter((k) => !["metrics", "workload", "burndown"].includes(k));
+    expect(kept).toHaveLength(5);
+    expect(BY_TEAM_LAYOUT_LG.map((c) => c.i).sort()).toEqual(kept.sort());
+
+    const taken = new Map<string, string>();
+    for (const c of BY_TEAM_LAYOUT_LG) {
+      expect(c.x + c.w, `${c.i} runs past the 12 columns`).toBeLessThanOrEqual(12);
+      for (let x = c.x; x < c.x + c.w; x += 1) {
+        for (let y = c.y; y < c.y + c.h; y += 1) {
+          expect(taken.get(`${x},${y}`), `${c.i} overlaps ${taken.get(`${x},${y}`)}`).toBeUndefined();
+          taken.set(`${x},${y}`, c.i);
+        }
+      }
+    }
+  });
+
+  it("leaves no hole: every cell up to the bottom edge is filled", () => {
+    const bottom = Math.max(...BY_TEAM_LAYOUT_LG.map((c) => c.y + c.h));
+    const area = BY_TEAM_LAYOUT_LG.reduce((s, c) => s + c.w * c.h, 0);
+    expect(area).toBe(12 * bottom);
   });
 });

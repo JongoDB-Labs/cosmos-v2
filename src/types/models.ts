@@ -21,6 +21,8 @@ export interface Board {
   sortOrder: number;
   createdAt: string;
   columns?: BoardColumn[];
+  /** The team that owns the board, if any (the board GET returns the full row). */
+  teamId?: string | null;
 }
 
 export interface BoardColumn {
