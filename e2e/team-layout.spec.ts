@@ -515,9 +515,9 @@ test("switch off: Bob's old strip, hidden tab and landing page are back exactly"
  *
  * Its own project, seeded like 1b's (teams A, B, C; Bob and Carol plain
  * members on A and B; Alice on A), with Team layout switched on through the
- * API, a shared DASHBOARD board and an ACTIVE sprint holding an A item, a B
- * item, a no-team item assigned to Alice, and a no-team item assigned to Bob
- * (on A and B, so it counts in both). The viewer is Bob, at desktop width.
+ * API, a shared DASHBOARD board and an ACTIVE sprint (created, then started
+ * through the API) holding an A item, a B item, a no-team item assigned to
+ * Alice, and a no-team item assigned to Bob (on A and B, so it counts in both). The viewer is Bob, at desktop width.
  */
 test.describe("1c: Dashboard By team", () => {
   const KEY_1C = `TD${STAMP}`;
@@ -558,14 +558,18 @@ test.describe("1c: Dashboard By team", () => {
     const dash = await api<{ id: string; slug: string }>(alice, "POST", `${P}/boards`, { name: "Team Dashboard", type: "DASHBOARD" });
     dashSlug = dash.slug;
     const day = 24 * 3600 * 1000;
+    // createInterval has no `status`: both are created PLANNED. Starting the
+    // sprint (PUT status ACTIVE) also starts its Program Increment.
     const pi = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
-      name: `PI ${STAMP}`, intervalKind: "PROGRAM_INCREMENT", status: "ACTIVE",
+      name: `PI ${STAMP}`, intervalKind: "PROGRAM_INCREMENT",
       startDate: new Date(Date.now() - 30 * day).toISOString(), endDate: new Date(Date.now() + 60 * day).toISOString(),
     });
     const sprint = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
-      name: `Sprint ${STAMP}`, intervalKind: "SPRINT", parentId: pi.id, status: "ACTIVE",
+      name: `Sprint ${STAMP}`, intervalKind: "SPRINT", parentId: pi.id,
       startDate: new Date(Date.now() - 3 * day).toISOString(), endDate: new Date(Date.now() + 10 * day).toISOString(),
     });
+    const started = await api<{ status: string }>(alice, "PUT", `${P}/intervals/${sprint.id}`, { status: "ACTIVE" });
+    if (started.status !== "ACTIVE") throw new Error(`sprint did not start: ${started.status}`);
     const items: [string, Record<string, unknown>][] = [
       [`TD ${STAMP} Alpha item`, { teamId: team.A }],
       [`TD ${STAMP} Bravo item`, { teamId: team.B, columnKey: "done" }],
