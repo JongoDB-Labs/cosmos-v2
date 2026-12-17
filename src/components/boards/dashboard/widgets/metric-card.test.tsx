@@ -48,11 +48,15 @@ describe("MetricCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("names the button with ariaLabel when given, and adds no name otherwise", () => {
-    const { unmount } = render(<MetricCard label="Completed" value={1} onClick={() => {}} ariaLabel="Bravo: Completed, 1" />);
-    expect(screen.getByRole("button", { name: "Bravo: Completed, 1" })).toBeInTheDocument();
+  it("puts namePrefix in the name as hidden text, keeping the visible text in it, and changes nothing otherwise", () => {
+    const { unmount } = render(<MetricCard label="Completed" value={1} onClick={() => {}} namePrefix="Bravo" />);
+    const btn = screen.getByRole("button", { name: "Bravo: Completed 1" });
+    // WCAG 2.5.3: no aria-label, so the visible text stays part of the name.
+    expect(btn).not.toHaveAttribute("aria-label");
+    expect(screen.getByText("Bravo:")).toHaveClass("sr-only");
     unmount();
-    render(<MetricCard label="Completed" value={1} onClick={() => {}} />);
-    expect(screen.getByRole("button")).not.toHaveAttribute("aria-label");
+    const { container } = render(<MetricCard label="Completed" value={1} onClick={() => {}} />);
+    expect(screen.getByRole("button", { name: "Completed 1" })).not.toHaveAttribute("aria-label");
+    expect(container.querySelector(".sr-only")).toBeNull();
   });
 });

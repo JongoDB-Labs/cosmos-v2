@@ -160,21 +160,21 @@ function TeamPanelInner({ panel, max, onDrill, active, categories, now }: TeamPa
         <MetricCard
           label="Total Items"
           value={metrics.total}
-          ariaLabel={`${name}: Total Items, ${metrics.total}`}
+          namePrefix={name}
           onClick={() => onDrill(panel.key, "all")}
         />
         <MetricCard
           label="Completed"
           value={metrics.completed}
           color="text-[var(--status-done-text)]"
-          ariaLabel={`${name}: Completed, ${metrics.completed}`}
+          namePrefix={name}
           onClick={() => onDrill(panel.key, "completed")}
         />
         <MetricCard
           label="In Progress"
           value={metrics.inProgress}
           color="text-blue-500"
-          ariaLabel={`${name}: In Progress, ${metrics.inProgress}`}
+          namePrefix={name}
           onClick={() => onDrill(panel.key, "inProgress")}
         />
         <MetricCard
@@ -183,7 +183,7 @@ function TeamPanelInner({ panel, max, onDrill, active, categories, now }: TeamPa
           color="text-red-500"
           trend={slipped > 0 ? "down" : "flat"}
           trendValue={trendValue}
-          ariaLabel={`${name}: ${SLIPPAGE_LABEL}, ${slipped}, ${trendValue}`}
+          namePrefix={name}
           onClick={() => onDrill(panel.key, "overdue")}
         />
       </div>

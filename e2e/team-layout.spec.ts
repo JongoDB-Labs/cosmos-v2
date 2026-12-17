@@ -580,6 +580,9 @@ test.describe("1c: Dashboard By team", () => {
   test.beforeAll(async () => {
     test.setTimeout(180_000);
     await seedDashboardProject();
+    // Scan the settled UI (as a11y.spec.ts does): with motion reduced, tab
+    // colour fades finish at once, so axe never reads a tab mid-fade.
+    await bob.emulateMedia({ reducedMotion: "reduce" });
   });
 
   const grid = (page: Page) => page.locator(".react-grid-layout").first();

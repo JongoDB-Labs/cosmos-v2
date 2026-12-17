@@ -496,7 +496,7 @@ describe("the header team (pass/fail 7) and drills (pass/fail 9, D8)", () => {
     const { qc, update } = setup({ headerTeamId: "tA" });
     await ready(qc);
     await chooseByTeam();
-    fireEvent.click(within(region("Bravo")).getByRole("button", { name: "Bravo: Completed, 1" }));
+    fireEvent.click(within(region("Bravo")).getByRole("button", { name: "Bravo: Completed 1" }));
     await screen.findByRole("dialog");
     expect(dialogRows()).toEqual(["i5"]);
     update({ headerTeamId: "tB" });
@@ -523,7 +523,7 @@ describe("the header team (pass/fail 7) and drills (pass/fail 9, D8)", () => {
     const { qc } = setup();
     await ready(qc);
     await chooseByTeam();
-    const completed = within(region("Bravo")).getByRole("button", { name: "Bravo: Completed, 1" });
+    const completed = within(region("Bravo")).getByRole("button", { name: "Bravo: Completed 1" });
     completed.focus();
     fireEvent.keyDown(completed, { key: "Enter" });
     await screen.findByRole("dialog");
@@ -533,7 +533,7 @@ describe("the header team (pass/fail 7) and drills (pass/fail 9, D8)", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     fireEvent.click(
-      within(region("Bravo")).getByRole("button", { name: "Bravo: Schedule Slippage, 1, Action needed" }),
+      within(region("Bravo")).getByRole("button", { name: /^Bravo: Schedule Slippage 1\s*Action needed$/ }),
     );
     await screen.findByRole("dialog");
     expect(dialogTitle()).toBe("Bravo: Schedule Slippage · 1 item");
@@ -546,7 +546,7 @@ describe("the header team (pass/fail 7) and drills (pass/fail 9, D8)", () => {
     const { qc } = setup();
     await ready(qc);
     await chooseByTeam();
-    fireEvent.click(within(region("Bravo")).getByRole("button", { name: "Bravo: Completed, 1" }));
+    fireEvent.click(within(region("Bravo")).getByRole("button", { name: "Bravo: Completed 1" }));
     await screen.findByRole("dialog");
     replies.items = ITEMS.map((i) => (i.id === "i5" ? { ...i, teamId: "tA" } : i));
     await invalidate(qc, "work-items", "p1");
@@ -575,7 +575,7 @@ describe("board changes", () => {
     update({ boardId: "b2" });
     await ready(qc);
     await chooseByTeam();
-    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items, 6" }));
+    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items 6" }));
     await screen.findByRole("dialog");
     expect(dialogTitle()).toBe("Alpha: All items · 6 items");
     expect(log.some((u) => u.endsWith("/boards/b2"))).toBe(true);
@@ -593,7 +593,7 @@ describe("board changes", () => {
 
   it("a panel drill closes on a team-locked board, a teams failure and a fatal items error, and stays closed", async () => {
     const open = async () => {
-      fireEvent.click(within(region("Bravo")).getByRole("button", { name: "Bravo: Completed, 1" }));
+      fireEvent.click(within(region("Bravo")).getByRole("button", { name: "Bravo: Completed 1" }));
       await screen.findByRole("dialog");
     };
     // 1. The board changes to a team-locked Dashboard.
@@ -674,7 +674,7 @@ describe("board filters (pass/fail 8)", () => {
     await chooseByTeam();
     const totals = () => ["Alpha", "Bravo", "No team"].map((n) => metric(region(n), "Total Items"));
     await waitFor(() => expect(totals()).toEqual(["2", "1", "1"]));
-    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items, 2" }));
+    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items 2" }));
     await screen.findByRole("dialog");
     expect(dialogRows().sort()).toEqual(["i1", "i8"]);
   });
@@ -777,7 +777,7 @@ describe("charts mount only near the screen", () => {
     expect(document.activeElement).toBe(within(alpha).getByTestId("chart-burndown"));
 
     // Focus leaves the panel's charts: they unmount.
-    within(alpha).getByRole("button", { name: "Alpha: Total Items, 6" }).focus();
+    within(alpha).getByRole("button", { name: "Alpha: Total Items 6" }).focus();
     await waitFor(() => expect(within(alpha).queryByTestId("chart-workload")).toBeNull());
     expect(within(alpha).queryByTestId("chart-burndown")).toBeNull();
     // Headings and counts always render.
