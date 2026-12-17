@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.585.1",
+    date: "2026-12-17",
+    title: "Safer bot replies in chat",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Chat bots now show people they name as plain @names, so a bot reply can't pass for a link to someone's drafted plan items.",
+      },
+    ],
+  },
+  {
     version: "2.585.0",
     date: "2026-12-17",
     title: "Stand-up on the Sprint tab",

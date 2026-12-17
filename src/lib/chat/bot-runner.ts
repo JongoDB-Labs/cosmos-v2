@@ -18,6 +18,7 @@ import type { AuthContext } from "@/lib/rbac/check";
 import { DRAFT_TOOL } from "@/lib/assistant/artifacts";
 import { DRAFT_CHUNK_MAX } from "@/lib/openapi/schemas/work-item-batch";
 import { closeOpenFence, draftLinkLines, stripDraftLinkLines } from "@/lib/chat/notetaker-drafts.server";
+import { personMentionIds, personMentionsAsText } from "@/lib/mentions/plain-text";
 
 /**
  * In-channel AI bots — config-driven by the `chat_bots` table, run through v2's
@@ -327,9 +328,14 @@ export async function runChatBot(args: {
         tools,
       });
       // The model's text, without any line that reads as the server's draft
-      // line (so the one below is the only such line), and with any open code fence closed
-      // so the line below is not swallowed by it.
-      const body = closeOpenFence(stripDraftLinkLines(result.text) || "(no response)");
+      // line (so the one below is the only such line), with people shown as
+      // plain "@Name" text (bot text never shows a person chip; only the
+      // server's line below does), and with any open code fence closed so the
+      // line below is not swallowed by it. The strip needs the raw tokens, so
+      // it runs first.
+      const stripped = stripDraftLinkLines(result.text);
+      const names = await withOrgNames(stripped, args.orgId, namesById);
+      const body = closeOpenFence(personMentionsAsText(stripped, names) || "(no response)");
       const lines = await draftLinkLines({
         toolCalls: result.toolCalls,
         orgId: args.orgId,
@@ -363,7 +369,9 @@ export async function runChatBot(args: {
         model,
         tools,
       });
-      const answer = (result.text ?? "").trim();
+      // People as plain "@Name" text: bot text never shows a person chip.
+      const raw = result.text ?? "";
+      const answer = personMentionsAsText(raw, await withOrgNames(raw, args.orgId, namesById)).trim();
       const grounded =
         answer.length > 0 && !answer.toUpperCase().startsWith(ANSWERER_SILENT_TOKEN);
       if (grounded) {
@@ -390,6 +398,7 @@ export async function runChatBot(args: {
         model,
         tools,
         tenantClass,
+        namesById,
       });
     }
   } catch (err) {
@@ -403,6 +412,37 @@ export async function runChatBot(args: {
       }).catch(() => {});
     }
   }
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * `namesById` plus the names of people the text names who are not in it, so a
+ * saved bot post shows "@Name" for a person the model found through a tool.
+ * Members of THIS org only (removed members are filtered by the client); any
+ * other id stays unknown and shows as "@someone". At most 50 ids, one query,
+ * and no query when nothing is unknown. A failed lookup is not fatal: the post
+ * goes out with the names it already has.
+ */
+async function withOrgNames(
+  text: string,
+  orgId: string,
+  namesById: ReadonlyMap<string, string>,
+): Promise<ReadonlyMap<string, string>> {
+  const unknown = personMentionIds(text)
+    .filter((id) => UUID_RE.test(id) && !namesById.has(id))
+    .slice(0, 50);
+  if (unknown.length === 0) return namesById;
+  const members = await prisma.orgMember
+    .findMany({
+      where: { orgId, userId: { in: unknown } },
+      select: { user: { select: { id: true, displayName: true } } },
+    })
+    .catch(() => []);
+  if (members.length === 0) return namesById;
+  const out = new Map(namesById);
+  for (const m of members) out.set(m.user.id, m.user.displayName);
+  return out;
 }
 
 type ChannelLite = {
@@ -423,6 +463,9 @@ type ChannelLite = {
  * no placeholder is ever created — we just post a SYSTEM notice. If it fails
  * mid-stream the placeholder is deleted and the SYSTEM notice posted: a failure
  * is a breadcrumb, not a fake "🤖 Assistant" reply.
+ *
+ * Bot text shows people as plain "@Name" text, never as a person chip, both
+ * while streaming and when saved (see `personMentionsAsText`).
  */
 async function runStreamingAssistant(args: {
   orgId: string;
@@ -440,6 +483,8 @@ async function runStreamingAssistant(args: {
   model: string;
   tools: typeof cosmosTools;
   tenantClass: "gov" | "commercial";
+  /** Names of people in the channel's recent messages, for "@Name" text. */
+  namesById: ReadonlyMap<string, string>;
 }): Promise<void> {
   const bus = getBus();
   const { channel } = args;
@@ -496,11 +541,14 @@ async function runStreamingAssistant(args: {
       model: args.model,
       tools: args.tools,
       onDelta: (textSoFar) => {
-        const text = textSoFar.trim();
-        if (!text) return;
+        if (!textSoFar.trim()) return;
         const now = Date.now();
         if (now - lastPublishedAt < STREAM_THROTTLE_MS) return;
         lastPublishedAt = now;
+        // After the throttle, so the rewrite runs at most once per window.
+        // No name lookup here (sync, per delta): people outside the recent
+        // messages show as "@someone" until the saved reply below.
+        const text = personMentionsAsText(textSoFar, args.namesById).trim();
         // First real text → create the placeholder; then (and on every later,
         // throttled delta) publish the running content once it exists.
         if (!stream.create) stream.create = createPlaceholder();
@@ -549,7 +597,11 @@ async function runStreamingAssistant(args: {
     // The transcript, not the final turn alone: the bubble streamed every
     // turn's text, so saving only the last one dropped the preamble the
     // channel had just watched arrive.
-    content: result.transcript || "(no response)",
+    content:
+      personMentionsAsText(
+        result.transcript,
+        await withOrgNames(result.transcript, args.orgId, args.namesById),
+      ) || "(no response)",
     notify: true,
   });
 }
