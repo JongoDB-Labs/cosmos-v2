@@ -59,7 +59,7 @@ test.describe("chat phase 4 — slash commands + pins", () => {
   });
 
   test("/ai posts a prompt + an assistant reply (or graceful unavailable notice)", async ({ browser }) => {
-    test.setTimeout(90_000);
+    test.setTimeout(120_000);
 
     const aCtx = await browser.newContext();
     const alice = await aCtx.newPage();
@@ -79,10 +79,12 @@ test.describe("chat phase 4 — slash commands + pins", () => {
       );
       await alice.getByPlaceholder(/message general/i).press("Enter");
 
-      // The prompt itself is posted as a visible USER message first
+      // The prompt itself is posted as a visible USER message first. The
+      // /commands request can take ~10 s on a slow CI machine (the dev server
+      // compiles the route on first use), so 10 s here was too tight.
       await expect(
         alice.getByText(new RegExp(`say hello ${stamp}`)).first(),
-      ).toBeVisible({ timeout: 10_000 });
+      ).toBeVisible({ timeout: 30_000 });
 
       // Then either an ASSISTANT reply (🤖 Assistant badge) or a SYSTEM notice from
       // bot-runner's aiFailureNotice: "🤖 Claude isn't connected…" when the org has
