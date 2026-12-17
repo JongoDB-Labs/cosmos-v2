@@ -1,16 +1,17 @@
 /**
- * Is another page on its way? While Next waits for the server, nothing else on
- * the client says so: `usePathname`, `useSearchParams` and `window.location` all
- * still give the old page. A delayed `router.replace` then counts as the newer
- * navigation and throws the pending one away.
+ * Is another page on its way? While Next waits for the server,
+ * `usePathname`, `useSearchParams` and `window.location` all still give the old
+ * page. A delayed `router.replace` then counts as the newer navigation and
+ * throws the pending one away.
  *
- * Next writes a new `history.state` object for each navigation it puts on
- * screen, and so does a `history.replaceState` that cancels one. So a start is
- * still pending while the state is the object it saw.
+ * This relies on Next writing a new `history.state` object for each navigation
+ * it puts on screen (Next 16, `HistoryUpdater` in app-router.js). A
+ * `history.replaceState` that cancels a navigation also writes one. So a start
+ * is still pending while the state is the object it saw.
  */
 let started: { pathname: string; historyState: unknown } | null = null;
 
-/** Called by Next (`src/instrumentation-client.ts`) when any in-app navigation starts. */
+/** Called from `onRouterTransitionStart` in `src/instrumentation-client.ts`. */
 export function noteNavigationStart(url: string): void {
   started = { pathname: new URL(url, window.location.href).pathname, historyState: window.history.state };
 }
@@ -19,6 +20,7 @@ export function noteNavigationStart(url: string): void {
 export function isLeavingPage(pathname: string): boolean {
   if (window.location.pathname !== pathname) return true;
   if (started === null || started.pathname === pathname) return false;
-  // null: an in-page #anchor jump, which leaves the navigation pending.
+  // null: a plain <a href="#x"> jump (e.g. "Skip to content"), which leaves
+  // the navigation pending. A Next <Link href="#x"> writes a new state instead.
   return window.history.state === null || window.history.state === started.historyState;
 }

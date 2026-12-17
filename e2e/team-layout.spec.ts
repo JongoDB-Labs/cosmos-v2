@@ -343,10 +343,8 @@ for (const how of ["tab", "team"] as const) {
     const to = `${BASE}/boards/${how === "tab" ? slugs.backlogA : slugs.sprintB}`;
     let releaseSprints!: () => void;
     let releaseMove!: () => void;
-    let moveAsked!: () => void;
     const sprints = new Promise<void>((r) => (releaseSprints = r));
     const move = new Promise<void>((r) => (releaseMove = r));
-    const asked = new Promise<void>((r) => (moveAsked = r));
     const lateWrites: string[] = [];
     page.on("request", (r) => {
       const u = new URL(r.url());
@@ -359,14 +357,15 @@ for (const how of ["tab", "team"] as const) {
       });
       await page.route((u) => u.pathname === to, async (route) => {
         const h = route.request().headers();
-        if (h["rsc"] && !h["next-router-prefetch"]) {
-          moveAsked();
-          await move;
-        }
+        if (h["rsc"] && !h["next-router-prefetch"]) await move;
         await route.continue().catch(() => {});
       });
       await page.goto(from, { waitUntil: "domcontentloaded" });
       await pickTeam(page, "Alpha");
+      const asked = page.waitForRequest(
+        (r) => new URL(r.url()).pathname === to && !!r.headers()["rsc"] && !r.headers()["next-router-prefetch"],
+        { timeout: 30_000 },
+      );
       if (how === "tab") await nav(page).getByRole("link", { name: "Backlog", exact: true }).click();
       else await pickTeam(page, "Bravo");
       await asked;
@@ -374,6 +373,7 @@ for (const how of ["tab", "team"] as const) {
       await expect(page.getByText(TITLES.alpha, { exact: true })).toBeVisible({ timeout: 30_000 });
       // Timers fire in order: when this one has, the board's 200 ms one has too.
       await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+      // Setup check only: the move's response is held, so this holds on main too.
       expect(new URL(page.url()).pathname).toBe(from);
       expect(lateWrites).toEqual([]);
       releaseMove();
