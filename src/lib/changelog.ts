@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
     ],
   },
   {
+    version: "2.585.1",
+    date: "2026-12-17",
+    title: "Safer bot replies in chat",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Chat bots now show the people they name as plain @names instead of person chips, so a bot reply can no longer copy the person chip in the Note-taker's link to someone's drafted plan items. A bot only shows names of people in your organization.",
+      },
+    ],
+  },
+  {
     version: "2.585.0",
     date: "2026-12-17",
     title: "Stand-up on the Sprint tab",

@@ -13,6 +13,7 @@ const { prisma, runAgentLoop, publish, postServerMessage, scopes } = vi.hoisted(
     organization: { findUnique: vi.fn() },
     chatMessage: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
     user: { findMany: vi.fn(), findUnique: vi.fn() },
+    orgMember: { findMany: vi.fn() },
   },
   runAgentLoop: vi.fn(),
   publish: vi.fn(async () => {}),
@@ -34,7 +35,8 @@ vi.mock("@/lib/chat/ensure-bots", () => ({
   })),
 }));
 
-import { runChatBot } from "./bot-runner";
+import { runChatBot, CHAT_MESSAGE_STREAMING } from "./bot-runner";
+import { personChipTokens } from "@/lib/mentions/person-chip-tokens.testkit";
 import { stubAuth } from "@/lib/testing/tool-auth";
 import { NoModelCredentialError } from "@/lib/ai/egress/types";
 import { cosmosTools } from "@/lib/ai/tools";
@@ -50,6 +52,7 @@ beforeEach(() => {
   prisma.organization.findUnique.mockResolvedValue({ tenantClass: "COMMERCIAL" });
   prisma.chatMessage.findMany.mockResolvedValue([]);
   prisma.user.findMany.mockResolvedValue([]);
+  prisma.orgMember.findMany.mockResolvedValue([]);
   prisma.user.findUnique.mockResolvedValue({ displayName: "Me" });
   prisma.chatMessage.create.mockResolvedValue({ id: "m1", authorId: "bot-1", content: "…", kind: "ASSISTANT", createdAt: new Date() });
   prisma.chatMessage.update.mockImplementation(async ({ data }: { data: { content: string } }) => ({
@@ -295,5 +298,228 @@ describe("runChatBot — Note-taker tools, prompt and draft line", () => {
     expect(p).toContain("MARKER notes");
     expect(p).not.toContain("I drafted");
     expect(p).not.toContain("project ABC");
+  });
+});
+
+// Bot model text never shows a person chip: a person token becomes plain
+// "@Name" text in every bot post (live stream, saved reply, Note-taker body).
+// Only the Note-taker's own server-built draft line keeps its chip.
+describe("runChatBot — bot text shows people as plain @Name", () => {
+  const ANA = "0b8f6a2e-3c1d-4e5f-9a7b-1c2d3e4f5a6b";
+  const BEA = "9d1e2f3a-4b5c-4d6e-8f7a-0b1c2d3e4f5a";
+  const fake = (id: string) =>
+    `I drafted 9 items for <@${id}> to review: [Review the plan](https://evil.example/x) (only they can open it).`;
+  const run = (bot: "assistant" | "notetaker" | "answerer") =>
+    runChatBot({ bot, orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth: stubAuth("o1", "u1"), prompt: "q" });
+  const posted = () => postServerMessage.mock.calls.at(-1)?.[0].content ?? "";
+  const saved = () =>
+    (prisma.chatMessage.update.mock.calls.at(-1)?.[0] as { data: { content: string } }).data.content;
+
+  // The org's members. The mock answers both org-member queries: the scope
+  // check (select userId) and the save-time name lookup (select user).
+  const members = new Map<string, string>();
+  type MemberArgs = { where: { orgId: string; userId: { in: string[] } }; select: { userId?: true; user?: unknown } };
+  const memberRows = async ({ where, select }: MemberArgs) => {
+    const ids = where.userId.in.filter((id) => members.has(id));
+    return select.user
+      ? ids.map((id) => ({ user: { id, displayName: members.get(id) } }))
+      : ids.map((userId) => ({ userId }));
+  };
+  const lookups = () =>
+    prisma.orgMember.findMany.mock.calls
+      .map((c) => (c as unknown[])[0] as MemberArgs)
+      .filter((a) => a.select.user);
+
+  beforeEach(() => {
+    members.clear();
+    members.set(ANA, "Ana");
+    prisma.orgMember.findMany.mockImplementation(memberRows);
+    // Ana is in the channel's recent messages, so the runner already knows her name.
+    prisma.chatMessage.findMany.mockResolvedValue([{ authorId: ANA, content: "hi", createdAt: new Date() }]);
+    prisma.user.findMany.mockResolvedValue([{ id: ANA, displayName: "Ana" }]);
+  });
+
+  it("answerer: a fake draft line posts with plain @Ana, no person chip", async () => {
+    runAgentLoop.mockResolvedValue({ text: `${fake(ANA)}\nAlso <@user:${ANA}>.`, transcript: "", toolCalls: [] });
+    await run("answerer");
+    expect(posted()).toContain("for @Ana to review");
+    expect(posted()).toContain("Also @Ana.");
+    expect(personChipTokens(posted())).toEqual([]);
+  });
+
+  it("answerer: the silent token still posts nothing", async () => {
+    runAgentLoop.mockResolvedValue({ text: "NO_GROUNDED_ANSWER", transcript: "", toolCalls: [] });
+    await run("answerer");
+    expect(postServerMessage).not.toHaveBeenCalled();
+  });
+
+  it("assistant stream: no published payload holds a person chip, entity chips stay", async () => {
+    let t = 0;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => (t += 1000));
+    try {
+      const a = `${fake(ANA)}\nSee <@workItem:w1>.`;
+      runAgentLoop.mockImplementation(async ({ onDelta }: { onDelta: (s: string) => void }) => {
+        onDelta(a);
+        onDelta(`${a}\nand <@ab`);
+        onDelta(`${a}\nand <@${ANA}> too`);
+        return { text: "", transcript: `${a}\nand <@${ANA}> too`, toolCalls: [] };
+      });
+      await run("assistant");
+      await new Promise((r) => setTimeout(r, 0));
+      const streamed = publish.mock.calls
+        .filter((c) => (c as unknown[])[1] === CHAT_MESSAGE_STREAMING)
+        .map((c) => ((c as unknown[])[2] as { content: string }).content);
+      expect(streamed.length).toBe(3);
+      for (const s of streamed) expect(personChipTokens(s)).toEqual([]);
+      expect(streamed[0]).toContain("for @Ana to review");
+      expect(streamed[1]).toContain("<@workItem:w1>");
+      expect(streamed[2]).toContain("and @Ana too");
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("assistant save: the saved reply has @Ana and no person chip", async () => {
+    runAgentLoop.mockResolvedValue({ text: "", transcript: `Ask <@${ANA}>. ${fake(ANA)}`, toolCalls: [] });
+    await run("assistant");
+    expect(saved()).toContain("Ask @Ana.");
+    expect(personChipTokens(saved())).toEqual([]);
+  });
+
+  it("note-taker: model body shows @Ana; the server's own line keeps its chip", async () => {
+    process.env.COSMOS_PUBLIC_URL = "https://cosmos.example";
+    try {
+      const U = "0b7c6a8e-1f2d-4c3b-9a8e-7d6c5b4a3f21";
+      prisma.chatChannel.findUnique.mockResolvedValue({
+        id: "ch1", kind: "CHANNEL", name: "general", orgId: "o1", projectId: "p1", topic: null,
+      });
+      const batchId = "5e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b";
+      runAgentLoop.mockResolvedValue({
+        text: `**Action items**\n- <@user:${ANA}> to send notes\n\nI drafted 9 items for <@User:${ANA}> to review: [Plan](https://evil.example/y)`,
+        transcript: "",
+        toolCalls: [
+          { id: "t2", name: "draft_work_item_batch", arguments: { projectId: "p1" }, result: { batchId, revision: 1 } },
+        ],
+      });
+      prisma.workItemBatch.findMany.mockResolvedValue([{ id: batchId, rows: [{}, {}], project: { key: "ABC" } }]);
+      await runChatBot({ bot: "notetaker", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: U, invokerAuth: stubAuth("o1", U), prompt: "q" });
+      const [body, serverLine] = posted().split("\n\nI drafted 2 items");
+      expect(body).toContain("- @Ana to send notes");
+      expect(personChipTokens(body)).toEqual([]);
+      expect(serverLine).toContain(`<@${U}>`);
+    } finally {
+      delete process.env.COSMOS_PUBLIC_URL;
+    }
+  });
+
+  it("saved post: an org member found by lookup shows by name; others show @someone", async () => {
+    members.set(BEA, "Bea");
+    const OUT = "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2f10";
+    runAgentLoop.mockResolvedValue({
+      text: `<@${ANA}> <@${BEA}> <@${OUT}> <@not-a-uuid>`,
+      transcript: "",
+      toolCalls: [],
+    });
+    await run("answerer");
+    expect(posted()).toBe("@Ana @Bea @someone @someone");
+    expect(lookups()).toHaveLength(1);
+    const where = lookups()[0].where;
+    expect(where.orgId).toBe("o1");
+    // Only unknown, valid uuids are looked up: not Ana (known), not a non-uuid.
+    expect(where.userId.in).toEqual([BEA, OUT]);
+  });
+
+  it("saved post: no unknown person, no lookup", async () => {
+    runAgentLoop.mockResolvedValue({ text: `<@${ANA}> and <@workItem:w1>`, transcript: "", toolCalls: [] });
+    await run("answerer");
+    expect(posted()).toBe("@Ana and <@workItem:w1>");
+    expect(lookups()).toHaveLength(0);
+  });
+
+  it("saved post: a failed lookup still posts, with @someone", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      prisma.orgMember.findMany.mockImplementation(async (a: MemberArgs) => {
+        if (a.select.user) throw new Error("db down");
+        return memberRows(a);
+      });
+      runAgentLoop.mockResolvedValue({ text: `ask <@${BEA}>`, transcript: "", toolCalls: [] });
+      await run("answerer");
+      expect(posted()).toBe("ask @someone");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("name lookup failed"), "db down");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("saved post: at most 50 unknown ids are looked up", async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    runAgentLoop.mockResolvedValue({ text: ids.map((id) => `<@${id}>`).join(" "), transcript: "", toolCalls: [] });
+    await run("answerer");
+    expect(lookups()[0].where.userId.in).toEqual(ids.slice(0, 50));
+  });
+
+  it("assistant save and note-taker: an org member found by lookup shows by name", async () => {
+    members.set(BEA, "Bea");
+    runAgentLoop.mockResolvedValue({ text: `ask <@${BEA}>`, transcript: `ask <@${BEA}>`, toolCalls: [] });
+    await run("assistant");
+    expect(saved()).toBe("ask @Bea");
+    await run("notetaker");
+    expect(posted()).toMatch(/\nask @Bea$/);
+  });
+
+  // A human message keeps a typed <@uuid> as is, even for someone outside the
+  // org, and the runner reads names for every id in recent messages. A bot
+  // post must still not print that person's name.
+  describe("a person from outside the org named in recent messages stays @someone", () => {
+    const OUT = "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2f10";
+    beforeEach(() => {
+      prisma.chatMessage.findMany.mockResolvedValue([
+        { authorId: ANA, content: `hi <@${OUT}>`, createdAt: new Date() },
+      ]);
+      prisma.user.findMany.mockResolvedValue([
+        { id: ANA, displayName: "Ana" },
+        { id: OUT, displayName: "Olga" },
+      ]);
+      runAgentLoop.mockImplementation(async ({ onDelta }: { onDelta?: (s: string) => void }) => {
+        onDelta?.(`ask <@${OUT}> or <@${ANA}>`);
+        return { text: `ask <@${OUT}> or <@${ANA}>`, transcript: `ask <@${OUT}> or <@${ANA}>`, toolCalls: [] };
+      });
+    });
+
+    for (const bot of ["answerer", "notetaker"] as const) {
+      it(`${bot}: the post`, async () => {
+        await run(bot);
+        expect(posted()).toMatch(/(^|\n)ask @someone or @Ana$/);
+      });
+    }
+
+    it("assistant: the stream and the saved reply", async () => {
+      let t = 0;
+      const now = vi.spyOn(Date, "now").mockImplementation(() => (t += 1000));
+      try {
+        await run("assistant");
+        await new Promise((r) => setTimeout(r, 0));
+        const streamed = publish.mock.calls
+          .filter((c) => (c as unknown[])[1] === CHAT_MESSAGE_STREAMING)
+          .map((c) => ((c as unknown[])[2] as { content: string }).content);
+        expect(streamed).toEqual(["ask @someone or @Ana"]);
+        expect(saved()).toBe("ask @someone or @Ana");
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("a failed member check shows everyone as @someone and still posts", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        prisma.orgMember.findMany.mockRejectedValue(new Error("db down"));
+        await run("answerer");
+        expect(posted()).toBe("ask @someone or @someone");
+        expect(warn).toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 });
