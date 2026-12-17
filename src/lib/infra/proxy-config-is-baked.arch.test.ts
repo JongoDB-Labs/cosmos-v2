@@ -86,7 +86,9 @@ describe("the proxy config is baked, not mounted", () => {
     ]) {
       expect(wf, `release.yml is missing: ${needle}`).toContain(needle);
     }
-    // Signed the same way as the rest, by digest.
-    expect(wf).toMatch(/cosign sign --yes "\$\{\{ env\.PROXY_IMAGE \}\}@/);
+    // Signed by digest, like the rest. What the signing script does with that
+    // digest is run for real in release-signs-unchanged-images-once.arch.test.ts.
+    expect(wf).toContain("PROXY_DIGEST: ${{ steps.manifest.outputs.proxy_digest }}");
+    expect(wf).toContain('sign_if_new "$PROXY_IMAGE@$PROXY_DIGEST"');
   });
 });

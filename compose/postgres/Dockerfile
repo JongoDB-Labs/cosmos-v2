@@ -33,3 +33,11 @@ RUN chmod +x /usr/local/bin/render-pgbackrest-conf.sh \
 # `command:` from compose with archive_mode etc.).
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint-wrapper.sh"]
 CMD ["postgres"]
+
+# Do not remove or change this line without a reason like the one below.
+# This image is byte-identical in every release, so its digest collected about 850
+# signatures, more than `cosign verify` can check in its three minutes, and
+# releases failed. The label changes nothing inside the image, but gives it a new
+# digest with an empty signature list. Without it, the old digest comes back.
+# release.yml now signs this image only once, so the list stays short.
+LABEL dev.cosmos.signature-list="2"
