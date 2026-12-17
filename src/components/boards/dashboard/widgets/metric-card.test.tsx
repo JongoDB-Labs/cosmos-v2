@@ -47,4 +47,16 @@ describe("MetricCard", () => {
     render(<MetricCard label="Overdue" value={0} />);
     expect(screen.queryByRole("button")).toBeNull();
   });
+
+  it("puts namePrefix in the name as hidden text, keeping the visible text in it, and changes nothing otherwise", () => {
+    const { unmount } = render(<MetricCard label="Completed" value={1} onClick={() => {}} namePrefix="Bravo" />);
+    const btn = screen.getByRole("button", { name: "Bravo: Completed 1" });
+    // WCAG 2.5.3: no aria-label, so the visible text stays part of the name.
+    expect(btn).not.toHaveAttribute("aria-label");
+    expect(screen.getByText("Bravo:")).toHaveClass("sr-only");
+    unmount();
+    const { container } = render(<MetricCard label="Completed" value={1} onClick={() => {}} />);
+    expect(screen.getByRole("button", { name: "Completed 1" })).not.toHaveAttribute("aria-label");
+    expect(container.querySelector(".sr-only")).toBeNull();
+  });
 });

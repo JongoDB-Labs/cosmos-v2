@@ -11,9 +11,13 @@ interface MetricCardProps {
   color?: string;
   /** When set, the card becomes a button that drills into its items. */
   onClick?: () => void;
+  /** Spoken before the label, for screen readers only (e.g. a team name, so
+   *  "Alpha: Total Items 3"). Hidden text, not aria-label: the visible text
+   *  must stay part of the name (WCAG 2.5.3). Unset: renders as before. */
+  namePrefix?: string;
 }
 
-export function MetricCard({ label, value, trend, trendValue, color, onClick }: MetricCardProps) {
+export function MetricCard({ label, value, trend, trendValue, color, onClick, namePrefix }: MetricCardProps) {
   const interactive = !!onClick;
   return (
     <div
@@ -31,7 +35,10 @@ export function MetricCard({ label, value, trend, trendValue, color, onClick }: 
       onClick={onClick}
       onKeyDown={interactive ? (e) => (e.key === "Enter" || e.key === " ") && onClick!() : undefined}
     >
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-xs text-muted-foreground">
+        {namePrefix && <><span className="sr-only">{namePrefix}:</span>{" "}</>}
+        {label}
+      </span>
       <div className="flex items-end gap-2">
         {/* Addressable so a test can assert THIS metric moved, rather than
             matching a bare number that also appears in three other cards. */}

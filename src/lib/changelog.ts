@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.583.0",
+    date: "2026-12-17",
+    title: "Team layout: the Dashboard by team",
+    highlights: [
+      {
+        kind: "feature",
+        text: "In Team layout projects, the Dashboard can show each team side by side, and labels the panels that show the whole project or all teams.",
+      },
+    ],
+  },
+  {
     version: "2.582.0",
     date: "2026-12-16",
     title: "Team layout: the board views follow the picked team",
