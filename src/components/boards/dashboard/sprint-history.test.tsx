@@ -33,11 +33,11 @@ const INTERVALS = [
   iv({ id: "s", number: 2, name: "Sprint S", status: "ACTIVE", parentId: "pi", startDate: "2026-03-09T00:00:00Z", endDate: "2026-03-20T00:00:00Z" }),
 ];
 
-const cases: Array<[string, () => React.ReactElement]> = [
-  ["sprint trend", () => <SprintTrendView intervals={INTERVALS} />],
-  ["sprint trend, empty", () => <SprintTrendView intervals={[]} />],
-  ["PI rollup", () => <PiRollupView intervals={INTERVALS} />],
-  ["PI rollup, empty", () => <PiRollupView intervals={INTERVALS.slice(1)} />],
+const cases: Array<[string, (scope?: string) => React.ReactElement]> = [
+  ["sprint trend", (scope) => <SprintTrendView intervals={INTERVALS} scope={scope} />],
+  ["sprint trend, empty", (scope) => <SprintTrendView intervals={[]} scope={scope} />],
+  ["PI rollup", (scope) => <PiRollupView intervals={INTERVALS} scope={scope} />],
+  ["PI rollup, empty", (scope) => <PiRollupView intervals={INTERVALS.slice(1)} scope={scope} />],
 ];
 
 describe("sprint history views", () => {
@@ -46,6 +46,17 @@ describe("sprint history views", () => {
       const { container } = render(el());
       expect(screen.queryByTestId("scope-tag")).toBeNull();
       expect(container.innerHTML).toMatchSnapshot();
+    });
+
+    it(`${name}: with scope, one tag and heading names unchanged`, () => {
+      render(el("Whole project"));
+      const tags = screen.getAllByTestId("scope-tag");
+      expect(tags).toHaveLength(1);
+      expect(tags[0]).toHaveTextContent("Whole project");
+      if (name === "PI rollup") expect(screen.getByRole("heading", { name: "PI One" }).textContent).toBe("PI One");
+      if (name === "sprint trend") {
+        expect(screen.getByRole("heading", { name: "Velocity by sprint" }).textContent).toBe("Velocity by sprint");
+      }
     });
   }
 });

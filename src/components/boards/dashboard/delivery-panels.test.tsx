@@ -259,22 +259,40 @@ describe("scope tag on the team-blind panels", () => {
   ];
   const objectives = [{ id: "o", title: "Ship it", status: "IN_PROGRESS", progress: 40, intervalId: "pi", committed: true }];
 
-  const cases: Array<[string, () => React.ReactElement]> = [
-    ["scope change", () => <ScopeChangePanel items={items} intervals={sprints} changes={changes} />],
-    ["scope change, loading", () => <ScopeChangePanel items={[]} intervals={sprints} changes={[]} loading />],
-    ["scope change, no sprints", () => <ScopeChangePanel items={[]} intervals={[]} changes={[]} />],
-    ["carry-over", () => <CarryoverPanel items={items} intervals={sprints} changes={changes} />],
-    ["carry-over, loading", () => <CarryoverPanel items={[]} intervals={sprints} changes={[]} loading />],
-    ["PI objectives", () => <PiObjectivesPanel intervals={pis} objectives={objectives} />],
-    ["PI objectives, loading", () => <PiObjectivesPanel intervals={pis} objectives={[]} loading />],
-    ["PI objectives, no PI", () => <PiObjectivesPanel intervals={sprints} objectives={[]} />],
+  const cases: Array<[string, (scope?: string) => React.ReactElement]> = [
+    ["scope change", (scope) => <ScopeChangePanel items={items} intervals={sprints} changes={changes} scope={scope} />],
+    ["scope change, loading", (scope) => <ScopeChangePanel items={[]} intervals={sprints} changes={[]} loading scope={scope} />],
+    ["scope change, no sprints", (scope) => <ScopeChangePanel items={[]} intervals={[]} changes={[]} scope={scope} />],
+    ["carry-over", (scope) => <CarryoverPanel items={items} intervals={sprints} changes={changes} scope={scope} />],
+    ["carry-over, loading", (scope) => <CarryoverPanel items={[]} intervals={sprints} changes={[]} loading scope={scope} />],
+    ["PI objectives", (scope) => <PiObjectivesPanel intervals={pis} objectives={objectives} scope={scope} />],
+    ["PI objectives, loading", (scope) => <PiObjectivesPanel intervals={pis} objectives={[]} loading scope={scope} />],
+    ["PI objectives, no PI", (scope) => <PiObjectivesPanel intervals={sprints} objectives={[]} scope={scope} />],
   ];
+
+  const headings: Record<string, string> = {
+    "scope change": "Commitment and scope change",
+    "carry-over": "Carryover and predictability",
+    "PI objectives": "PI One objectives",
+  };
 
   for (const [name, el] of cases) {
     it(`${name}: no scope renders as before`, () => {
       const { container } = render(el());
       expect(screen.queryByTestId("scope-tag")).toBeNull();
       expect(container.innerHTML).toMatchSnapshot();
+    });
+
+    it(`${name}: with scope, one tag and the heading name unchanged`, () => {
+      render(el("All teams"));
+      const tags = screen.getAllByTestId("scope-tag");
+      expect(tags).toHaveLength(1);
+      expect(tags[0]).toHaveTextContent("All teams");
+      const heading = headings[name.split(",")[0]];
+      if (heading && !name.includes(",")) {
+        expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+        expect(screen.getByRole("heading", { name: heading }).textContent).toBe(heading);
+      }
     });
   }
 });
