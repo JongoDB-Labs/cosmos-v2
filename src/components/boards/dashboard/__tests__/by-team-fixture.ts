@@ -115,7 +115,9 @@ export const LINKS = [
 const STORY = { id: "wt-story", key: "story", name: "Story", color: "#3b82f6" };
 const BUG = { id: "wt-bug", key: "bug", name: "Bug", color: "#ef4444" };
 
-export const mkItem = (over: Record<string, unknown>) => ({
+export type FixtureItem = { id: string; teamId: string | null } & Record<string, unknown>;
+
+export const mkItem = (over: { id: string } & Record<string, unknown>): FixtureItem => ({
   title: `Item ${String(over.id)}`,
   columnKey: "todo",
   priority: "MEDIUM",
