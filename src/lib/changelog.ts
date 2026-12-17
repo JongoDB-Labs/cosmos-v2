@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.582.0",
+    date: "2026-12-16",
+    title: "Team layout: the board views follow the picked team",
+    highlights: [
+      {
+        kind: "feature",
+        text: "With Team layout on, Backlog, Sprint, Planning, Review & Retro and most Dashboard panels show the picked team's work (Commitment and scope change, Carryover and predictability, the sprint history and the Program Increment views still show the whole project), the sprint picker shows one Program Increment at a time, and Backlog hides done and cancelled items until you ask for them. New items from the Sprint and Backlog boards start in the picked team, a team picked just before a reload or page close is still saved, and long team names no longer push the tabs off the header.",
+      },
+    ],
+  },
+  {
     version: "2.581.0",
     date: "2026-12-16",
     title: "Schedule Slippage on the project dashboard",
