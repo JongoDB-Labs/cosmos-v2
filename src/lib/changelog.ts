@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.586.6",
+    date: "2026-12-17",
+    title: "Project access restrictions",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Access restrictions that name a specific project now match that project reliably.",
+      },
+    ],
+  },
+  {
     version: "2.585.1",
     date: "2026-12-17",
     title: "Safer bot replies in chat",
