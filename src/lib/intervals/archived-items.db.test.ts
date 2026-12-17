@@ -46,20 +46,22 @@ let sprintN = 0;
 const sprint = { active: "", closed: "", plain: "" };
 const item: Record<string, string> = {};
 
-async function newSprint(status: "PLANNED" | "ACTIVE" | "COMPLETED", report?: object) {
+async function newSprint(status: "PLANNED" | "ACTIVE" | "COMPLETED", report?: object, projectId = P) {
   const n = ++sprintN;
   const row = await prisma.interval.create({
     data: {
-      orgId, projectId: P, number: n, name: `Sprint ${n}`, status, ...(report && { report }),
+      orgId, projectId, number: n, name: `Sprint ${n}`, status, ...(report && { report }),
       startDate: new Date(Date.now() - 24 * DAY), endDate: CLOSE,
     },
   });
   return row.id;
 }
 
-async function make(name: string, intervalId: string, storyPoints: number, done: boolean, archivedAt: Date | null = null) {
+async function make(
+  name: string, intervalId: string, storyPoints: number, done: boolean, archivedAt: Date | null = null, projectId = P,
+) {
   const row = await createFixtureWorkItem({
-    orgId, projectId: P, workItemTypeId: typeId, createdById: ownerId, title: name, columnKey: done ? "done" : "todo",
+    orgId, projectId, workItemTypeId: typeId, createdById: ownerId, title: name, columnKey: done ? "done" : "todo",
   });
   await prisma.workItem.update({
     where: { id: row.id },
@@ -69,14 +71,17 @@ async function make(name: string, intervalId: string, storyPoints: number, done:
   return row.id;
 }
 
-async function call(handler: (r: NextRequest, c: never) => Promise<Response>, intervalId = "", search = "", method = "GET", body?: unknown) {
+async function call(
+  handler: (r: NextRequest, c: never) => Promise<Response>,
+  intervalId = "", search = "", method = "GET", body?: unknown, projectId = P,
+) {
   getAuthContext.mockResolvedValue(owner.auth);
   const res = await handler(
     new NextRequest(`http://localhost/x${search}`, {
       method,
       ...(body !== undefined && { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
     }),
-    { params: Promise.resolve({ orgId, projectId: P, intervalId }) } as never,
+    { params: Promise.resolve({ orgId, projectId, intervalId }) } as never,
   );
   expect(res.status).toBe(200);
   return res.json();
@@ -88,16 +93,25 @@ const intervalOf = async (id: string) =>
 /** The recorded changes of an item: completing a sprint records one per item it moves. */
 const movesOf = (id: string) => prisma.domainEvent.count({ where: { orgId, subjectId: id, type: "work_item.updated" } });
 
+let templateId = "";
+/** A software project with the default statuses. */
+async function newProject(key: string) {
+  const id = (await prisma.project.create({
+    data: { orgId, name: key, key: `${key}${stamp.slice(-4).toUpperCase()}`, projectTemplateId: templateId },
+  })).id;
+  await ensureFixtureStatuses(id);
+  return id;
+}
+
 beforeAll(async () => {
   ownerId = (await prisma.user.create({ data: { email: `owner-${stamp}@archived.test`, displayName: `owner ${stamp}` } })).id;
   orgId = (await prisma.organization.create({ data: { name: `archived ${stamp}`, slug: `arch-${stamp}` } })).id;
   await prisma.orgMember.create({ data: { orgId, userId: ownerId, role: "OWNER" } });
   // A "software" template makes the capacity unit points.
-  const projectTemplateId = (await prisma.projectTemplate.create({
+  templateId = (await prisma.projectTemplate.create({
     data: { orgId, slug: `tpl-${stamp}`, sector: "software", name: `Template ${stamp}`, defaultConfig: {} },
   })).id;
-  P = (await prisma.project.create({ data: { orgId, name: "Archived", key: `AR${stamp.slice(-4).toUpperCase()}`, projectTemplateId } })).id;
-  await ensureFixtureStatuses(P);
+  P = await newProject("AR");
   typeId = (await prisma.workItemType.create({ data: { orgId, key: `task-${stamp}`, name: "Task" } })).id;
   boardId = (await prisma.board.create({ data: { orgId, projectId: P, name: "Review", type: "SPRINT_REVIEW" } })).id;
 
@@ -137,9 +151,18 @@ describe("Planning", () => {
   });
 
   it("suggests capacity from what each finished sprint delivered, each by its own close", async () => {
-    // closed: 16 + 64. plain, with no recorded close: 256.
-    const body = await call(planningRoute, sprint.active);
-    expect(body.suggestions[ownerId]).toBe((80 + 256) / 2);
+    // Its own project: suggestions read the last three finished sprints, and
+    // other tests here complete sprints of their own.
+    const Q = await newProject("AS");
+    const closed = await newSprint("COMPLETED", { completedAt: CLOSE.toISOString(), carriedItemIds: [] }, Q);
+    await make("q-shipped", closed, 16, true, null, Q);
+    await make("q-archivedBefore", closed, 32, true, BEFORE, Q);
+    await make("q-archivedAfter", closed, 64, true, AFTER, Q);
+    // No recorded close, so its archived work counts.
+    await make("q-plain", await newSprint("COMPLETED", undefined, Q), 256, true, BEFORE, Q);
+    const active = await newSprint("ACTIVE", undefined, Q);
+    const body = await call(planningRoute, active, "", "GET", undefined, Q);
+    expect(body.suggestions[ownerId]).toBe((16 + 64 + 256) / 2);
   });
 });
 
@@ -184,6 +207,33 @@ describe("Review", () => {
       expect((await review(sprint.closed)).metrics.totalPoints).toBe(112);
     } finally {
       await prisma.workItem.update({ where: { id }, data: { archivedAt: BEFORE } });
+    }
+  });
+});
+
+describe("archiving an item that is already archived", () => {
+  it("keeps its first archive date, so it still does not count in a sprint finished in between", async () => {
+    const id = item.shippedArchivedBefore;
+    try {
+      const out = (await executeTool("archive_work_item", { itemId: id }, owner)) as { archived?: boolean };
+      expect(out).toMatchObject({ archived: true });
+      expect((await prisma.workItem.findUniqueOrThrow({ where: { id } })).archivedAt).toEqual(BEFORE);
+      expect((await review(sprint.closed)).metrics.totalPoints).toBe(80);
+    } finally {
+      await prisma.workItem.update({ where: { id }, data: { archivedAt: BEFORE } });
+    }
+  });
+
+  it("a restored item archived again gets a new date", async () => {
+    const id = item.openArchived;
+    try {
+      await executeTool("archive_work_item", { itemId: id, archived: false }, owner);
+      const start = Date.now();
+      await executeTool("archive_work_item", { itemId: id }, owner);
+      const row = await prisma.workItem.findUniqueOrThrow({ where: { id } });
+      expect(row.archivedAt!.getTime()).toBeGreaterThanOrEqual(start - 1000);
+    } finally {
+      await prisma.workItem.update({ where: { id }, data: { archivedAt: AFTER } });
     }
   });
 });

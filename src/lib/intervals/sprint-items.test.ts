@@ -38,4 +38,10 @@ describe("countsInSprint", () => {
   ])("counts an archived item in a finished sprint with %s", (_why, report) => {
     expect(countsInSprint({ archivedAt: BEFORE }, { status: "COMPLETED", report })).toBe(true);
   });
+
+  it("does not read a number as a completion time", () => {
+    // Date.parse("5") is a date in 2001, so without the type check this item
+    // would read as archived before the close.
+    expect(countsInSprint({ archivedAt: new Date("1990-01-01") }, { status: "COMPLETED", report: { completedAt: 5 } })).toBe(true);
+  });
 });
