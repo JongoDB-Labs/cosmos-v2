@@ -11,9 +11,11 @@ interface MetricCardProps {
   color?: string;
   /** When set, the card becomes a button that drills into its items. */
   onClick?: () => void;
+  /** Accessible name for the button. Unset: none, as before (the text names it). */
+  ariaLabel?: string;
 }
 
-export function MetricCard({ label, value, trend, trendValue, color, onClick }: MetricCardProps) {
+export function MetricCard({ label, value, trend, trendValue, color, onClick, ariaLabel }: MetricCardProps) {
   const interactive = !!onClick;
   return (
     <div
@@ -28,6 +30,7 @@ export function MetricCard({ label, value, trend, trendValue, color, onClick }: 
       )}
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
+      aria-label={ariaLabel}
       onClick={onClick}
       onKeyDown={interactive ? (e) => (e.key === "Enter" || e.key === " ") && onClick!() : undefined}
     >

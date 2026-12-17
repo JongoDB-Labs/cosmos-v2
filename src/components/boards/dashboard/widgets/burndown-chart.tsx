@@ -12,9 +12,16 @@ import {
 
 interface BurndownChartProps {
   data: Array<{ date: string; ideal: number; actual: number }>;
+  /** Shared value-axis maximum (By team). Unset: recharts picks the domain, as before. */
+  max?: number;
+  /** `false` turns the line animation off. Unset: recharts' default. */
+  animate?: boolean;
 }
 
-export function BurndownChart({ data }: BurndownChartProps) {
+export function BurndownChart({ data, max, animate }: BurndownChartProps) {
+  // Only passed when set, so every existing caller renders exactly as before.
+  const domain = max !== undefined ? { domain: [0, max] as [number, number] } : {};
+  const animation = animate === false ? { isAnimationActive: false } : {};
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
@@ -37,6 +44,7 @@ export function BurndownChart({ data }: BurndownChartProps) {
           axisLine={false}
           tickLine={false}
           allowDecimals={false}
+          {...domain}
         />
         <Tooltip
           contentStyle={{
@@ -55,6 +63,7 @@ export function BurndownChart({ data }: BurndownChartProps) {
           strokeWidth={1.5}
           dot={false}
           name="Ideal"
+          {...animation}
         />
         <Line
           type="monotone"
@@ -64,6 +73,7 @@ export function BurndownChart({ data }: BurndownChartProps) {
           dot={{ fill: "var(--status-progress)", r: 3 }}
           activeDot={{ r: 5 }}
           name="Actual"
+          {...animation}
         />
       </LineChart>
     </ResponsiveContainer>

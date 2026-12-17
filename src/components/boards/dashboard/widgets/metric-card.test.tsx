@@ -47,4 +47,12 @@ describe("MetricCard", () => {
     render(<MetricCard label="Overdue" value={0} />);
     expect(screen.queryByRole("button")).toBeNull();
   });
+
+  it("names the button with ariaLabel when given, and adds no name otherwise", () => {
+    const { unmount } = render(<MetricCard label="Completed" value={1} onClick={() => {}} ariaLabel="Bravo: Completed, 1" />);
+    expect(screen.getByRole("button", { name: "Bravo: Completed, 1" })).toBeInTheDocument();
+    unmount();
+    render(<MetricCard label="Completed" value={1} onClick={() => {}} />);
+    expect(screen.getByRole("button")).not.toHaveAttribute("aria-label");
+  });
 });
