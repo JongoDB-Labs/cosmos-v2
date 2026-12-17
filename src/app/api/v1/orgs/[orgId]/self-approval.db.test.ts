@@ -23,6 +23,7 @@ import { POST as approveExpense } from "./finance/expenses/[expenseId]/approve/r
 import { POST as bulkApprove } from "./finance/expenses/bulk-approve/route";
 import { PUT as editExpense, DELETE as deleteExpense } from "./finance/expenses/[expenseId]/route";
 import { PUT as setSupervisors } from "./employees/[employeeId]/supervisors/route";
+import { POST as fileLeave } from "./time-off/route";
 
 const stamp = Math.random().toString(36).slice(2, 8);
 let orgId = "";
@@ -189,6 +190,53 @@ describe("deleting an expense after it was submitted", () => {
     });
     expect(audit?.userId).toBe(users.approver);
     expect(audit?.metadata).toMatchObject({ status: "APPROVED" });
+  });
+});
+
+// Before "changing your own supervisors", which leaves this approver with none.
+describe("filing leave", () => {
+  const withBits = (who: string, permissions: bigint): AuthContext => ({
+    ...as(who), permissions, basePermissions: permissions,
+  });
+  const file = async (kind: string, userId: string) => {
+    const res = await fileLeave(post({ kind, startDate: "2026-12-24", endDate: "2026-12-24", userId }), at({}));
+    return { status: res.status, row: res.status === 201 ? ((await res.json()) as { id: string; userId: string; status: string }) : null };
+  };
+  const upper = (who: string) => {
+    const id = users[who].toUpperCase();
+    expect(id).not.toBe(users[who]);
+    return id;
+  };
+  const actionFor = async (id: string) =>
+    (await prisma.auditLog.findFirstOrThrow({ where: { orgId, entity: "time_off_request", entityId: id } })).action;
+
+  it.each([
+    ["the normal spelling (guard)", () => users.approver],
+    ["upper case", () => upper("approver")],
+  ])("a supervised approver's own holiday waits for a decision, id in %s", async (_name, id) => {
+    h.ctx = withBits("approver", APPROVER | Permission.TIME_CREATE);
+    const { status, row } = await file("HOLIDAY", id());
+    expect(status).toBe(201);
+    expect(row).toMatchObject({ userId: users.approver, status: "PENDING" });
+    expect(await actionFor(row!.id)).toBe("time_off.requested");
+  });
+
+  it.each([
+    ["the normal spelling (guard)", () => users.worker],
+    ["upper case", () => upper("worker")],
+  ])("someone who cannot approve files their own leave, id in %s", async (_name, id) => {
+    h.ctx = withBits("worker", Permission.ORG_READ | Permission.TIME_CREATE);
+    const { status, row } = await file("VACATION", id());
+    expect(status).toBe(201);
+    expect(row).toMatchObject({ userId: users.worker, status: "PENDING" });
+  });
+
+  it("an approver's holiday for somebody else is still approved at once (guard)", async () => {
+    h.ctx = withBits("approver", APPROVER | Permission.TIME_CREATE);
+    const { status, row } = await file("HOLIDAY", users.worker);
+    expect(status).toBe(201);
+    expect(row).toMatchObject({ userId: users.worker, status: "APPROVED" });
+    expect(await actionFor(row!.id)).toBe("time_off.filed_for");
   });
 });
 

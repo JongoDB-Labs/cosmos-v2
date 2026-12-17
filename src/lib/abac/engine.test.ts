@@ -213,3 +213,77 @@ describe("evaluateAccess — type-mismatched operand fails CLOSED (regression)",
     ).toBe(true);
   });
 });
+
+describe("evaluateAccess — ids match by identity, not by spelling", () => {
+  const ID = "ab12cd34-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const OTHER = "ffffffff-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const FOURTH = "eeeeeeee-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const hex = ID.replaceAll("-", "");
+  const UPPER = ID.toUpperCase();
+  const SPELLINGS = {
+    "upper case": UPPER,
+    "no hyphens": hex,
+    braces: `{${ID}}`,
+    "hyphen every four": hex.match(/.{4}/g)!.join("-"),
+  };
+  type Cond = Extract<AbacRule["conditions"][number], { attr: string }>;
+  const allowed = (projectId: unknown, op: Cond["op"], value: Cond["value"]) =>
+    evaluateAccess(args({
+      resource: { projectId: projectId as string },
+      rules: [{ effect: "deny", actions: ["EXPENSE_APPROVE"], conditions: [{ attr: "projectId", op, value }] }],
+    }));
+
+  // A rule naming one project: does the deny spare that project?
+  const OPS = [
+    { op: "eq", list: false, spares: false },
+    { op: "in", list: true, spares: false },
+    { op: "contains", list: false, spares: false },
+    { op: "ne", list: false, spares: true },
+    { op: "nin", list: true, spares: true },
+  ] as const;
+
+  for (const { op, list, spares } of OPS) {
+    const rule = (id: string) => (list ? [id] : id);
+    for (const [name, spelled] of Object.entries(SPELLINGS)) {
+      it(`${op}: resource id in ${name}`, () => expect(allowed(spelled, op, rule(ID))).toBe(spares));
+      it(`${op}: rule id in ${name}`, () => expect(allowed(ID, op, rule(spelled))).toBe(spares));
+    }
+    it(`${op}: each side in a different spelling`, () => expect(allowed(UPPER, op, rule(hex))).toBe(spares));
+    it(`${op}: identical spellings (guard)`, () => expect(allowed(ID, op, rule(ID))).toBe(spares));
+    it(`${op}: a project the rule does not name (guard)`, () => {
+      expect(allowed(OTHER, op, rule(ID))).toBe(!spares);
+      expect(allowed(OTHER.toUpperCase(), op, rule(ID))).toBe(!spares);
+    });
+  }
+
+  const MIXED = ["travel", OTHER, UPPER];
+  it("in: a mixed list holds the project", () => expect(allowed(ID, "in", MIXED)).toBe(false));
+  it("nin: a mixed list holds the project", () => expect(allowed(ID, "nin", MIXED)).toBe(true));
+  it("in/nin: a mixed list does not hold a fourth id (guard)", () => {
+    expect(allowed(FOURTH, "in", MIXED)).toBe(true);
+    expect(allowed(FOURTH, "nin", MIXED)).toBe(false);
+  });
+
+  it("contains: a lower-case part matches an upper-case resource id", () =>
+    expect(allowed(UPPER, "contains", "ab12")).toBe(false));
+  it("contains: an upper-case part does not match an upper-case resource id", () =>
+    expect(allowed(UPPER, "contains", "AB12")).toBe(true));
+  it("contains: an upper-case part does not match an id in the normal spelling (guard)", () =>
+    expect(allowed(ID, "contains", "AB12")).toBe(true));
+
+  it("text still compares exactly, including text that holds an id (guard)", () => {
+    expect(allowed("High", "eq", "HIGH")).toBe(true);
+    expect(allowed(`see ${ID}`, "eq", `see ${UPPER}`)).toBe(true);
+    expect(allowed(`see ${ID}`, "contains", UPPER)).toBe(true);
+    expect(allowed(`see ${ID}`, "contains", ID)).toBe(false);
+  });
+  it("gt on a string of 32 digits stays numeric (guard)", () => {
+    expect(allowed("1".repeat(32), "gt", 5)).toBe(false);
+    expect(allowed("0".repeat(31) + "1", "gt", 5)).toBe(true);
+  });
+  it("a missing id, or a rule value of the wrong shape, still denies (guard)", () => {
+    expect(allowed(undefined, "eq", ID)).toBe(false);
+    expect(allowed(ID, "in", ID)).toBe(false);
+    expect(allowed(OTHER, "eq", [ID])).toBe(false);
+  });
+});

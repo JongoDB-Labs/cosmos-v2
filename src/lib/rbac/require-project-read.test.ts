@@ -160,3 +160,26 @@ describe("requireProjectRead — safety", () => {
     ).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
+
+describe("requireProjectRead — a rule on one project", () => {
+  const ID = "ab12cd34-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+  const hex = ID.replaceAll("-", "");
+  const ruled = () =>
+    ctx({
+      abacRules: [{ effect: "deny", actions: ["ITEM_READ"], conditions: [{ attr: "projectId", op: "eq", value: ID }] }],
+    });
+
+  it.each([
+    ["the normal spelling (guard)", ID],
+    ["upper case", ID.toUpperCase()],
+    ["no hyphens", hex],
+    ["braces", `{${ID}}`],
+    ["a hyphen every four", hex.match(/.{4}/g)!.join("-")],
+  ])("refuses that project's id in %s", async (_name, typed) => {
+    prisma.project.findFirst.mockResolvedValue({ id: ID, orgId: ORG_ID, teamScopedAccess: false });
+    inProject();
+    // Without the rule the same call passes, so the refusal below is the rule's.
+    await expect(requireProjectRead(ctx(), typed, "ITEM_READ")).resolves.toBeUndefined();
+    await expect(requireProjectRead(ruled(), typed, "ITEM_READ")).rejects.toBeInstanceOf(ForbiddenError);
+  });
+});
