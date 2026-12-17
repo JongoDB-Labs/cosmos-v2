@@ -7,6 +7,10 @@
  * team T's bucket exactly when `itemMatchesTeam(item, T.id)` is true — the rule
  * Combined's team step uses — so T's panel equals Combined with T picked.
  *
+ * The buckets hold the Current sprint tab's scoped items (USMCPO-64): the
+ * caller narrows to the tab's interval first, as it does for Combined, and
+ * `active` is the tab's burndown interval.
+ *
  * The burn-down series is NOT built here: it is one point per day (up to ~400)
  * and would make every render pay for every panel. Each mounted panel builds
  * its own from `sprintItems`, and only when `sprintSig` changes.

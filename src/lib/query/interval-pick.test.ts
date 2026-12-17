@@ -98,6 +98,8 @@ describe("intervalPick", () => {
 
   it.each<[string, CqlNode]>([
     ["pi = P", eq("pi", r("P"))],
+    ["pi = X (any pi leaf, even on a non-PI ref)", eq("pi", r("X"))],
+    ["pi IN (X) AND sprint = X", and(inn("pi", [r("X")]), eq("sprint", r("X")))],
     ["sprint = P (a PI)", eq("sprint", r("P"))],
     ["sprint = Z (not loaded)", eq("sprint", r("Z"))],
     ["sprint = X OR priority = HIGH", or(eq("sprint", r("X")), prio)],
