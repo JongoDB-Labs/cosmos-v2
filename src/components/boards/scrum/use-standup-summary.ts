@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsFetching, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
-import { useOrgSlug } from "@/lib/query/keys";
+import { useOrgQueryKey } from "@/lib/query/keys";
 import { fetchErrorOf } from "@/lib/query/json-fetcher";
 import {
   STANDUP_MAX_ITEMS,
@@ -17,7 +17,8 @@ import {
  * The Sprint board's stand-up summary (USMCPO-58 1d, plan §3 "Summary fetch").
  *
  * The rules this hook keeps, and why:
- * - **Off does nothing.** No query and no timer while `enabled` is false.
+ * - **Off does nothing.** No query and no timer while `enabled` is false
+ *   (the ids debounce too: turning on takes the card set as it is then).
  * - **One fetch group in flight per board, plus one trailing refresh.** Every
  *   trigger (a live event, Retry, a reconnect) goes through `requestRefresh`,
  *   which only marks the summary dirty while a group runs; the trailing
@@ -27,12 +28,16 @@ import {
  *   events never cancels a fetch and never stacks a second group.
  * - **A failed batch ends its group cleanly.** No new batch starts, the group
  *   waits for its other batch (`allSettled`), then fails. The markers are
- *   hidden from the moment the first batch fails.
- * - **No old data after an error or a switch-off.** React Query keeps the last
- *   good data on error, so the view goes by `isError`; switching off cancels
- *   and then removes this board's entries.
+ *   hidden from the moment the first batch fails. A batch aborted by a
+ *   switch-off is not a failure.
+ * - **No old data after an error or a switch-off.** The view goes by
+ *   `groupFailed` (the last group failed), not by React Query's `isError`:
+ *   a refetch of a query that never had data resets that to "pending", which
+ *   would drop the error and its Retry while the retry runs. Switching off
+ *   cancels and then removes this board's entries.
  * - **No flash on a card-set change.** While a new card set loads, the last
- *   good summary of the same day stays for the cards still shown.
+ *   good summary of the same day stays for the cards still shown, unless a
+ *   group failed since that summary.
  */
 
 export type StandupStatusKind = "idle" | "cap" | "error" | "retrying" | "loaded";
@@ -89,7 +94,8 @@ const MAX_RETRY_AFTER_S = 60;
 /**
  * One summary: the ids in batches of 500, two at a time, sharing `signal`.
  * After the first failure no new batch starts; the group waits for the batch
- * still running, then throws the first error. `onBatchFailed` runs at once.
+ * still running, then throws the first error. `onBatchFailed` runs at once,
+ * but not for an abort.
  */
 export async function fetchStandupGroup(opts: {
   url: string;
@@ -123,7 +129,8 @@ export async function fetchStandupGroup(opts: {
       if (!failed) {
         failed = true;
         firstError = err;
-        opts.onBatchFailed();
+        // An abort (switch-off) ends the group but is not a failed batch.
+        if (!opts.signal.aborted) opts.onBatchFailed();
       }
     }
   };
@@ -141,10 +148,10 @@ export async function fetchStandupGroup(opts: {
 
 export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled, settled }: Args): StandupSummaryState {
   const qc = useQueryClient();
-  const orgSlug = useOrgSlug();
-  // Memoised: `useOrgQueryKey` returns a new array each render, and this
-  // prefix sits in effect and callback dependency lists (see K's keys).
-  const prefix = useMemo(() => ["org", orgSlug, "board-standup", boardId], [orgSlug, boardId]);
+  // Memoised by its parts: `useOrgQueryKey` returns a new array each render,
+  // and this prefix sits in effect and callback dependency lists.
+  const [k0, k1, k2, k3] = useOrgQueryKey("board-standup", boardId);
+  const prefix = useMemo(() => [k0, k1, k2, k3], [k0, k1, k2, k3]);
   const url = `/api/v1/orgs/${orgId}/projects/${projectId}/boards/${boardId}/standup`;
 
   // ── The day ─────────────────────────────────────────────────────────────
@@ -185,10 +192,10 @@ export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled,
   const currentCount = currentIdsKey === "" ? 0 : currentIdsKey.split(",").length;
   const [debouncedIdsKey, setDebouncedIdsKey] = useState(currentIdsKey);
   useEffect(() => {
-    if (debouncedIdsKey === currentIdsKey) return;
+    if (!enabled || debouncedIdsKey === currentIdsKey) return;
     const t = setTimeout(() => setDebouncedIdsKey(currentIdsKey), IDS_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [currentIdsKey, debouncedIdsKey]);
+  }, [enabled, currentIdsKey, debouncedIdsKey]);
   const idsReady = debouncedIdsKey === currentIdsKey;
   const overCap = currentCount > STANDUP_MAX_ITEMS;
 
@@ -199,15 +206,22 @@ export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled,
   const [active, setActive] = useState<string | null>(null);
   const [runningFetch, setRunningFetch] = useState(0);
   const [failedFetch, setFailedFetch] = useState<number | null>(null);
+  // The last group that ended failed (not aborted); false again once a group
+  // succeeds.
+  const [groupFailed, setGroupFailed] = useState(false);
   // Turning off forgets the active key and any failure, and starts a new
-  // epoch. (Turning on re-checks the date: the rollover effect.)
+  // epoch. Turning on takes the card set as it is now (no debounce ran while
+  // off). (Turning on re-checks the date: the rollover effect.)
   const [lastEnabled, setLastEnabled] = useState(enabled);
   if (lastEnabled !== enabled) {
     setLastEnabled(enabled);
     if (!enabled) {
       setActive(null);
       setFailedFetch(null);
+      setGroupFailed(false);
       setEpoch((e) => e + 1);
+    } else {
+      setDebouncedIdsKey(currentIdsKey);
     }
   }
   const fetching = useIsFetching({ queryKey: prefix });
@@ -223,11 +237,11 @@ export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled,
   // at once, not when the whole group ends).
   const fetchSeq = useRef(0);
 
-  const queryKey = useMemo<(string | number | null)[]>(
+  const queryKey = useMemo<unknown[]>(
     () => [...prefix, epoch, activeSince, active ? active.slice(active.indexOf("|") + 1) : null],
     [prefix, epoch, activeSince, active],
   );
-  const query = useQuery<StandupItem[], Error, StandupItem[], (string | number | null)[]>({
+  const query = useQuery<StandupItem[], Error, StandupItem[], unknown[]>({
     queryKey,
     enabled: enabled && active !== null && desired !== null,
     queryFn: ({ signal }) => {
@@ -240,7 +254,16 @@ export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled,
         ids: activeIds,
         signal,
         onBatchFailed: () => setFailedFetch(seq),
-      });
+      }).then(
+        (items) => {
+          setGroupFailed(false);
+          return items;
+        },
+        (e: unknown) => {
+          if (!signal.aborted) setGroupFailed(true);
+          throw e;
+        },
+      );
     },
     staleTime: 0,
     gcTime: 0,
@@ -249,9 +272,11 @@ export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled,
     refetchOnReconnect: false,
     refetchOnMount: false,
     // Keep the previous card set's summary while a new one loads: same switch-on
-    // and same day only, and never one that ended in an error.
-    placeholderData: (prev: StandupItem[] | undefined, prevQuery?: Query<StandupItem[], Error, StandupItem[], (string | number | null)[]>) => {
-      if (!prev || !prevQuery || prevQuery.state.status === "error") return undefined;
+    // and same day only, never one that ended in an error, and none at all
+    // after a failed group. (`prevQuery` is the last query that HAD data, so
+    // a failure on a key that never had data leaves it a success.)
+    placeholderData: (prev: StandupItem[] | undefined, prevQuery?: Query<StandupItem[], Error, StandupItem[], unknown[]>) => {
+      if (groupFailed || !prev || !prevQuery || prevQuery.state.status === "error") return undefined;
       const k = prevQuery.queryKey;
       return k[4] === epoch && k[5] === activeSince ? prev : undefined;
     },
@@ -315,7 +340,7 @@ export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled,
 
   // ── What to show ────────────────────────────────────────────────────────
   const batchFailed = failedFetch !== null && failedFetch === runningFetch && query.fetchStatus === "fetching";
-  const isError = query.isError || batchFailed;
+  const isError = groupFailed || batchFailed;
   const data = query.data;
   const summaryById = useMemo(
     () => (data ? new Map(data.map((s) => [s.id, s] as const)) : null),
@@ -328,12 +353,15 @@ export function useStandupSummary({ orgId, projectId, boardId, cardIds, enabled,
     state = { cap: false, summaryById: null, missingIsLoading: false, kind: "idle" };
   } else if (overCap) {
     state = { cap: true, summaryById: null, missingIsLoading: false, kind: "cap" };
-  } else if (isError) {
-    const retrying = query.isError && !batchFailed && query.fetchStatus === "fetching";
-    state = { cap: false, summaryById: null, missingIsLoading: false, kind: retrying ? "retrying" : "error" };
   } else if (settled && idsReady && currentCount === 0) {
-    // Settled with no cards drawn: nothing to ask for, and 0 is true.
+    // Settled with no cards drawn: nothing to ask for, and 0 is true. Before
+    // the error branch: with no cards there is nothing for Retry to fetch.
     state = { cap: false, summaryById: emptySummary, missingIsLoading: false, kind: "loaded" };
+  } else if (isError) {
+    // A fetch after a failed group (Retry, an event, a new card set): the
+    // error and its Retry stay, as "retrying", until it ends.
+    const retrying = groupFailed && !batchFailed && query.fetchStatus === "fetching";
+    state = { cap: false, summaryById: null, missingIsLoading: false, kind: retrying ? "retrying" : "error" };
   } else {
     const current = desired !== null && active === desired && query.isSuccess && !query.isPlaceholderData;
     const shown = summaryById && activeSince === sinceIso ? summaryById : null;
