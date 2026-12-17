@@ -6,9 +6,16 @@ interface WorkloadChartProps {
   data: Array<{ name: string; items: number }>;
   /** Drill-down: fired with the assignee's `name` when their bar is clicked. */
   onSliceClick?: (name: string) => void;
+  /** Shared value-axis maximum (By team). Unset: recharts picks the domain, as before. */
+  max?: number;
+  /** `false` turns the bar animation off. Unset: recharts' default. */
+  animate?: boolean;
 }
 
-export function WorkloadChart({ data, onSliceClick }: WorkloadChartProps) {
+export function WorkloadChart({ data, onSliceClick, max, animate }: WorkloadChartProps) {
+  // Only passed when set, so every existing caller renders exactly as before.
+  const domain = max !== undefined ? { domain: [0, max] as [number, number] } : {};
+  const animation = animate === false ? { isAnimationActive: false } : {};
   if (data.length === 0) {
     return (
       <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
@@ -30,6 +37,7 @@ export function WorkloadChart({ data, onSliceClick }: WorkloadChartProps) {
           axisLine={false}
           tickLine={false}
           allowDecimals={false}
+          {...domain}
         />
         <YAxis
           type="category"
@@ -56,6 +64,7 @@ export function WorkloadChart({ data, onSliceClick }: WorkloadChartProps) {
           name="Items"
           onClick={onSliceClick ? (d: { name?: string }) => d?.name && onSliceClick(d.name) : undefined}
           className={onSliceClick ? "cursor-pointer" : undefined}
+          {...animation}
         />
       </BarChart>
     </ResponsiveContainer>

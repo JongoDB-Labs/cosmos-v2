@@ -57,13 +57,20 @@ const prefs = (over: Partial<TeamLayoutPrefs> = {}): TeamLayoutPrefs => ({ ...EM
 
 /** A fetch whose responses the test releases one at a time. */
 function deferredFetch() {
-  const calls: { body: Record<string, unknown>; resolve: (ok: boolean) => void }[] = [];
+  const calls: {
+    body: Record<string, unknown>;
+    keepalive: boolean;
+    resolve: (ok: boolean) => void;
+    reject: (e: Error) => void;
+  }[] = [];
   const fn = vi.fn(
     (_url: string, init: RequestInit) =>
-      new Promise<Response>((res) => {
+      new Promise<Response>((res, rej) => {
         calls.push({
           body: JSON.parse(init.body as string),
+          keepalive: init.keepalive === true,
           resolve: (ok) => res({ ok, status: ok ? 200 : 500, json: async () => ({}), text: async () => "" } as Response),
+          reject: rej,
         });
       }),
   );
@@ -181,10 +188,11 @@ describe("TeamLayoutContext", () => {
   it("A then B quickly, A's save failing and B's succeeding, keeps B", async () => {
     const f = deferredFetch();
     render(ui(true, prefs({ teamId: C })));
-    await act(async () => {
-      void ctxValue.setHeaderTeam(A);
-      void ctxValue.setHeaderTeam(B);
-    });
+    // A's PUT is running when B is picked (a B picked before A starts would
+    // simply replace A in the queue, §16 fix 6).
+    await act(async () => void ctxValue.setHeaderTeam(A));
+    await act(async () => void ctxValue.setHeaderTeam(B));
+    expect(f.calls).toHaveLength(1);
     await act(async () => f.calls[0].resolve(false));
     expect(text()).toBe(`on|${B}|false||`);
     await act(async () => f.calls[1].resolve(true));
@@ -209,6 +217,237 @@ describe("TeamLayoutContext", () => {
     await act(async () => void ctxValue.setHeaderTeam(B));
     await act(async () => f.calls[0].resolve(false));
     expect(text()).toBe(`on|${A}|false||`);
+  });
+});
+
+// §16 fixes 2 and 3: each More key is saved, tracked and reverted on its own.
+describe("More saves", () => {
+  it("a failed move puts the last saved order back", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ layoutMoreOrder: ["a", "b"] })));
+    await act(async () => {
+      ctxValue.setMoreLayout([], ["b", "a"]);
+      void ctxValue.writeTabPrefs({ layoutMoreOrder: ["b", "a"] });
+    });
+    expect(text()).toBe("on|null|false||b,a");
+    await act(async () => f.calls[0].resolve(false));
+    expect(text()).toBe("on|null|false||a,b");
+    expect(notifyError).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed move after a saved one goes back to the saved one, not the server's first value", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ layoutMoreOrder: ["a", "b", "c"] })));
+    await act(async () => {
+      ctxValue.setMoreLayout([], ["b", "a", "c"]);
+      void ctxValue.writeTabPrefs({ layoutMoreOrder: ["b", "a", "c"] });
+    });
+    await act(async () => f.calls[0].resolve(true));
+    await act(async () => {
+      ctxValue.setMoreLayout([], ["b", "c", "a"]);
+      void ctxValue.writeTabPrefs({ layoutMoreOrder: ["b", "c", "a"] });
+    });
+    await act(async () => f.calls[1].resolve(false));
+    expect(text()).toBe("on|null|false||b,a,c");
+  });
+
+  it("hide X then hide Z, X's write failing and Z's succeeding: both stay hidden", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs()));
+    await act(async () => {
+      ctxValue.setMoreLayout(["x"], []);
+      void ctxValue.writeTabPrefs({ layoutHiddenIds: ["x"] });
+    });
+    await act(async () => {
+      ctxValue.setMoreLayout(["x", "z"], []);
+      void ctxValue.writeTabPrefs({ layoutHiddenIds: ["x", "z"] });
+    });
+    await act(async () => f.calls[0].resolve(false));
+    expect(text()).toBe("on|null|false|x,z|");
+    await act(async () => f.calls[1].resolve(true));
+    expect(text()).toBe("on|null|false|x,z|");
+  });
+
+  it("a reorder survives a refresh with the old order while its PUT runs; the hidden list still re-syncs; the flag clears once the server catches up", async () => {
+    const f = deferredFetch();
+    const { rerender } = render(ui(true, prefs({ layoutMoreOrder: ["a", "b"] })));
+    await act(async () => {
+      ctxValue.setMoreLayout([], ["b", "a"]);
+      void ctxValue.writeTabPrefs({ layoutMoreOrder: ["b", "a"] });
+    });
+    // Refresh while the PUT is held: old order, new hidden list from the server.
+    rerender(ui(true, prefs({ layoutMoreOrder: ["a", "b"], layoutHiddenIds: ["h"] })));
+    await flush();
+    expect(text()).toBe("on|null|false|h|b,a");
+    await act(async () => f.calls[0].resolve(true));
+    // The server now holds the new order: the flag clears ...
+    rerender(ui(true, prefs({ layoutMoreOrder: ["b", "a"], layoutHiddenIds: ["h"] })));
+    await flush();
+    expect(text()).toBe("on|null|false|h|b,a");
+    // ... so a later server order is shown.
+    rerender(ui(true, prefs({ layoutMoreOrder: ["c", "b", "a"], layoutHiddenIds: ["h"] })));
+    expect(text()).toBe("on|null|false|h|c,b,a");
+  });
+
+  it("a PUT that resolves, then a refresh started before it carrying the old order: the new order stays", async () => {
+    const f = deferredFetch();
+    const { rerender } = render(ui(true, prefs({ layoutMoreOrder: ["a", "b"] })));
+    await act(async () => {
+      ctxValue.setMoreLayout([], ["b", "a"]);
+      void ctxValue.writeTabPrefs({ layoutMoreOrder: ["b", "a"] });
+    });
+    await act(async () => f.calls[0].resolve(true));
+    rerender(ui(true, prefs({ layoutMoreOrder: ["a", "b"], standup: true })));
+    await flush();
+    expect(text()).toBe("on|null|true||b,a");
+  });
+});
+
+// §16 fix 6: waiting team writes collapse; on page leave one keepalive PUT
+// carries the latest waiting values.
+describe("Team writes: collapse and flush on leave", () => {
+  let visibility: DocumentVisibilityState = "visible";
+  beforeEach(() => {
+    visibility = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+  });
+  const leave = (event: "visibilitychange" | "pagehide") =>
+    act(async () => {
+      if (event === "visibilitychange") {
+        visibility = "hidden";
+        document.dispatchEvent(new Event("visibilitychange"));
+      } else {
+        window.dispatchEvent(new Event("pagehide"));
+      }
+    });
+  const comeBack = () =>
+    act(async () => {
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+  it("A, B, C picked fast while A runs: two PUTs (A, then C), header C; a failed C reverts to A", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: null })));
+    await act(async () => void ctxValue.setHeaderTeam(A));
+    await act(async () => {
+      void ctxValue.setHeaderTeam(B);
+      void ctxValue.setHeaderTeam(C);
+    });
+    expect(text()).toBe(`on|${C}|false||`);
+    await act(async () => f.calls[0].resolve(true));
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls.map((c) => c.body)).toEqual([{ teamId: A }, { teamId: C }]);
+    await act(async () => f.calls[1].resolve(false));
+    expect(f.calls).toHaveLength(2);
+    expect(text()).toBe(`on|${A}|false||`);
+  });
+
+  it("A, B, C fast with C saved: lastSavedTeamId is C (a later failure goes back to C)", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: null })));
+    await act(async () => void ctxValue.setHeaderTeam(A));
+    await act(async () => {
+      void ctxValue.setHeaderTeam(B);
+      void ctxValue.setHeaderTeam(C);
+    });
+    await act(async () => f.calls[0].resolve(true));
+    await act(async () => f.calls[1].resolve(true));
+    expect(text()).toBe(`on|${C}|false||`);
+    await act(async () => void ctxValue.setHeaderTeam(B));
+    await act(async () => f.calls[2].resolve(false));
+    expect(text()).toBe(`on|${C}|false||`);
+  });
+
+  it("visibilitychange hidden then pagehide with a waiting team write: exactly one keepalive PUT with the latest team", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: null })));
+    await act(async () => void ctxValue.setHeaderTeam(A));
+    await act(async () => {
+      void ctxValue.setHeaderTeam(B);
+      void ctxValue.setHeaderTeam(C);
+    });
+    await leave("visibilitychange");
+    await leave("pagehide");
+    const flushes = f.calls.filter((c) => c.keepalive);
+    expect(flushes).toHaveLength(1);
+    expect(flushes[0].body).toEqual({ teamId: C });
+    // Ordinary queued writes never use keepalive.
+    expect(f.calls[0].keepalive).toBe(false);
+  });
+
+  it("nothing pending: no PUT on leave", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: A })));
+    await leave("visibilitychange");
+    await leave("pagehide");
+    expect(f.fn).not.toHaveBeenCalled();
+  });
+
+  it("a flush whose More lists pass 60,000 bytes sends the team only", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: A })));
+    const big = Array.from({ length: 2000 }, (_, i) => `board:${"x".repeat(30)}${i}`);
+    await act(async () => void ctxValue.writeTabPrefs({ layoutMoreOrder: big }));
+    await act(async () => void ctxValue.setHeaderTeam(B));
+    await leave("pagehide");
+    const flushes = f.calls.filter((c) => c.keepalive);
+    expect(flushes).toHaveLength(1);
+    expect(flushes[0].body).toEqual({ teamId: B });
+  });
+
+  it("a small More list rides along in the flush", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: A })));
+    await act(async () => void ctxValue.writeTabPrefs({ layoutMoreOrder: ["b", "a"] }));
+    await act(async () => void ctxValue.setHeaderTeam(B));
+    await leave("pagehide");
+    expect(f.calls.filter((c) => c.keepalive)[0].body).toEqual({ layoutMoreOrder: ["b", "a"], teamId: B });
+  });
+
+  it("a rejected flush shows no toast", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: A })));
+    await act(async () => void ctxValue.setHeaderTeam(B));
+    await leave("pagehide");
+    const flush0 = f.calls.find((c) => c.keepalive)!;
+    await act(async () => flush0.reject(new TypeError("Failed to fetch")));
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it("a value already flushed is flushed again when a later write brings it back (B flushed, then C, then B)", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: null })));
+    await act(async () => void ctxValue.setHeaderTeam(A)); // running, held
+    await act(async () => void ctxValue.setHeaderTeam(B)); // waiting
+    await leave("visibilitychange"); // flush {B}
+    await comeBack();
+    await act(async () => void ctxValue.setHeaderTeam(C)); // a new write
+    await act(async () => void ctxValue.setHeaderTeam(B)); // collapses into it: waiting {B}
+    await leave("pagehide");
+    const flushes = f.calls.filter((c) => c.keepalive);
+    expect(flushes).toHaveLength(2);
+    expect(flushes[1].body).toMatchObject({ teamId: B });
+  });
+
+  it("hidden (flush held), visible, pick C: C's PUT starts only after the flush settles", async () => {
+    const f = deferredFetch();
+    render(ui(true, prefs({ teamId: null })));
+    await act(async () => void ctxValue.setHeaderTeam(A)); // running, held
+    await act(async () => void ctxValue.setHeaderTeam(B)); // waiting
+    await leave("visibilitychange");
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls[1]).toMatchObject({ keepalive: true, body: { teamId: B } });
+    await comeBack();
+    await act(async () => void ctxValue.setHeaderTeam(C)); // must not ride B's write
+    await act(async () => f.calls[0].resolve(true)); // A ends: B's queued PUT starts
+    expect(f.calls).toHaveLength(3);
+    expect(f.calls[2]).toMatchObject({ keepalive: false, body: { teamId: B } });
+    await act(async () => f.calls[2].resolve(true)); // B ends; the flush is still held
+    expect(f.calls).toHaveLength(3);
+    await act(async () => f.calls[1].resolve(true)); // the flush settles
+    expect(f.calls).toHaveLength(4);
+    expect(f.calls[3]).toMatchObject({ keepalive: false, body: { teamId: C } });
   });
 });
 

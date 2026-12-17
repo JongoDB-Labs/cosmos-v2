@@ -266,6 +266,27 @@ describe("TeamPicker", () => {
     expect(screen.queryByText("Team filter not used on this page", { selector: "[id]" })).not.toBeNull();
   });
 
+  // #1511 review fix 1. jsdom has no layout, so this pins the classes that let
+  // a long team name shrink instead of pushing the tabs out of the header.
+  it("long team names truncate: capped root, trigger, lock chip and notes", () => {
+    const boards = [perSlot.backlog.a];
+    setup(at(perSlot.backlog.a), B, boards);
+    const root = screen.getByTestId("team-picker");
+    expect(root).toHaveClass("min-w-0", "max-w-sm");
+    expect(root).not.toHaveClass("shrink-0");
+    expect(trigger()).toHaveClass("min-w-0", "max-w-40");
+    expect(trigger().querySelector(".truncate")).toHaveTextContent("Bravo");
+    const chip = screen.getByLabelText("This board belongs to Alpha");
+    expect(chip).toHaveClass("min-w-0", "max-w-32");
+    expect(chip.querySelector(".truncate")).toHaveTextContent("Alpha");
+    expect(screen.getByText("No board for Bravo; showing Alpha's board")).toHaveClass("min-w-0", "truncate");
+  });
+
+  it("the muted note truncates too", () => {
+    setup(`${BASE}/goals`);
+    expect(screen.getByText("Team filter not used on this page")).toHaveClass("min-w-0", "truncate");
+  });
+
   it("no muted note on a slot board", () => {
     setup(at(perSlot.sprint.a));
     expect(screen.queryByText("Team filter not used on this page")).toBeNull();

@@ -584,12 +584,23 @@ export function ProjectSettingsClient({
         <div className="flex items-start justify-between border-b px-4 py-3">
           <div>
             <h3 className="text-sm font-semibold">Default Boards</h3>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Which of this project&apos;s boards appear in the strip for everyone
-              by default. Turning one off hides the tab — the board and its items
-              are untouched, and anyone can bring it back from the strip&apos;s
-              overflow menu.
-            </p>
+            {teamLayoutOn ? (
+              // Team layout: these only seed More's hidden list; a board a
+              // tab opens still opens from that tab (USMCPO-58).
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                With Team layout on, this only sets which boards start hidden in
+                the More menu. A board that a Sprint, Backlog, Planning, Review
+                &amp; Retro or Dashboard tab opens still opens from that tab,
+                and anyone can show a hidden board again from More.
+              </p>
+            ) : (
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Which of this project&apos;s boards appear in the strip for everyone
+                by default. Turning one off hides the tab — the board and its items
+                are untouched, and anyone can bring it back from the strip&apos;s
+                overflow menu.
+              </p>
+            )}
           </div>
           {savingBoards ? (
             <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />

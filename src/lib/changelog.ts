@@ -49,13 +49,35 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.582.0",
-    date: "2026-12-16",
+    version: "2.584.0",
+    date: "2026-12-17",
     title: "Cosmo drafts larger plans",
     highlights: [
       {
         kind: "improvement",
         text: "Cosmo now drafts larger plans for review instead of creating many items one by one.",
+      },
+    ],
+  },
+  {
+    version: "2.583.0",
+    date: "2026-12-17",
+    title: "Team layout: the Dashboard by team",
+    highlights: [
+      {
+        kind: "feature",
+        text: "In Team layout projects, the Dashboard can show each team side by side, and labels the panels that show the whole project or all teams.",
+      },
+    ],
+  },
+  {
+    version: "2.582.0",
+    date: "2026-12-16",
+    title: "Team layout: the board views follow the picked team",
+    highlights: [
+      {
+        kind: "feature",
+        text: "With Team layout on, Backlog, Sprint, Planning, Review & Retro and most Dashboard panels show the picked team's work (Commitment and scope change, Carryover and predictability, the sprint history and the Program Increment views still show the whole project), the sprint picker shows one Program Increment at a time, and Backlog hides done and cancelled items until you ask for them. New items from the Sprint and Backlog boards start in the picked team, a team picked just before a reload or page close is still saved, and long team names no longer push the tabs off the header.",
       },
     ],
   },

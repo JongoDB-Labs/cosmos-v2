@@ -183,3 +183,24 @@ describe("board New work item dialog, opened from a board right-click", () => {
 // while measuring nothing. The lock is base-ui's, keyed off the dialog being
 // open, so "the dialog is closed" above is the real precondition — and that IS
 // asserted. Left as a comment rather than a test that cannot fail correctly.
+
+// USMCPO-58 1b-ii — a board with Team layout passes the picked team; the
+// button hands it to the dialog, which opens on it.
+describe("board New work item dialog, team seed", () => {
+  it("opens on the team the board passes", async () => {
+    vi.mocked(jsonFetch).mockImplementation(((url: string) =>
+      Promise.resolve(
+        url.endsWith("/teams")
+          ? [
+              { id: "tA", name: "Alpha", members: [] },
+              { id: "tB", name: "Bravo", members: [] },
+            ]
+          : [],
+      )) as never);
+    const user = userEvent.setup();
+    render(<NewWorkItemButton {...BASE} boardId="b1" initialTeamId="tB" />);
+    await open(user);
+    const team = (await screen.findByRole("combobox", { name: "Team" })) as HTMLSelectElement;
+    await waitFor(() => expect(team.value).toBe("tB"));
+  });
+});

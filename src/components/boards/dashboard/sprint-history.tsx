@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { TrendingUp } from "lucide-react";
+import { ScopeTag } from "./delivery-panels";
 import {
   sprintTrend,
   piRollup,
@@ -65,16 +66,31 @@ function TrendBars<T extends { id: string; name: string }>({
   );
 }
 
-export function SprintTrendView({ intervals }: { intervals: TrendIntervalLike[] }) {
+export function SprintTrendView({
+  intervals,
+  scope,
+}: {
+  intervals: TrendIntervalLike[];
+  /** Team layout: one scope tag at the top. Unset: output as before. */
+  scope?: string;
+}) {
   const points = useMemo(() => sprintTrend(intervals), [intervals]);
 
   if (points.length === 0) {
-    return (
+    const empty = (
       <EmptyState
         icon={TrendingUp}
         title="No completed sprints yet"
         description="Velocity is recorded when a sprint is completed. Finish a sprint and it will appear here — sprints closed before velocity was recorded are left out rather than shown as zero."
       />
+    );
+    return scope ? (
+      <div>
+        <ScopeTag>{scope}</ScopeTag>
+        {empty}
+      </div>
+    ) : (
+      empty
     );
   }
 
@@ -84,6 +100,11 @@ export function SprintTrendView({ intervals }: { intervals: TrendIntervalLike[] 
 
   return (
     <div className="space-y-6">
+      {scope ? (
+        <div>
+          <ScopeTag>{scope}</ScopeTag>
+        </div>
+      ) : null}
       <dl className="grid gap-4 sm:grid-cols-3">
         <Figure label="Sprints completed" value={String(points.length)} />
         <Figure label="Average velocity" value={`${avg} pts`} />
@@ -123,8 +144,11 @@ export function SprintTrendView({ intervals }: { intervals: TrendIntervalLike[] 
 
 export function PiRollupView({
   intervals,
+  scope,
 }: {
   intervals: TrendIntervalLike[];
+  /** Team layout: a scope tag beside each PI heading. Unset: output as before. */
+  scope?: string;
 }) {
   // A Program Increment is an interval that CONTAINS sprints.
   const pis = useMemo(
@@ -133,12 +157,20 @@ export function PiRollupView({
   );
 
   if (pis.length === 0) {
-    return (
+    const empty = (
       <EmptyState
         icon={TrendingUp}
         title="No Program Increments yet"
         description="Nest sprints under a Program Increment and its totals will roll up here."
       />
+    );
+    return scope ? (
+      <div>
+        <ScopeTag>{scope}</ScopeTag>
+        {empty}
+      </div>
+    ) : (
+      empty
     );
   }
 
@@ -148,7 +180,14 @@ export function PiRollupView({
         const r = piRollup(pi, intervals);
         return (
           <section key={pi.id}>
-            <h3 className="mb-3 text-sm font-semibold">{pi.name}</h3>
+            {scope ? (
+              <div className="mb-3 flex items-center gap-2">
+                <h3 className="text-sm font-semibold">{pi.name}</h3>
+                <ScopeTag>{scope}</ScopeTag>
+              </div>
+            ) : (
+              <h3 className="mb-3 text-sm font-semibold">{pi.name}</h3>
+            )}
             <dl className="mb-4 grid gap-4 sm:grid-cols-4">
               <Figure label="Points delivered" value={String(r.velocity)} />
               <Figure

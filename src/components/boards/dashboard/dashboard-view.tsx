@@ -2,8 +2,9 @@
 
 import { useBoardQuery } from "@/components/boards/shared/use-board-query";
 import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { useTeamStep, passesTeamStep } from "@/components/boards/shared/team-step";
 import { LoadError } from "@/components/ui/load-error";
 import { loadErrorMessage } from "@/lib/query/load-state";
 import { useLoadState } from "@/hooks/use-load-state";
@@ -48,6 +49,9 @@ import { cn } from "@/lib/utils";
 import { assigneeLabel, workloadBuckets } from "./workload";
 import { WidgetGrid } from "./widget-grid";
 import { FitWidth } from "./fit-width";
+import { TeamPanels } from "./team-panels";
+import { sharedMax, splitByTeam, teamPanels } from "./team-split";
+import { defaultCeremonyInterval } from "@/lib/intervals/ceremony-intervals";
 import {
   activeBurndown,
   categoryMapOf,
@@ -59,6 +63,7 @@ import {
   slippageStatuses,
   slippedItems,
   statusSeries,
+  type OverviewRows,
 } from "./dashboard-derive";
 import {
   readBuilderWidgets,
@@ -82,7 +87,20 @@ const NO_STATUSES: StatusColumn[] = [];
  * the click; slippage holds none and reads the board's live ones, so the list
  * and the card it was opened from always show the same number.
  */
-type Drill = { kind: "rows"; title: string; rows: WorkItem[] } | { kind: "slippage" };
+type Drill =
+  | { kind: "rows"; title: string; rows: WorkItem[] }
+  | { kind: "slippage" }
+  // By team (USMCPO-58 1c): which panel and which count, never rows, so the
+  // open list always shows the panel's current rows.
+  | { kind: "split"; key: string; list: keyof OverviewRows };
+
+/** A split drill's title per count: the same words as Combined's drills. */
+const SPLIT_LIST_LABEL: Record<keyof OverviewRows, string> = {
+  all: "All items",
+  completed: "Completed",
+  inProgress: "In Progress",
+  overdue: SLIPPAGE_LABEL,
+};
 
 interface DashboardViewProps {
   orgId: string;
@@ -136,6 +154,22 @@ const DEFAULT_LAYOUTS = {
   ],
 };
 
+/** The three widgets By team replaces with its per-team panels. */
+const SPLIT_WIDGETS = new Set(["metrics", "workload", "burndown"]);
+
+/**
+ * The desktop grid in By team (USMCPO-58 1c): the five widgets that are not
+ * split, with no hole. A separate constant (and a grid remount per mode)
+ * rather than trusting react-grid-layout to restore Combined's cells.
+ */
+export const BY_TEAM_LAYOUT_LG = [
+  { i: "status", x: 0, y: 0, w: 4, h: 7 },
+  { i: "priority", x: 4, y: 0, w: 4, h: 7 },
+  { i: "worktype", x: 8, y: 0, w: 4, h: 7 },
+  { i: "activity", x: 0, y: 7, w: 6, h: 7 },
+  { i: "impediments", x: 6, y: 7, w: 6, h: 7 },
+];
+
 export function DashboardView({ orgId, projectId, projectKey, boardId }: DashboardViewProps) {
   const basePath = `/api/v1/orgs/${orgId}/projects/${projectId}`;
 
@@ -151,6 +185,16 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // destination. Sprint is the default because that is the cadence a team
   // actually runs on; the increment view is the one you go looking for.
   const [timeScope, setTimeScope] = useState<"sprint" | "pi">("sprint");
+  // Combined / By team (USMCPO-58 1c). Stored with its board: a same-type
+  // board can change without a remount, and the new board starts Combined.
+  // Not remembered across reloads, like the two toggles above.
+  const [storedTeamView, setTeamView] = useState<{ boardId: string; view: "combined" | "byTeam" }>({
+    boardId,
+    view: "combined",
+  });
+  if (storedTeamView.boardId !== boardId) setTeamView({ boardId, view: "combined" });
+  const teamView = storedTeamView.boardId === boardId ? storedTeamView.view : "combined";
+  const captionId = useId();
 
   // Sprint Health was the only board family with no filtering at all — every
   // number on it described the whole project, so a lead could not ask "how is MY
@@ -325,14 +369,27 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // it worked and do nothing.
   const teams: TeamLike[] = useMemo(() => teamsQ.data ?? [], [teamsQ.data]);
   const teamsByUserId = useMemo(() => teamsByUser(teams), [teams]);
-  const filteredItems = useMemo(() => {
+  // Team layout (USMCPO-58 1b-ii): on a DASHBOARD board with the switch on, the
+  // header's team replaces the FilterBar's team. Inactive → a pass-through.
+  // PORTFOLIO and PROGRAM boards are never active.
+  const teamStep = useTeamStep(filters, setFilters);
+  const { eff } = teamStep;
+  const barFilters = teamStep.barFilters;
+  // Every filter except the team step (1c builds its Combined/By team views on
+  // this list).
+  const preTeamItems = useMemo(() => {
     const now = new Date();
     return items.filter((i) =>
       boardQuery.enabled
         ? boardQuery.keep(i)
-        : matchesFilters(i, filters, [], teamsByUserId, now, { intervalChildren }),
+        : matchesFilters(i, barFilters, [], teamsByUserId, now, { intervalChildren }),
     );
-  }, [items, filters, boardQuery, intervalChildren, teamsByUserId]);
+  }, [items, barFilters, boardQuery, intervalChildren, teamsByUserId]);
+  // What every widget, saved widget and drill-down reads.
+  const filteredItems = useMemo(
+    () => (eff.active ? preTeamItems.filter((i) => passesTeamStep(eff, i, teamsByUserId)) : preTeamItems),
+    [preTeamItems, eff, teamsByUserId],
+  );
 
   // Every number below comes from `dashboard-derive.ts`, which the saved
   // widgets' bag is built from too — one derivation, so a stock panel and a
@@ -370,6 +427,16 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // `work-items` cache entry this board's numbers are computed from.
   const [drill, setDrill] = useState<Drill | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
+  // An open drill-down captured its rows from the old team's list, so a change
+  // of the effective team closes it (rows and slippage). A By team drill reads
+  // its rows from the panels, which ignore the header, so it stays (1c).
+  const effTeamKey = eff.active ? (eff.teamId ?? "__all__") : "__off__";
+  const lastEffTeamKey = useRef(effTeamKey);
+  useEffect(() => {
+    if (lastEffTeamKey.current === effTeamKey) return;
+    lastEffTeamKey.current = effTeamKey;
+    setDrill((d) => (d?.kind === "split" ? d : null));
+  }, [effTeamKey]);
   const openDrill = (title: string, filter: (i: WorkItem) => boolean) =>
     setDrill({ kind: "rows", title, rows: filteredItems.filter(filter) });
   const catOf = (i: WorkItem) => columnCategoryMap.get(i.columnKey) ?? "TODO";
@@ -394,6 +461,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const deliveryItems = useMemo(
     () => toDeliveryItems(filteredItems, columns),
     [filteredItems, columns],
+  );
+  // Scope change and carry-over read the list before the team step (parent
+  // plan: "a second deliveryItems before the team step"); 1c labels them.
+  const preTeamDeliveryItems = useMemo(
+    () => (eff.active ? toDeliveryItems(preTeamItems, columns) : deliveryItems),
+    [eff.active, preTeamItems, columns, deliveryItems],
   );
 
   // ── The widget layout this board has saved, if any ─────────────────────────
@@ -455,6 +528,49 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     });
   }, [activeWidgets, filteredItems, columns, statuses, members, intervals, projectKey]);
 
+  // ── By team (USMCPO-58 1c) ──────────────────────────────────────────────────
+  //
+  // Shown only on an unlocked Dashboard board with the team step on, once the
+  // teams list has loaded (and not failed a refresh) with at least one team.
+  // `board.teamId` is DV's own read, so a board that gets a team while open
+  // stops splitting at its next refetch.
+  const boardLocked = eff.active && (eff.locked || Boolean(board?.teamId));
+  const teamsReady = teamsQ.isSuccess;
+  const canSplit = eff.active && !boardLocked && teamsReady && teams.length > 0;
+  const splitWanted = canSplit && teamView === "byTeam" && healthView === "current";
+  // Picked once per pass: the interval Combined's burn-down uses.
+  const activeInterval = useMemo(() => defaultCeremonyInterval(intervals), [intervals]);
+  // The list before the team step: the split ignores the header's team.
+  const split = useMemo(
+    () => (splitWanted ? splitByTeam(preTeamItems, teams, teamsByUserId) : null),
+    [splitWanted, preTeamItems, teams, teamsByUserId],
+  );
+  const pass = useMemo(() => {
+    const now = new Date();
+    const panels =
+      split && !split.unknownTeam
+        ? teamPanels(split.buckets, {
+            categories: columnCategoryMap,
+            lookup: slippageLookup,
+            active: activeInterval,
+            memberMap,
+            now,
+          })
+        : [];
+    return { now, panels };
+  }, [split, columnCategoryMap, slippageLookup, activeInterval, memberMap]);
+  const panels = pass.panels;
+  const byTeam = splitWanted && split !== null && !split.unknownTeam;
+  const onDrill = useCallback(
+    (key: string, list: keyof OverviewRows) => setDrill({ kind: "split", key, list }),
+    [],
+  );
+  // A split drill never outlives its panel: gone when the split is (a board
+  // change resets the view first), when its bucket is, or on a fatal error.
+  const splitBucket =
+    drill?.kind === "split" ? panels.find((p) => p.key === drill.key) : undefined;
+  if (drill?.kind === "split" && (!byTeam || !splitBucket || load.fatal)) setDrill(null);
+
   // Wait for the personal layout too, or a person with one would watch the
   // shared layout paint and then be swapped out from under them.
   if (loading || myLayoutQ.isLoading) return <DashboardSkeleton />;
@@ -466,6 +582,19 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         title="Failed to load board"
         description={loadErrorMessage(load.fatalError)}
         onRetry={load.retry}
+      />
+    );
+  }
+
+  // A picked team needs the roster: its work includes its members' items that
+  // name no team. Without it those rows would silently drop out.
+  if (eff.active && eff.teamId && !teamsQ.data) {
+    if (!teamsQ.isError) return <DashboardSkeleton />;
+    return (
+      <LoadError
+        title="Failed to load teams"
+        description={loadErrorMessage(teamsQ.error)}
+        onRetry={() => void teamsQ.refetch()}
       />
     );
   }
@@ -583,8 +712,22 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     },
   ];
 
-  const drillRows = drill?.kind === "slippage" ? slipped : (drill?.rows ?? []);
-  const drillTitle = drill?.kind === "slippage" ? SLIPPAGE_LABEL : drill?.title;
+  const drillRows =
+    drill?.kind === "slippage"
+      ? slipped
+      : drill?.kind === "split"
+        ? (splitBucket?.rows[drill.list] ?? [])
+        : (drill?.rows ?? []);
+  const drillTitle =
+    drill?.kind === "slippage"
+      ? SLIPPAGE_LABEL
+      : drill?.kind === "split"
+        ? `${splitBucket?.name ?? ""}: ${SPLIT_LIST_LABEL[drill.list]}`
+        : drill?.title;
+  // Combined's slippage list and a panel's Schedule Slippage list are grouped
+  // by status, the same way.
+  const drillGrouped =
+    drill?.kind === "slippage" || (drill?.kind === "split" && drill.list === "overdue");
   const drillRow = (i: WorkItem, status: string) => (
     <DrillRow
       key={i.id}
@@ -611,6 +754,24 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     { key: "pi" as const, label: "By increment" },
   ];
 
+  const TEAM_VIEWS = [
+    { key: "combined" as const, label: "Combined" },
+    { key: "byTeam" as const, label: "By team" },
+  ];
+
+  // By team replaces the three split widgets with the panels above the grid.
+  const shownDefs = byTeam ? widgetDefs.filter((w) => !SPLIT_WIDGETS.has(w.key)) : widgetDefs;
+  const effTeamName =
+    eff.active && eff.teamId ? teams.find((t) => t.id === eff.teamId)?.name : undefined;
+  const caption = !eff.active || eff.teamId === null
+    ? "Item charts below show all teams."
+    : effTeamName
+      ? `Item charts below show ${effTeamName} only.`
+      : "Item charts below show the team picked in the header only.";
+  // Team layout: the panels that never follow the header's team say so.
+  const wholeProject = eff.active ? "Whole project" : undefined;
+  const allTeams = eff.active ? "All teams" : undefined;
+
   return (
     <>
       <div
@@ -635,6 +796,38 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
           </button>
         ))}
       </div>
+
+      {/* Combined / By team (USMCPO-58 1c). A sibling of the tablist, which
+          may hold only tabs. Not rendered at all when it does not apply, so
+          switch-off projects get the same DOM as before. */}
+      {canSplit && healthView === "current" ? (
+        <div
+          role="group"
+          aria-label="Team view"
+          className="flex flex-wrap items-center gap-0.5 border-b border-[var(--border)] px-4 py-2"
+        >
+          {TEAM_VIEWS.map((v) => (
+            <button
+              key={v.key}
+              type="button"
+              aria-pressed={teamView === v.key}
+              onClick={() => setTeamView({ boardId, view: v.key })}
+              className={cn(
+                "rounded-[calc(var(--radius)-3px)] px-3 py-1 text-xs font-medium transition-colors",
+                teamView === v.key
+                  ? "bg-[var(--primary)] text-[var(--primary-foreground,#fff)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text)]",
+              )}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
+      ) : eff.active && !boardLocked && healthView === "current" && teamView === "byTeam" && teamsQ.isError ? (
+        <p role="status" className="border-b border-[var(--border)] px-4 py-2 text-xs text-[var(--text-muted)]">
+          Team list could not be refreshed; showing Combined.
+        </p>
+      ) : null}
 
       {/* Says so when the grid below is this viewer's own arrangement, not the
           one everyone else sees — otherwise two people looking at "the same"
@@ -664,11 +857,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         <BoardQueryBar orgId={orgId} q={boardQuery} />
       ) : (
         <FilterBar
-          filters={filters}
-          onFilterChange={setFilters}
+          filters={barFilters}
+          onFilterChange={teamStep.onBarChange}
           members={members}
           intervals={intervals}
           teams={teams}
+          hideTeamControl={teamStep.hideTeamControl}
           orgId={orgId}
           boardColumns={columns.map((c) => ({ key: c.key, name: c.name }))}
         />
@@ -712,20 +906,22 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
                     <ThroughputPanel items={deliveryItems} intervals={intervals} />
                     <CycleTimePanel items={deliveryItems} />
                     <ScopeChangePanel
-                      items={deliveryItems}
+                      scope={allTeams}
+                      items={preTeamDeliveryItems}
                       intervals={intervals}
                       changes={changesQ.data?.changes ?? []}
                       truncated={changesQ.data?.truncated}
                       loading={changesQ.isLoading}
                     />
                     <CarryoverPanel
-                      items={deliveryItems}
+                      scope={allTeams}
+                      items={preTeamDeliveryItems}
                       intervals={intervals}
                       changes={changesQ.data?.changes ?? []}
                       loading={changesQ.isLoading}
                     />
                   </div>
-                  <SprintTrendView intervals={intervals} />
+                  <SprintTrendView intervals={intervals} scope={wholeProject} />
                 </div>
               ) : (
                 /* Increment scope deliberately does NOT re-render the sprint
@@ -733,8 +929,9 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
                    its own, so a throughput bar for one reads zero and a cycle
                    time over one is empty — the panels would render, and lie. */
                 <div className="space-y-4">
-                  <PiRollupView intervals={intervals} />
+                  <PiRollupView intervals={intervals} scope={wholeProject} />
                   <PiObjectivesPanel
+                    scope={wholeProject}
                     intervals={intervals}
                     objectives={objectivesQ.data ?? []}
                     loading={objectivesQ.isLoading}
@@ -744,7 +941,32 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             </div>
           )}
         </div>
-      ) : activeWidgets.length > 0 ? (
+      ) : (
+      <>
+      {/* By team (USMCPO-58 1c): the panels and the caption render once at
+          every width, above both the mobile stack and the desktop grid. */}
+      {splitWanted && split?.unknownTeam ? (
+        <p role="status" className="px-4 pt-3 text-sm text-[var(--text-muted)]">
+          Some items name a team this page has not loaded. Reload the page to see By team.
+        </p>
+      ) : null}
+      {byTeam ? (
+        <div className="p-3 md:p-4">
+          <TeamPanels
+            panels={panels}
+            max={sharedMax(panels)}
+            onDrill={onDrill}
+            active={activeInterval}
+            categories={columnCategoryMap}
+            now={pass.now}
+            skipTo={captionId}
+          />
+          <p id={captionId} tabIndex={-1} className="mt-4 text-xs text-[var(--text-muted)]">
+            {caption}
+          </p>
+        </div>
+      ) : null}
+      {activeWidgets.length > 0 ? (
         /* A board someone laid out in the builder shows THAT, not the stock
            panels. Only the Current-sprint BODY is replaced: the view tablist
            above and the filter band stay, so Burndown and Across-time remain
@@ -762,7 +984,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
           so at <md we render a read-only stack via CSS — no hydration flash. */}
       <div className="md:hidden flex-1 overflow-auto p-3">
         <div className="space-y-3">
-          {widgetDefs.map((w) => (
+          {shownDefs.map((w) => (
             <div
               key={w.key}
               className="rounded-lg border bg-background p-4"
@@ -781,12 +1003,14 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         <FitWidth>
           {(width) => (
             <GridLayout
-              layout={DEFAULT_LAYOUTS.lg}
+              // A remount per mode, so each starts from its own layout.
+              key={byTeam ? "by-team" : "combined"}
+              layout={byTeam ? BY_TEAM_LAYOUT_LG : DEFAULT_LAYOUTS.lg}
               gridConfig={{ cols: 12, rowHeight: 30, margin: [12, 12] as [number, number] }}
               width={width}
               compactor={verticalCompactor}
             >
-              {widgetDefs.map((w) => (
+              {shownDefs.map((w) => (
                 <div
                   key={w.key}
                   className="rounded-lg border bg-background p-4 flex flex-col"
@@ -813,6 +1037,8 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       </div>
       </>
       )}
+      </>
+      )}
 
       {/* Drill-down: the tickets behind a clicked metric / chart segment. */}
       <Dialog open={drill !== null} onOpenChange={(o) => !o && setDrill(null)}>
@@ -826,13 +1052,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             className={cn(
               "max-h-96 divide-y overflow-y-auto rounded-md border",
               // Keeps a row reached by keyboard clear of the sticky heading.
-              drill?.kind === "slippage" && "scroll-pt-8",
+              drillGrouped && "scroll-pt-8",
             )}
           >
             {drill && drillRows.length === 0 ? (
               <p className="p-6 text-center text-sm text-muted-foreground">No matching items.</p>
-            ) : drill?.kind === "slippage" ? (
-              groupSlipped(slipped, slippageLookup).map((g) => (
+            ) : drillGrouped ? (
+              groupSlipped(drillRows, slippageLookup).map((g) => (
                 <section key={g.key ?? "other:"} className="divide-y">
                   <h3 className="sticky top-0 bg-muted px-3 py-1.5 text-xs font-medium">
                     {g.name} · {g.rows.length}

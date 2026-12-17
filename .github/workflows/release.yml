@@ -391,15 +391,53 @@ jobs:
       # COSIGN_KEY is configured (an in-boundary KMS/HSM ref: awskms://…,
       # gcpkms://…) so gov verifiers can trust the KMS cert without public Rekor.
       # Both attestations attach to the SAME digest. No product/signing_mode gate.
+      #
+      # Postgres and proxy are signed only when the check below finds no valid
+      # signature, or cannot finish (then one extra signature is harmless).
+      # They come out byte-identical release after release, and a signature
+      # belongs to the digest, so signing every time only made the list longer.
+      # At about 850 on the postgres digest, `cosign verify` (which downloads all
+      # of them, and stops after three minutes) failed 17 of 26 releases at the
+      # gate below. App and migrate are new in every release: always signed.
+      # So a postgres or proxy signature names the release that first signed that
+      # digest: verify it by repository, not by release tag.
+      #
+      # cosign stays alone in the `if`, so the result does not hang on `pipefail`:
+      # without it, a pipe into `tail` there would make an unsigned image count as
+      # signed.
       - name: cosign sign (keyless — always)
         env:
           COSIGN_EXPERIMENTAL: "1"
+          REPO: ${{ github.repository }}
+          RUNTIME_DIGEST: ${{ steps.manifest.outputs.runtime_digest }}
+          MIGRATE_DIGEST: ${{ steps.manifest.outputs.migrate_digest }}
+          POSTGRES_DIGEST: ${{ steps.manifest.outputs.postgres_digest }}
+          PROXY_DIGEST: ${{ steps.manifest.outputs.proxy_digest }}
         run: |
-          cosign sign --yes "${{ env.IMAGE }}@${{ steps.manifest.outputs.runtime_digest }}"
-          cosign sign --yes "${{ env.MIGRATE_IMAGE }}@${{ steps.manifest.outputs.migrate_digest }}"
-          cosign sign --yes "${{ env.POSTGRES_IMAGE }}@${{ steps.manifest.outputs.postgres_digest }}"
-          cosign sign --yes "${{ env.PROXY_IMAGE }}@${{ steps.manifest.outputs.proxy_digest }}"
+          set -euo pipefail
+          # The same identity and issuer as the gate below.
+          id_regexp="^https://github.com/${REPO}/"
+          issuer="https://token.actions.githubusercontent.com"
+          sign_if_new() {
+            ref="$1"
+            start="$SECONDS"
+            if err="$(cosign verify --certificate-identity-regexp "$id_regexp" \
+                 --certificate-oidc-issuer "$issuer" "$ref" 2>&1 >/dev/null)"; then
+              echo "already signed: $ref ($((SECONDS - start))s)"
+              return 0
+            fi
+            echo "could not verify a signature: $ref ($((SECONDS - start))s) — signing. cosign said:"
+            printf '%s\n' "$err" | tail -n 20
+            cosign sign --yes "$ref"
+          }
+          cosign sign --yes "$IMAGE@$RUNTIME_DIGEST"
+          cosign sign --yes "$MIGRATE_IMAGE@$MIGRATE_DIGEST"
+          sign_if_new "$POSTGRES_IMAGE@$POSTGRES_DIGEST"
+          sign_if_new "$PROXY_IMAGE@$PROXY_DIGEST"
 
+      # Off today (no COSIGN_KEY). Before switching it on, give postgres and proxy
+      # the same "only when not signed yet" rule, checked with THIS key: the
+      # keyless check above says nothing about a KMS signature.
       - name: cosign sign (KMS — when COSIGN_KEY configured)
         if: ${{ env.HAS_KMS == 'true' }}
         env:
@@ -425,6 +463,8 @@ jobs:
       # 2.102.0 unverifiable: `cosign sign` reported success but no .sig landed in
       # GHCR), re-sign and re-check; FAIL the release if an image cannot be made
       # verifiable. This makes a "green-but-unsigned" release impossible.
+      # A failed check prints cosign's own error and how long it took: about 180s
+      # means cosign ran out of time, whatever the error says.
       - name: Verify signatures landed (gate)
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -437,12 +477,14 @@ jobs:
             img="$1"
             digest="$(docker buildx imagetools inspect "$img:$VERSION" --format '{{.Manifest.Digest}}')"
             for attempt in 1 2 3; do
-              if cosign verify --certificate-identity-regexp "$id_regexp" \
-                   --certificate-oidc-issuer "$issuer" "$img@$digest" >/dev/null 2>&1; then
+              start="$SECONDS"
+              if err="$(cosign verify --certificate-identity-regexp "$id_regexp" \
+                   --certificate-oidc-issuer "$issuer" "$img@$digest" 2>&1 >/dev/null)"; then
                 echo "verified: $img@$digest"
                 return 0
               fi
-              echo "::warning::no verifiable signature for $img@$digest (attempt $attempt) — re-signing"
+              echo "::warning::no verifiable signature for $img@$digest (attempt $attempt, $((SECONDS - start))s) — re-signing"
+              printf '%s\n' "$err" | tail -n 20
               cosign sign --yes "$img@$digest" || true
               sleep "$((attempt * 5))"
             done

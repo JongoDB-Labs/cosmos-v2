@@ -51,6 +51,7 @@ export function NewWorkItemButton({
   label = "New work item",
   variant = "outline",
   initialLabels,
+  initialTeamId,
   ref,
 }: {
   orgId: string;
@@ -63,6 +64,9 @@ export function NewWorkItemButton({
   /** Labels applied to the new work item by default — the RAID log seeds its
    *  category so a new entry doesn't land in "Unclassified" (COSMOS-80). */
   initialLabels?: string[];
+  /** The team a new item starts in (editable). Team layout passes the picked
+   *  team so a new item stays in the narrowed view (USMCPO-58 1b-ii). */
+  initialTeamId?: string;
   ref?: Ref<NewWorkItemHandle>;
 }) {
   const [open, setOpen] = useState(false);
@@ -156,6 +160,7 @@ export function NewWorkItemButton({
         prefilledProjectId={projectId}
         boardId={boardId}
         initialLabels={initialLabels}
+        initialTeamId={initialTeamId}
         initialColumnKey={seed.columnKey}
         initialStartDate={seed.date}
         initialDueDate={seed.date}

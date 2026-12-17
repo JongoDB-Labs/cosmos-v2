@@ -1,4 +1,6 @@
 import { test, expect } from "./fixtures/auth";
+import { setQueryLanguage, resetQueryLanguage } from "./fixtures/work-items-query";
+import { runAxe, blocking } from "./fixtures/axe";
 import type { Browser, Locator, Page } from "@playwright/test";
 
 /**
@@ -15,6 +17,18 @@ import type { Browser, Locator, Page } from "@playwright/test";
  * Carol (no default) lands on the Sprint slot's board; Alice creates the
  * Dashboard board from its empty slot; Alice turns it off and Bob's old strip,
  * hidden tab and landing page are back exactly.
+ *
+ * 1b-ii adds: a sprint in a PI with items of team A, of nobody's team but
+ * assigned to Alice (on A only), of team B, done, and in a custom CANCELLED
+ * status. Backlog and Sprint narrow to the picked team, `?team=` adds no
+ * second filter, the locked Review board keeps its team, and done/cancelled
+ * are hidden on Backlog; run with the query language off and then on. Also
+ * §16 fix 6: a team picked just before leaving the page is still saved.
+ *
+ * 1c adds its own describe block and project (the 1b seed has no Dashboard
+ * board and turns the switch on in the UI): Combined / By team on a shared
+ * Dashboard board, the desktop grid round trip, keyboard drill-down, and the
+ * scope tags on Across time, with axe on each.
  *
  * Serial: each step builds on the last. Mutating; runs in the CI e2e job.
  */
@@ -52,6 +66,13 @@ let carol: Page;
 const ids: Record<string, string> = {};
 const slugs: Record<string, string> = {};
 let oldStrip: string[] = [];
+const TITLES = {
+  alpha: `TLii ${STAMP} Alpha item`,
+  alice: `TLii ${STAMP} Alice item`,
+  bravo: `TLii ${STAMP} Bravo item`,
+  done: `TLii ${STAMP} done item`,
+  obe: `TLii ${STAMP} OBE item`,
+};
 let oldLanding = "";
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Project tabs" });
@@ -71,9 +92,26 @@ async function flipTeamLayout(toggle: Locator, on: boolean) {
   }).toPass({ timeout: 30_000 });
 }
 const teamPicker = (page: Page) => page.getByRole("combobox", { name: "Team" });
+/**
+ * Pick a team in the header. Like `flipTeamLayout`: under a slow `next dev` a
+ * click can land before React hydrates the picker and is dropped (seen on CI:
+ * the option never appears). Click again only while the list is still closed.
+ */
 async function pickTeam(page: Page, name: string) {
-  await teamPicker(page).click();
-  await page.getByRole("option", { name, exact: true }).click();
+  const option = page.getByRole("option", { name, exact: true });
+  await expect(async () => {
+    if ((await teamPicker(page).getAttribute("aria-expanded")) !== "true") await teamPicker(page).click();
+    await expect(option).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await option.click();
+}
+/**
+ * On a Sprint board, wait for its own URL write: it adds the auto-picked sprint
+ * as `?interval=`, debounced. One still pending when a team is picked or a tab
+ * clicked replaces that move with the old board (seen on CI).
+ */
+async function sprintBoardSettled(page: Page, slug: string) {
+  await page.waitForURL(new RegExp(`${BASE}/boards/${slug}\\?interval=`), { timeout: 30_000 });
 }
 async function openMore(page: Page) {
   await nav(page).getByRole("button", { name: /^More/ }).click();
@@ -142,6 +180,36 @@ test.beforeAll(async ({ browser, baseURL }) => {
     if (team) await api(alice, "PUT", `${P}/boards/${b.id}`, { teamId: ids[team] });
   }
   await api(alice, "PUT", P, { settings: { defaultTab: `board:${ids.kanbanC}` } });
+
+  // 1b-ii seeds. Alice joins A only, so an item assigned to her (with no team
+  // of its own) is A's work and not B's.
+  const aliceUser = members.find((m) => m.user.email === "alice@test.local")! as unknown as { id: string; user: { id: string } };
+  let alicePm = (await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`)).find((m) => m.email === "alice@test.local")?.id;
+  if (!alicePm) {
+    await api(alice, "PUT", `${P}/members`, { orgMemberId: aliceUser.id, role: "MANAGER" });
+    alicePm = (await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`)).find((m) => m.email === "alice@test.local")!.id;
+  }
+  await api(alice, "POST", `${P}/teams/${ids.A}`, { projectMemberId: alicePm });
+  const day = 24 * 3600 * 1000;
+  const pi = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+    name: `PI ${STAMP}`, intervalKind: "PROGRAM_INCREMENT",
+    startDate: new Date(Date.now() - 30 * day).toISOString(), endDate: new Date(Date.now() + 60 * day).toISOString(),
+  });
+  const sprint = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+    name: `Sprint ${STAMP}`, intervalKind: "SPRINT", parentId: pi.id,
+    startDate: new Date(Date.now() - 3 * day).toISOString(), endDate: new Date(Date.now() + 10 * day).toISOString(),
+  });
+  await api(alice, "POST", `${P}/statuses`, { key: "obe", name: "OBE", category: "CANCELLED" });
+  const items: [string, Record<string, unknown>][] = [
+    [TITLES.alpha, { teamId: ids.A }],
+    [TITLES.alice, { assigneeId: aliceUser.user.id }],
+    [TITLES.bravo, { teamId: ids.B }],
+    [TITLES.done, { teamId: ids.A, columnKey: "done" }],
+    [TITLES.obe, { teamId: ids.A, columnKey: "obe" }],
+  ];
+  for (const [title, extra] of items) {
+    await api(alice, "POST", `${P}/work-items`, { title, columnKey: "todo", intervalId: sprint.id, ...extra });
+  }
 
   // Bob tailors his old strip: one tab moved, one board hidden, his own default.
   await api(bob, "PUT", `${P}/tab-prefs`, {
@@ -235,17 +303,21 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await pickTeam(bob, "Charlie");
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintShared}`);
   await sprintTab.click();
-  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintShared}`, { timeout: 30_000 });
+  await sprintBoardSettled(bob, slugs.sprintShared);
   await expect(bob.getByText(/No board for|No shared board/)).toHaveCount(0);
 
   // A from the Sprint page: the page moves to A's board.
   await pickTeam(bob, "Alpha");
-  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintA}`, { timeout: 30_000 });
+  await sprintBoardSettled(bob, slugs.sprintA);
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintA}`);
 
-  // B on the Sprint page: the page moves to B's board.
+  // B on the Sprint page: the page moves to B's board. Bravo's save is awaited
+  // before the reload below (§16 fix 6: the reload test checks the saved value).
+  const bravoSaved = bob.waitForResponse(
+    (r) => r.url().endsWith("/tab-prefs") && r.request().method() === "PUT" && (r.request().postData() ?? "").includes(ids.B),
+  );
   await pickTeam(bob, "Bravo");
-  await bob.waitForURL(`**${BASE}/boards/${slugs.sprintB}`, { timeout: 30_000 });
+  await sprintBoardSettled(bob, slugs.sprintB);
   await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible();
 
   // Backlog with B: only A's board exists, so it shows with the fallback note.
@@ -254,6 +326,7 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await expect(bob.getByText("No board for Bravo; showing Alpha's board")).toBeVisible({ timeout: 30_000 });
 
   // The choice is saved: a reload keeps B.
+  expect((await bravoSaved).ok()).toBe(true);
   await bob.reload({ waitUntil: "domcontentloaded" });
   await expect(teamPicker(bob)).toContainText("Bravo", { timeout: 30_000 });
 });
@@ -310,6 +383,117 @@ test("Alice: Create on the empty Dashboard slot lands on the new board and the t
   await expect(dashTab).toHaveAttribute("href", boardPath, { timeout: 30_000 });
 });
 
+// §16 fix 6: a team picked just before leaving the page is still saved. The
+// first save is held, so the last pick is still waiting in the queue when the
+// page leaves; the page-leave flush must carry it.
+test("Bob: two quick picks, then leaving the page, still saves the last one", async () => {
+  test.setTimeout(120_000);
+  const page = await bob.context().newPage();
+  let held = 0;
+  await page.route("**/tab-prefs", async (route) => {
+    if (route.request().method() === "PUT" && held++ === 0) await new Promise((r) => setTimeout(r, 2_000));
+    await route.continue().catch(() => {}); // the page may be gone by now
+  });
+  await page.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await expect(nav(page)).toBeVisible({ timeout: 30_000 });
+  await pickTeam(page, "Alpha");
+  await pickTeam(page, "Charlie");
+  await page.goto("about:blank"); // pagehide: the flush goes out
+  await page.close();
+  // The flush lands a moment later: open fresh pages until one shows it.
+  await expect(async () => {
+    const check = await bob.context().newPage();
+    try {
+      await check.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+      await expect(teamPicker(check)).toContainText("Charlie", { timeout: 10_000 });
+    } finally {
+      await check.close();
+    }
+  }).toPass({ timeout: 60_000 });
+});
+
+/** 1b-ii: Backlog, Sprint and Review narrow to the picked team. */
+async function teamViewsJourney(cql: boolean) {
+  await setQueryLanguage(alice.request, cql);
+  const filterSurface = (page: Page) =>
+    cql ? page.getByRole("group", { name: "How to filter" }) : page.getByRole("button", { name: /More filters|Fewer filters/ });
+
+  await bob.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await expect(nav(bob)).toBeVisible({ timeout: 30_000 });
+  await pickTeam(bob, "Alpha");
+
+  // Backlog (A's board): A's own and Alice's items; not B's; done and
+  // cancelled hidden until asked for.
+  await nav(bob).getByRole("link", { name: "Backlog", exact: true }).click();
+  await bob.waitForURL(`**${BASE}/boards/${slugs.backlogA}`, { timeout: 30_000 });
+  await expect(filterSurface(bob).first()).toBeVisible({ timeout: 30_000 });
+  // Exactly one filter surface: the other one must not render.
+  await expect(
+    cql ? bob.getByRole("button", { name: /More filters|Fewer filters/ }) : bob.getByRole("group", { name: "How to filter" }),
+  ).toHaveCount(0);
+  await expect(bob.getByText(TITLES.alpha, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(bob.getByText(TITLES.alice, { exact: true })).toBeVisible();
+  await expect(bob.getByText(TITLES.bravo, { exact: true })).toHaveCount(0);
+  await expect(bob.getByText(TITLES.done, { exact: true })).toHaveCount(0);
+  await expect(bob.getByText(TITLES.obe, { exact: true })).toHaveCount(0);
+  await bob.getByLabel("Show done and cancelled").check();
+  await expect(bob.getByText(TITLES.done, { exact: true })).toBeVisible();
+  await expect(bob.getByText(TITLES.obe, { exact: true })).toBeVisible();
+
+  // Sprint (A's board), and a URL that also names team B: still one filter.
+  for (const url of [`${BASE}/boards/${slugs.sprintA}`, `${BASE}/boards/${slugs.sprintA}?team=${ids.B}`]) {
+    await bob.goto(url, { waitUntil: "domcontentloaded" });
+    await expect(filterSurface(bob).first()).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText(TITLES.alpha, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText(TITLES.alice, { exact: true })).toBeVisible();
+    await expect(bob.getByText(TITLES.bravo, { exact: true })).toHaveCount(0);
+  }
+
+  // The Review board belongs to B: it keeps its team, and offers no team select.
+  await bob.goto(`${BASE}/boards/${slugs.reviewB}`, { waitUntil: "domcontentloaded" });
+  await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible({ timeout: 30_000 });
+  await expect(bob.locator("#ceremony-team")).toHaveCount(0);
+}
+
+test("Bob: the board views follow the picked team (query language off)", async () => {
+  test.setTimeout(180_000);
+  await teamViewsJourney(false);
+});
+
+test("Bob: the board views follow the picked team (query language on)", async ({ browser }) => {
+  test.setTimeout(180_000);
+  try {
+    await teamViewsJourney(true);
+  } finally {
+    await resetQueryLanguage(browser);
+  }
+});
+
+// #1511 review fix 1: the picker, lock chip and fallback note truncate, so a
+// long team name never pushes the tabs out of the header. toBeInViewport, not
+// toBeVisible: a tab scrolled out of the strip's overflow is still "visible".
+test("Alice: a long team name keeps the tabs in view", async () => {
+  test.setTimeout(120_000);
+  const P = `/api/v1/orgs/${ids.org}/projects/${ids.project}`;
+  const long = `Long ${"Team Name ".repeat(7)}End`; // 80 is the team-name limit
+  ids.long = (await api<{ id: string }>(alice, "POST", `${P}/teams`, { name: long })).id;
+  // A's Backlog board: the long team has no Backlog board, so the trigger, the
+  // lock chip (Alpha) and the fallback note all show at once.
+  await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+  await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
+  await pickTeam(alice, long);
+  await expect(alice.getByText(`No board for ${long}; showing Alpha's board`)).toBeVisible({ timeout: 30_000 });
+  // The picker is capped, so the tab strip keeps room for its tabs. (At the
+  // 1280px test width the strip scrolls even with short names, so Members is
+  // not the check: the first tab and the strip's own width are.)
+  await expect(nav(alice).getByRole("link", { name: "Backlog", exact: true })).toBeInViewport();
+  const picker = await alice.getByTestId("team-picker").boundingBox();
+  const strip = await nav(alice).boundingBox();
+  expect(picker!.width).toBeLessThanOrEqual(384);
+  expect(strip!.width).toBeGreaterThanOrEqual(150);
+  await pickTeam(alice, "All teams");
+});
+
 test("switch off: Bob's old strip, hidden tab and landing page are back exactly", async () => {
   test.setTimeout(120_000);
   await alice.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
@@ -324,4 +508,202 @@ test("switch off: Bob's old strip, hidden tab and landing page are back exactly"
   expect(now).toEqual(oldStrip);
   await expect(bob.getByText("Hidden (1)")).toBeVisible();
   await expect(nav(bob)).toHaveCount(0);
+});
+
+/**
+ * USMCPO-58 1c — Dashboard "Combined / By team" and the scope tags.
+ *
+ * Its own project, seeded like 1b's (teams A, B, C; Bob and Carol plain
+ * members on A and B; Alice on A), with Team layout switched on through the
+ * API, a shared DASHBOARD board and an ACTIVE sprint (created, then started
+ * through the API) holding an A item, a B item, a no-team item assigned to
+ * Alice, and a no-team item assigned to Bob (on A and B, so it counts in both). The viewer is Bob, at desktop width.
+ */
+test.describe("1c: Dashboard By team", () => {
+  const KEY_1C = `TD${STAMP}`;
+  const BASE_1C = `/${ORG}/projects/${KEY_1C}`;
+  let dashSlug = "";
+
+  async function seedDashboardProject() {
+    const orgs = await api<{ id: string; slug: string }[]>(alice, "GET", "/api/v1/orgs");
+    const orgId = orgs.find((o) => o.slug === ORG)!.id;
+    const project = await api<{ id: string }>(alice, "POST", `/api/v1/orgs/${orgId}/projects`, {
+      name: `Team dashboard ${STAMP}`,
+      key: KEY_1C,
+    });
+    const P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
+    const members = await api<{ id: string; user: { id: string; email: string } }[]>(alice, "GET", `/api/v1/orgs/${orgId}/members`);
+    const om = (email: string) => members.find((m) => m.user.email === email)!;
+    for (const email of ["bob@test.local", "carol@test.local"]) {
+      await api(alice, "PUT", `${P}/members`, { orgMemberId: om(email).id, role: "MEMBER" });
+    }
+    let pms = await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`);
+    if (!pms.some((m) => m.email === "alice@test.local")) {
+      await api(alice, "PUT", `${P}/members`, { orgMemberId: om("alice@test.local").id, role: "MANAGER" });
+      pms = await api<{ id: string; email?: string }[]>(alice, "GET", `${P}/members`);
+    }
+    const pm = (email: string) => pms.find((m) => m.email === email)!.id;
+    const team: Record<string, string> = {};
+    for (const [k, name] of [["A", "Alpha"], ["B", "Bravo"], ["C", "Charlie"]] as const) {
+      team[k] = (await api<{ id: string }>(alice, "POST", `${P}/teams`, { name })).id;
+    }
+    for (const t of ["A", "B"]) {
+      for (const email of ["bob@test.local", "carol@test.local"]) {
+        await api(alice, "POST", `${P}/teams/${team[t]}`, { projectMemberId: pm(email) });
+      }
+    }
+    await api(alice, "POST", `${P}/teams/${team.A}`, { projectMemberId: pm("alice@test.local") });
+    await api(alice, "PUT", P, { settings: { teamLayout: true } });
+
+    const dash = await api<{ id: string; slug: string }>(alice, "POST", `${P}/boards`, { name: "Team Dashboard", type: "DASHBOARD" });
+    dashSlug = dash.slug;
+    const day = 24 * 3600 * 1000;
+    // createInterval has no `status`: both are created PLANNED. Starting the
+    // sprint (PUT status ACTIVE) also starts its Program Increment.
+    const pi = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+      name: `PI ${STAMP}`, intervalKind: "PROGRAM_INCREMENT",
+      startDate: new Date(Date.now() - 30 * day).toISOString(), endDate: new Date(Date.now() + 60 * day).toISOString(),
+    });
+    const sprint = await api<{ id: string }>(alice, "POST", `${P}/intervals`, {
+      name: `Sprint ${STAMP}`, intervalKind: "SPRINT", parentId: pi.id,
+      startDate: new Date(Date.now() - 3 * day).toISOString(), endDate: new Date(Date.now() + 10 * day).toISOString(),
+    });
+    const started = await api<{ status: string }>(alice, "PUT", `${P}/intervals/${sprint.id}`, { status: "ACTIVE" });
+    if (started.status !== "ACTIVE") throw new Error(`sprint did not start: ${started.status}`);
+    const items: [string, Record<string, unknown>][] = [
+      [`TD ${STAMP} Alpha item`, { teamId: team.A }],
+      [`TD ${STAMP} Bravo item`, { teamId: team.B, columnKey: "done" }],
+      [`TD ${STAMP} Alice item`, { assigneeId: om("alice@test.local").user.id }],
+      [`TD ${STAMP} Bob item`, { assigneeId: om("bob@test.local").user.id }],
+    ];
+    for (const [title, extra] of items) {
+      await api(alice, "POST", `${P}/work-items`, { title, columnKey: "todo", intervalId: sprint.id, ...extra });
+    }
+  }
+
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    await seedDashboardProject();
+    // Scan the settled UI (as a11y.spec.ts does): with motion reduced, tab
+    // colour fades finish at once, so axe never reads a tab mid-fade.
+    await bob.emulateMedia({ reducedMotion: "reduce" });
+  });
+
+  const grid = (page: Page) => page.locator(".react-grid-layout").first();
+  /** Waits until the grid's width stops changing (FitWidth measures after paint). */
+  async function gridSettled(page: Page) {
+    let last = -1;
+    await expect(async () => {
+      const w = (await grid(page).boundingBox())?.width ?? 0;
+      const same = w > 0 && w === last;
+      last = w;
+      expect(same).toBe(true);
+    }).toPass({ timeout: 30_000, intervals: [250, 250, 500] });
+  }
+  /** Each grid cell's box relative to the grid, by its title. */
+  async function cellBoxes(page: Page): Promise<Record<string, { x: number; y: number; w: number; h: number }>> {
+    const g = (await grid(page).boundingBox())!;
+    const out: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    for (const cell of await grid(page).locator(".react-grid-item").all()) {
+      const title = (await cell.locator("h3").first().textContent())?.trim() ?? "";
+      const b = (await cell.boundingBox())!;
+      out[title] = { x: Math.round(b.x - g.x), y: Math.round(b.y - g.y), w: Math.round(b.width), h: Math.round(b.height) };
+    }
+    return out;
+  }
+  const COMBINED_CELLS = [
+    "Overview", "Status Distribution", "Priority Distribution", "Assignee Workload",
+    "Interval Burndown", "Recent Activity", "Blocked Work", "Work Type Mix",
+  ];
+
+  test("Bob: By team panels, a hole-free grid, and Combined comes back exactly", async () => {
+    test.setTimeout(180_000);
+    await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+    const group = bob.getByRole("group", { name: "Team view" });
+    await expect(group).toBeVisible({ timeout: 30_000 });
+    await gridSettled(bob);
+    const before = await cellBoxes(bob);
+    expect(Object.keys(before).sort()).toEqual([...COMBINED_CELLS].sort());
+
+    await group.getByRole("button", { name: "By team" }).click();
+    await expect(group.getByRole("button", { name: "By team" })).toHaveAttribute("aria-pressed", "true");
+    for (const name of ["Alpha", "Bravo", "Charlie", "No team"]) {
+      await expect(bob.getByRole("region", { name, exact: true })).toBeVisible();
+    }
+    await expect(bob.getByText("An item can count in more than one team.")).toBeVisible();
+    const alpha = bob.getByRole("region", { name: "Alpha", exact: true });
+    await alpha.scrollIntoViewIfNeeded();
+    await expect(alpha.locator(".recharts-surface")).toHaveCount(2, { timeout: 30_000 });
+
+    await gridSettled(bob);
+    const byTeam = await cellBoxes(bob);
+    expect(Object.keys(byTeam).sort()).toEqual(
+      ["Status Distribution", "Priority Distribution", "Work Type Mix", "Recent Activity", "Blocked Work"].sort(),
+    );
+    // BY_TEAM_LAYOUT_LG: three across, then two across, no hole.
+    const [st, pr, wt, ac, bl] = ["Status Distribution", "Priority Distribution", "Work Type Mix", "Recent Activity", "Blocked Work"].map((k) => byTeam[k]);
+    expect(st.y).toBe(pr.y);
+    expect(pr.y).toBe(wt.y);
+    expect(st.x).toBeLessThan(pr.x);
+    expect(pr.x).toBeLessThan(wt.x);
+    expect(ac.y).toBe(bl.y);
+    expect(ac.y).toBeGreaterThan(st.y);
+    expect(ac.x).toBe(st.x);
+    expect(ac.x).toBeLessThan(bl.x);
+    expect(Math.abs(ac.w - bl.w)).toBeLessThanOrEqual(1);
+    expect(ac.w).toBeGreaterThan(st.w);
+
+    expect(blocking(await runAxe(bob))).toEqual([]);
+
+    await group.getByRole("button", { name: "Combined" }).click();
+    await expect(group.getByRole("button", { name: "Combined" })).toHaveAttribute("aria-pressed", "true");
+    await gridSettled(bob);
+    const after = await cellBoxes(bob);
+    expect(after).toEqual(before);
+  });
+
+  test("Bob: skip link, keyboard drill-down and focus return", async () => {
+    test.setTimeout(120_000);
+    await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+    const group = bob.getByRole("group", { name: "Team view" });
+    await expect(group).toBeVisible({ timeout: 30_000 });
+    await group.getByRole("button", { name: "By team" }).click();
+    await expect(bob.getByRole("region", { name: "Bravo", exact: true })).toBeVisible();
+
+    const skip = bob.getByRole("link", { name: "Skip to other charts" });
+    await skip.focus();
+    await bob.keyboard.press("Enter");
+    await expect(bob.getByText(/^Item charts below show/)).toBeFocused();
+
+    const bravo = bob.getByRole("region", { name: "Bravo", exact: true });
+    await bravo.getByRole("button", { name: /^Bravo: Total Items/ }).focus();
+    await bob.keyboard.press("Tab");
+    const completed = bravo.getByRole("button", { name: /^Bravo: Completed/ });
+    await expect(completed).toBeFocused();
+    await bob.keyboard.press("Enter");
+    const dialog = bob.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("heading").first()).toContainText("Bravo: Completed");
+    await bob.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(completed).toBeFocused();
+  });
+
+  test("Bob: Across time tags the team-blind panels, and axe passes on both scopes", async () => {
+    test.setTimeout(120_000);
+    await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+    await expect(bob.getByRole("group", { name: "Team view" })).toBeVisible({ timeout: 30_000 });
+    await bob.getByRole("tab", { name: "Across time" }).click();
+    await expect(bob.getByRole("heading", { name: "Commitment and scope change" })).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText("Reading the interval history…")).toHaveCount(0, { timeout: 30_000 });
+    await expect(bob.getByTestId("scope-tag").filter({ hasText: /all teams/i })).toHaveCount(2);
+    await expect(bob.getByTestId("scope-tag").filter({ hasText: /whole project/i })).toHaveCount(1);
+    expect(blocking(await runAxe(bob))).toEqual([]);
+
+    await bob.getByRole("tab", { name: "By increment" }).click();
+    await expect(bob.getByRole("heading", { name: `PI ${STAMP} objectives` })).toBeVisible({ timeout: 30_000 });
+    await expect(bob.getByText("Reading objectives…")).toHaveCount(0, { timeout: 30_000 });
+    await expect(bob.getByTestId("scope-tag").filter({ hasText: /whole project/i })).toHaveCount(2);
+    expect(blocking(await runAxe(bob))).toEqual([]);
+  });
 });

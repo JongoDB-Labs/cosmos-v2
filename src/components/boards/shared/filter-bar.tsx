@@ -192,6 +192,13 @@ interface FilterBarProps {
    */
   teams?: { id: string; name: string }[];
   /**
+   * Hide the Team control even when `teams` is not empty. Team layout sets this
+   * on boards where the header's team picker already narrows the items
+   * (USMCPO-58 1b-ii), so there is one team control, not two. Passing
+   * `teams={[]}` instead is not allowed (board-chrome-ownership arch test).
+   */
+  hideTeamControl?: boolean;
+  /**
    * Labels actually present on THIS board's items. Derived from what is on
    * screen rather than the org catalog, so the menu never offers a label that
    * cannot match anything — same precedent as presentTypeKeys.
@@ -518,6 +525,7 @@ export function FilterBar({
   members,
   intervals,
   teams = [],
+  hideTeamControl = false,
   presentLabelNames = [],
   boardColumns = [],
   milestoneOptions = [],
@@ -926,7 +934,7 @@ export function FilterBar({
             </div>
           )}
 
-      {teams.length > 0 && (
+      {teams.length > 0 && !hideTeamControl && (
         <div className="flex items-center gap-1">
           <span className="text-xs text-muted-foreground mr-1">Team:</span>
           <Select

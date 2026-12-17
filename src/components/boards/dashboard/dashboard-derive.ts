@@ -158,6 +158,35 @@ export function groupSlipped(
     }));
 }
 
+/**
+ * The rows behind the four headline counts — the ONE place their rules live.
+ * Combined's Overview and each By team panel (USMCPO-58 1c) both read it, so
+ * a count and the list it opens cannot disagree. `overdue` keeps the metric
+ * key's name (saved in widget configs); its label is "Schedule Slippage".
+ */
+export interface OverviewRows {
+  all: WorkItem[];
+  completed: WorkItem[];
+  inProgress: WorkItem[];
+  overdue: WorkItem[];
+}
+
+export function overviewRows(
+  items: WorkItem[],
+  categories: Map<string, string>,
+  lookup: ReadonlyMap<string, SlippageStatus>,
+  now: Date,
+): OverviewRows {
+  const completed: WorkItem[] = [];
+  const inProgress: WorkItem[] = [];
+  for (const i of items) {
+    const cat = categories.get(i.columnKey);
+    if (cat === "DONE") completed.push(i);
+    if (cat === "IN_PROGRESS") inProgress.push(i);
+  }
+  return { all: items, completed, inProgress, overdue: slippedItems(items, lookup, now) };
+}
+
 /** The four headline counts. `now` is passed in so one pass uses one instant. */
 export function dashboardMetrics(
   items: WorkItem[],
@@ -165,19 +194,13 @@ export function dashboardMetrics(
   lookup: ReadonlyMap<string, SlippageStatus>,
   now: Date,
 ): Record<WidgetMetricKey, number> {
-  let completed = 0;
-  let inProgress = 0;
-  for (const i of items) {
-    const cat = categories.get(i.columnKey);
-    if (cat === "DONE") completed += 1;
-    if (cat === "IN_PROGRESS") inProgress += 1;
-  }
+  const rows = overviewRows(items, categories, lookup, now);
   return {
-    total: items.length,
-    completed,
-    inProgress,
+    total: rows.all.length,
+    completed: rows.completed.length,
+    inProgress: rows.inProgress.length,
     // The key is saved in widget configs, so it keeps its old name.
-    overdue: slippedItems(items, lookup, now).length,
+    overdue: rows.overdue.length,
   };
 }
 

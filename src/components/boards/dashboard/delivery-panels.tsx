@@ -80,6 +80,22 @@ const CHART_TOOLTIP = {
 } as const;
 
 /**
+ * A small label saying which work a panel describes when it does NOT follow the
+ * header's team (USMCPO-58 1c): "Whole project" or "All teams". Plain text, so
+ * it is read with the panel; never inside a heading, so heading names stay.
+ */
+export function ScopeTag({ children }: { children: React.ReactNode }) {
+  return (
+    <span
+      data-testid="scope-tag"
+      className="rounded-full border px-1.5 text-[10px] uppercase tracking-wide text-[var(--text-muted)]"
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
  * `bare` drops the card and title, for the one caller that already supplies
  * them: the Current-sprint grid renders each widget inside its own bordered,
  * titled cell, so a self-titling panel there shows the heading and the border
@@ -92,6 +108,7 @@ function PanelShell({
   children,
   footnote,
   bare,
+  scope,
 }: {
   title: string;
   /** The question this panel exists to answer — shown, not just documented. */
@@ -99,14 +116,27 @@ function PanelShell({
   children: React.ReactNode;
   footnote?: React.ReactNode;
   bare?: boolean;
+  /** Team layout: the scope tag beside the heading. Unset: output as before. */
+  scope?: string;
 }) {
+  const heading = <h3 className="text-sm font-medium text-[var(--text)]">{title}</h3>;
   const inner = (
     <>
       {bare ? (
-        <p className="text-xs text-[var(--text-muted)] mb-2">{question}</p>
+        <>
+          {scope ? <ScopeTag>{scope}</ScopeTag> : null}
+          <p className="text-xs text-[var(--text-muted)] mb-2">{question}</p>
+        </>
       ) : (
         <header className="mb-3">
-          <h3 className="text-sm font-medium text-[var(--text)]">{title}</h3>
+          {scope ? (
+            <div className="flex items-center gap-2">
+              {heading}
+              <ScopeTag>{scope}</ScopeTag>
+            </div>
+          ) : (
+            heading
+          )}
           <p className="text-xs text-[var(--text-muted)]">{question}</p>
         </header>
       )}
@@ -428,12 +458,15 @@ export function ScopeChangePanel({
   intervals,
   changes,
   loading,
+  scope,
   truncated,
 }: {
   items: DeliveryItemLike[];
   intervals: Interval[];
   changes: IntervalChange[];
   loading?: boolean;
+  /** Team layout: the scope tag on every shell this renders. */
+  scope?: string;
   truncated?: boolean;
 }) {
   const sprints = useMemo(
@@ -462,7 +495,7 @@ export function ScopeChangePanel({
 
   if (loading) {
     return (
-      <PanelShell title="Commitment and scope change" question={question}>
+      <PanelShell scope={scope} title="Commitment and scope change" question={question}>
         <NotEnoughData what="Reading the interval history…" />
       </PanelShell>
     );
@@ -470,7 +503,7 @@ export function ScopeChangePanel({
 
   if (rows.length === 0) {
     return (
-      <PanelShell title="Commitment and scope change" question={question}>
+      <PanelShell scope={scope} title="Commitment and scope change" question={question}>
         <NotEnoughData what="This project has no sprints yet, so there is no commitment to measure against." />
       </PanelShell>
     );
@@ -480,6 +513,7 @@ export function ScopeChangePanel({
 
   return (
     <PanelShell
+      scope={scope}
       title="Commitment and scope change"
       question={question}
       footnote={
@@ -546,11 +580,14 @@ export function CarryoverPanel({
   intervals,
   changes,
   loading,
+  scope,
 }: {
   items: DeliveryItemLike[];
   intervals: Interval[];
   changes: IntervalChange[];
   loading?: boolean;
+  /** Team layout: the scope tag on every shell this renders. */
+  scope?: string;
 }) {
   const sprints = useMemo(
     () =>
@@ -583,7 +620,7 @@ export function CarryoverPanel({
 
   if (loading) {
     return (
-      <PanelShell title="Carryover and predictability" question={question}>
+      <PanelShell scope={scope} title="Carryover and predictability" question={question}>
         <NotEnoughData what="Reading the interval history…" />
       </PanelShell>
     );
@@ -593,6 +630,7 @@ export function CarryoverPanel({
 
   return (
     <PanelShell
+      scope={scope}
       title="Carryover and predictability"
       question={question}
       footnote={
@@ -760,10 +798,13 @@ export function PiObjectivesPanel({
   intervals,
   objectives,
   loading,
+  scope,
 }: {
   intervals: Interval[];
   objectives: ObjectiveLike[];
   loading?: boolean;
+  /** Team layout: the scope tag on every shell this renders. */
+  scope?: string;
 }) {
   // A Program Increment is an interval that CONTAINS other intervals.
   const pis = useMemo(
@@ -775,7 +816,7 @@ export function PiObjectivesPanel({
 
   if (loading) {
     return (
-      <PanelShell title="Increment objectives" question={question}>
+      <PanelShell scope={scope} title="Increment objectives" question={question}>
         <NotEnoughData what="Reading objectives…" />
       </PanelShell>
     );
@@ -783,7 +824,7 @@ export function PiObjectivesPanel({
 
   if (pis.length === 0) {
     return (
-      <PanelShell title="Increment objectives" question={question}>
+      <PanelShell scope={scope} title="Increment objectives" question={question}>
         <NotEnoughData what="No Program Increments yet. Nest sprints under one and its objectives roll up here." />
       </PanelShell>
     );
@@ -796,6 +837,7 @@ export function PiObjectivesPanel({
         const total = roll.committed.length + roll.stretch.length;
         return (
           <PanelShell
+            scope={scope}
             key={pi.id}
             title={`${pi.name} objectives`}
             question={question}
