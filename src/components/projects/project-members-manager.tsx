@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Users, Trash2, Plus } from "lucide-react";
+import { Users, Trash2, Plus, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Select,
@@ -23,8 +24,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { jsonFetch, fetchErrorOf, FetchError } from "@/lib/query/json-fetcher";
-import { useOrgQueryKey } from "@/lib/query/keys";
+import { orgQueryKey, useOrgQueryKey, useOrgSlug } from "@/lib/query/keys";
 import { notifyError } from "@/lib/errors/notify";
+import { allocationStatus, formatTotal, isValidPercent, type AllocationTotalOnly } from "@/lib/pm/allocation";
 
 const ROLES = ["MANAGER", "LEAD", "MEMBER", "VIEWER"] as const;
 type ProjectRole = (typeof ROLES)[number];
@@ -57,11 +59,15 @@ export function ProjectMembersManager({
   projectId,
   projectName,
   canManage,
+  canManageRoster,
 }: {
   orgId: string;
   projectId: string;
   projectName: string;
+  /** May change roles and remove people (the page's long-standing check). */
   canManage: boolean;
+  /** May add people: the PUT's own gate (`requireRosterManage`, PROJECT_MANAGE). */
+  canManageRoster: boolean;
 }) {
   const base = `/api/v1/orgs/${orgId}/projects/${projectId}/members`;
   const membersKey = useOrgQueryKey("project-members", projectId);
@@ -74,11 +80,37 @@ export function ProjectMembersManager({
   const { data: orgMembers = [] } = useQuery({
     queryKey: orgMembersKey,
     queryFn: () => jsonFetch<OrgMember[]>(`/api/v1/orgs/${orgId}/members`),
-    enabled: canManage,
+    enabled: canManageRoster,
   });
 
   const [addId, setAddId] = useState("");
   const [addRole, setAddRole] = useState<ProjectRole>("MEMBER");
+  // Optional allocation % for the person being added (USMCPO-59).
+  const [addPct, setAddPct] = useState("");
+  const pctNumber = addPct.trim() === "" ? null : Number(addPct);
+  const pctInvalid = pctNumber !== null && !isValidPercent(pctNumber);
+
+  // Their current total across projects, for the over-100% warning. A warning
+  // only: Add is never disabled by it. Never served from an earlier visit.
+  const orgSlug = useOrgSlug();
+  const qc = useQueryClient();
+  const preview = useQuery({
+    queryKey: useOrgQueryKey("allocation-preview", projectId, addId),
+    queryFn: ({ signal }) =>
+      jsonFetch<AllocationTotalOnly>(`${base}/allocation-preview?orgMemberId=${encodeURIComponent(addId)}`, { signal }),
+    enabled: canManageRoster && !!addId,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const previewShown = !!addId && preview.isFetchedAfterMount && !preview.isError && preview.data ? preview.data : null;
+  const wouldBe = previewShown && pctNumber !== null && !pctInvalid ? previewShown.total + pctNumber : null;
+
+  function invalidateAllocation() {
+    for (const k of ["staffing", "staffing-allocation", "allocation-preview"]) {
+      void qc.invalidateQueries({ queryKey: orgQueryKey(orgSlug, k) });
+    }
+  }
   const [busy, setBusy] = useState(false);
   const [pendingRemove, setPendingRemove] = useState<ProjectMember | null>(null);
 
@@ -93,23 +125,33 @@ export function ProjectMembersManager({
    * "Member added to project." either way. A caller that cannot observe failure
    * will eventually claim success on one — see add() below.
    */
-  async function setRole(orgMemberId: string, role: ProjectRole): Promise<boolean> {
+  async function setRole(
+    orgMemberId: string,
+    role: ProjectRole,
+    allocationPercent?: number | null,
+  ): Promise<{ created: boolean } | null> {
     setBusy(true);
     try {
       const res = await fetch(base, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orgMemberId, role }),
+        body: JSON.stringify({
+          orgMemberId,
+          role,
+          ...(allocationPercent != null && { allocationPercent }),
+        }),
       });
+      const j = (await res.json().catch(() => ({}))) as { error?: string; created?: boolean; data?: { created?: boolean } };
       if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
         throw new FetchError(res.status, j, j.error ?? "Couldn't update the role.");
       }
       await refetch();
-      return true;
+      invalidateAllocation();
+      // `success()` wraps the body in `{ data }`.
+      return { created: (j.data ?? j).created === true };
     } catch (err) {
       notifyError(err, "Couldn't update the role.");
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
@@ -125,6 +167,7 @@ export function ProjectMembersManager({
       });
       if (!res.ok) throw await fetchErrorOf(res);
       await refetch();
+      invalidateAllocation();
     } catch (err) {
       notifyError(err, "Couldn't remove the member.");
     } finally {
@@ -133,14 +176,21 @@ export function ProjectMembersManager({
   }
 
   async function add() {
-    if (!addId) return;
+    if (!addId || pctInvalid) return;
     // Only confirm and clear when the write actually landed. Clearing on failure
     // discarded the user's selection as well as lying about the outcome, so a
     // failed add looked exactly like a successful one that had not refreshed.
-    if (!(await setRole(addId, addRole))) return;
+    const result = await setRole(addId, addRole, pctNumber);
+    if (!result) return;
     setAddId("");
     setAddRole("MEMBER");
-    toast.success("Member added to project.");
+    setAddPct("");
+    if (pctNumber !== null && !result.created) {
+      // Someone else added them first: the PUT kept their existing %.
+      toast.info("Already on the project; % not changed — set it on Staffing.");
+    } else {
+      toast.success("Member added to project.");
+    }
   }
 
   function initials(name: string) {
@@ -174,7 +224,7 @@ export function ProjectMembersManager({
         {!canManage && " You have read-only access here."}
       </p>
 
-      {canManage && addable.length > 0 && (
+      {canManageRoster && addable.length > 0 && (
         <div className="mb-5 flex flex-wrap items-end gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3">
           <div className="min-w-[200px] flex-1">
             <SearchableSelect
@@ -201,9 +251,34 @@ export function ProjectMembersManager({
               ))}
             </SelectContent>
           </Select>
-          <Button onClick={add} disabled={!addId || busy}>
+          <div className="w-28">
+            <label htmlFor="add-member-allocation" className="mb-1 block text-xs text-muted-foreground">
+              Allocation %
+            </label>
+            <Input
+              id="add-member-allocation"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={100}
+              step={1}
+              placeholder="Optional"
+              value={addPct}
+              aria-invalid={pctInvalid || undefined}
+              aria-describedby="add-member-allocation-note"
+              onChange={(e) => setAddPct(e.target.value)}
+            />
+          </div>
+          <Button onClick={add} disabled={!addId || busy || pctInvalid}>
             <Plus className="h-4 w-4" /> Add
           </Button>
+          <div id="add-member-allocation-note" className="basis-full text-xs" aria-live="polite">
+            {pctInvalid ? (
+              <span className="text-destructive">Enter a whole number from 0 to 100.</span>
+            ) : previewShown ? (
+              <AllocationPreviewLine current={previewShown} wouldBe={wouldBe} />
+            ) : null}
+          </div>
         </div>
       )}
 
@@ -293,5 +368,31 @@ export function ProjectMembersManager({
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/** The Add row's warning: their total now, and with the typed % added. */
+function AllocationPreviewLine({ current, wouldBe }: { current: AllocationTotalOnly; wouldBe: number | null }) {
+  if (wouldBe !== null) {
+    const over = allocationStatus(wouldBe) === "over";
+    return (
+      <span
+        className="inline-flex items-center gap-1 font-medium"
+        style={over ? { color: "var(--danger, #dc2626)" } : undefined}
+      >
+        {over && <AlertTriangle className="h-3.5 w-3.5" aria-label="Over 100%" role="img" />}
+        Would be {wouldBe}% across projects
+      </span>
+    );
+  }
+  const over = current.anySet && allocationStatus(current.total) === "over";
+  return (
+    <span
+      className="inline-flex items-center gap-1 text-muted-foreground"
+      style={over ? { color: "var(--danger, #dc2626)" } : undefined}
+    >
+      {over && <AlertTriangle className="h-3.5 w-3.5" aria-label="Over 100%" role="img" />}
+      Currently {formatTotal(current.total, current.anySet)} across projects
+    </span>
   );
 }

@@ -53,6 +53,9 @@ vi.mock("@/lib/db/client", () => {
         findFirst: async () => (h.projectRole.value ? { id: "pm1", role: h.projectRole.value } : null),
         upsert: write("projectMember.upsert"),
       },
+      // setProjectMember writes the membership in one INSERT … ON CONFLICT
+      // statement (USMCPO-59), recorded under the name it had as an upsert.
+      $queryRaw: async () => { h.writes.push("projectMember.upsert"); return [{ id: "x", created: false }]; },
       project: { findFirst: async () => ({ id: PROJECT, orgId: ORG }), update: write("project.update") },
       team: { findFirst: async () => null, create: write("team.create") },
       // Shared with the whole project (no team), so the service's team check

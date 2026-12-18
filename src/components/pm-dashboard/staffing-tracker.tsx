@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { jsonFetch } from "@/lib/query/json-fetcher";
-import { useOrgQueryKey } from "@/lib/query/keys";
+import { orgQueryKey, useOrgQueryKey, useOrgSlug } from "@/lib/query/keys";
 import { notifyError } from "@/lib/errors/notify";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadError } from "@/components/ui/load-error";
@@ -15,12 +16,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Users, Eye, UserCog, BadgeCheck } from "lucide-react";
-import { usePermissions, Permission } from "@/components/providers/permissions-provider";
+import { Users, Eye, UserCog, BadgeCheck, AlertTriangle } from "lucide-react";
 import { PmEntityDrawer, type PmField } from "@/components/pm-dashboard/pm-entity-drawer";
 import { PmDataTable } from "@/components/pm-dashboard/pm-data-table";
 import { bulkFanOut } from "@/lib/pm/bulk";
 import type { ActionMenuGroup } from "@/components/ui/action-menu";
+import { AllocationPanel } from "@/components/pm-dashboard/allocation-panel";
+import { allocationStatus, formatTotal, projectedTotal, type AllocationTotal } from "@/lib/pm/allocation";
 
 type ProjectRole = "MANAGER" | "LEAD" | "MEMBER" | "VIEWER";
 
@@ -126,6 +128,7 @@ function OverallPill({ compliant }: { compliant: boolean }) {
 // ---------------------------------------------------------------------------
 interface StaffRow {
   id: string;
+  orgMemberId: string;
   userId: string;
   name: string;
   role: ProjectRole;
@@ -228,6 +231,44 @@ const STAFFING_COLUMNS: ColumnDef<StaffRow>[] = [
     cell: ({ row }) => <OverallPill compliant={row.original.compliant} />,
   },
 ];
+
+/**
+ * A row's cross-project total (USMCPO-59): every other project's figure from
+ * the allocation response, plus THIS project's % as the row shows it, so the
+ * two columns never disagree after a save.
+ */
+function rowTotal(row: StaffRow, t: AllocationTotal | undefined): { total: number; anySet: boolean } | null {
+  if (!t) return null;
+  const responseThis = t.projects.find((p) => p.isThisProject)?.percent ?? null;
+  return {
+    total: projectedTotal(t, responseThis, row.allocationPercent),
+    anySet: t.anySet || row.allocationPercent != null,
+  };
+}
+
+function totalColumn(totals: Map<string, AllocationTotal> | null): ColumnDef<StaffRow> {
+  const valueOf = (r: StaffRow) => (totals ? rowTotal(r, totals.get(r.orgMemberId)) : null);
+  return {
+    id: "total",
+    header: "Total",
+    accessorFn: (r) => valueOf(r)?.total ?? -1,
+    sortingFn: (a, b) => (valueOf(a.original)?.total ?? -1) - (valueOf(b.original)?.total ?? -1),
+    cell: ({ row }) => {
+      const v = valueOf(row.original);
+      if (!v) return <span className="text-[var(--text-muted)]">—</span>;
+      const over = v.anySet && allocationStatus(v.total) === "over";
+      return (
+        <span
+          className={over ? "inline-flex items-center gap-1 tabular-nums font-medium" : "tabular-nums text-[var(--text-muted)]"}
+          style={over ? { color: "var(--danger, #dc2626)" } : undefined}
+        >
+          {over && <AlertTriangle className="h-3.5 w-3.5" aria-label="Over 100%" role="img" />}
+          {formatTotal(v.total, v.anySet)}
+        </span>
+      );
+    },
+  };
+}
 
 // Cost rate is sensitive — only present when a finance-cleared caller loaded it
 // (any row has a value). Inserted after Allocation only in that case, mirroring
@@ -334,35 +375,173 @@ function ComplianceSummary({ staff }: ComplianceSummaryProps) {
 interface StaffingTrackerProps {
   orgId: string;
   projectId: string;
+  /** May edit the PM fields: the org-wide PROJECT_UPDATE bit, or a manager of this project. */
+  canEdit: boolean;
+  /** May also change a project role (PROJECT_MANAGE on this project). */
+  canSetRole: boolean;
 }
 
-export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
+/** An unsaved value typed into a drawer field, for the live "Would be" line. */
+interface FieldDraft {
+  value: number | null;
+  /** Set once its save succeeded: the staffing data version it must outlast. */
+  savedAt?: number;
+}
+
+export function StaffingTracker({ orgId, projectId, canEdit, canSetRole }: StaffingTrackerProps) {
   const apiBase = `/api/v1/orgs/${orgId}/projects/${projectId}/staffing`;
   const queryKey = useOrgQueryKey("staffing", projectId);
-  const canEdit = usePermissions().can(Permission.PROJECT_UPDATE);
+  const allocationKey = useOrgQueryKey("staffing-allocation", projectId);
+  const orgSlug = useOrgSlug();
+  const qc = useQueryClient();
 
-  const { data: staff = [], isLoading, isError, refetch } = useQuery({
+  const {
+    data: staff = [],
+    isLoading,
+    isError,
+    refetch,
+    dataUpdatedAt: staffUpdatedAt,
+    isFetched: staffFetched,
+  } = useQuery({
     queryKey,
     queryFn: () => jsonFetch<StaffRow[]>(apiBase),
   });
 
+  // Cross-project totals (USMCPO-59). Never served from an earlier visit: no
+  // cache survives the screen closing (gcTime 0), closing it cancels the
+  // request (the abort signal), and only a result fetched for THIS visit is
+  // shown. No polling: a poll would keep an idle session alive. Refetched on
+  // focus and after every staffing save.
+  const allocation = useQuery({
+    queryKey: allocationKey,
+    queryFn: ({ signal }) => jsonFetch<AllocationTotal[]>(`${apiBase}/allocation`, { signal }),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+  const allocationReady = allocation.isFetchedAfterMount && !allocation.isError && !!allocation.data;
+  const totals = useMemo(
+    () => (allocationReady ? new Map(allocation.data!.map((t) => [t.orgMemberId, t])) : null),
+    [allocationReady, allocation.data],
+  );
+  const refreshAllocation = useCallback(
+    () => qc.invalidateQueries({ queryKey: orgQueryKey(orgSlug, "staffing-allocation") }),
+    [qc, orgSlug],
+  );
+  const afterSave = useCallback(() => {
+    void refetch();
+    void refreshAllocation();
+  }, [refetch, refreshAllocation]);
+
   const [filter, setFilter] = useState("");
+
+  // ?member=<userId> (a drill-down link from another project's drawer) opens
+  // that person's drawer once the list has loaded, if they are on this project.
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const memberParam = searchParams.get("member");
+  const deepTarget = memberParam ? staff.find((r) => r.userId === memberParam) ?? null : null;
+  // A cached list from earlier may predate the person joining: refetch it once
+  // before giving up on the link.
+  const deepRefetched = useRef(false);
+  useEffect(() => {
+    if (!memberParam || !staffFetched || deepTarget || deepRefetched.current) return;
+    deepRefetched.current = true;
+    void refetch();
+  }, [memberParam, staffFetched, deepTarget, refetch]);
+
   // The drawer is the primary row-detail view. We hold the open member's id so
   // the drawer's fields rebuild from the freshest cached row after an inline
-  // PATCH.
-  const [openMemberId, setOpenMemberId] = useState<string | null>(null);
+  // PATCH. `undefined` = nobody chosen yet, so the deep link decides.
+  const [chosenMemberId, setChosenMemberId] = useState<string | null | undefined>(undefined);
+  const openMemberId = chosenMemberId !== undefined ? chosenMemberId : (deepTarget?.id ?? null);
   const openRow = openMemberId ? staff.find((r) => r.id === openMemberId) ?? null : null;
+
+  // Unsaved drawer values, by member id + field key.
+  const [drafts, setDrafts] = useState<Record<string, FieldDraft>>({});
+  const setOpenMemberId = useCallback(
+    (id: string | null) => {
+      // Closing the drawer or switching rows drops that person's unsaved values,
+      // so a reopened drawer never projects a value its field no longer shows.
+      setDrafts((d) => {
+        const prev = openMemberId;
+        if (!prev || prev === id) return d;
+        const next: Record<string, FieldDraft> = {};
+        for (const [k, v] of Object.entries(d)) if (!k.startsWith(`${prev}:`)) next[k] = v;
+        return next;
+      });
+      setChosenMemberId(id);
+      if (id === null && memberParam) {
+        const qs = new URLSearchParams(searchParams.toString());
+        qs.delete("member");
+        router.replace(qs.size ? `${pathname}?${qs}` : pathname, { scroll: false });
+      }
+    },
+    [openMemberId, memberParam, searchParams, router, pathname],
+  );
+  const onFieldDraft = useCallback(
+    (memberId: string, key: string, value: string | number | null | undefined, outcome?: "saved" | "failed") => {
+      if (key !== "allocationPercent") return;
+      const k = `${memberId}:${key}`;
+      setDrafts((d) => {
+        if (value !== undefined) {
+          return { ...d, [k]: { value: typeof value === "number" && !Number.isNaN(value) ? value : null } };
+        }
+        const cur = d[k];
+        if (!cur) return d;
+        if (outcome === "failed") {
+          // The drawer put its field back to the saved value; follow it.
+          const next = { ...d };
+          delete next[k];
+          return next;
+        }
+        // Saved: keep showing the draft until the refetch that follows lands.
+        return { ...d, [k]: { ...cur, savedAt: Date.now() } };
+      });
+    },
+    [],
+  );
+  /** The value the drawer's Allocation input shows: its live draft, else the row. */
+  function thisProjectPercent(row: StaffRow): number | null {
+    const d = drafts[`${row.id}:allocationPercent`];
+    // A saved draft ends once the staffing list has refetched with the saved
+    // value; a draft typed since then (a different value) stays.
+    const live = d && !(d.savedAt !== undefined && staffUpdatedAt >= d.savedAt && row.allocationPercent === d.value);
+    return live ? d.value : row.allocationPercent;
+  }
+
+  const overCount = useMemo(() => {
+    if (!totals) return 0;
+    return staff.filter((r) => {
+      const v = rowTotal(r, totals.get(r.orgMemberId));
+      return v && v.anySet && allocationStatus(v.total) === "over";
+    }).length;
+  }, [staff, totals]);
 
   // Cost rate is only present for finance-cleared callers; show its column only
   // when the loaded rows actually carry a value.
   const showCostRate = useMemo(() => staff.some((r) => r.costRate != null), [staff]);
   const columns = useMemo<ColumnDef<StaffRow>[]>(() => {
-    if (!showCostRate) return STAFFING_COLUMNS;
-    const i = STAFFING_COLUMNS.findIndex((c) => c.id === "allocation");
     const next = [...STAFFING_COLUMNS];
-    next.splice(i + 1, 0, COST_RATE_COLUMN);
+    const i = next.findIndex((c) => c.id === "allocation");
+    next.splice(i + 1, 0, totalColumn(totals));
+    if (showCostRate) next.splice(i + 2, 0, COST_RATE_COLUMN);
     return next;
-  }, [showCostRate]);
+  }, [showCostRate, totals]);
+
+  const saveTeam = useCallback(
+    async (memberId: string, teamId: string, percent: number | null, refreshActivity: () => void) => {
+      await jsonFetch(`${apiBase}/${memberId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ teamAllocations: [{ teamId, allocationPercent: percent }] }),
+      });
+      refreshActivity();
+      await refreshAllocation();
+    },
+    [apiBase, refreshAllocation],
+  );
 
   const patch = useCallback(
     (id: string, body: Record<string, unknown>) =>
@@ -378,7 +557,7 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
       const groups: ActionMenuGroup[] = [
         { items: [{ label: "View details", icon: Eye, onClick: () => setOpenMemberId(row.id) }] },
       ];
-      if (canEdit) {
+      if (canSetRole) {
         groups.push({
           label: "Set role",
           items: ROLE_OPTIONS.map((o) => ({
@@ -387,13 +566,15 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
             onClick: async () => {
               try {
                 await patch(row.id, { role: o.value });
-                void refetch();
+                afterSave();
               } catch (e) {
                 notifyError(e, "Couldn't update role.");
               }
             },
           })),
         });
+      }
+      if (canEdit) {
         groups.push({
           items: [
             {
@@ -402,7 +583,7 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
               onClick: async () => {
                 try {
                   await patch(row.id, { onContract: !row.onContract });
-                  void refetch();
+                  afterSave();
                 } catch (e) {
                   notifyError(e, "Couldn't update contract status.");
                 }
@@ -413,7 +594,7 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
       }
       return groups;
     },
-    [canEdit, patch, refetch],
+    [canEdit, canSetRole, patch, afterSave, setOpenMemberId],
   );
 
   // Build the drawer's inline-editable field list for the open member. Role,
@@ -427,7 +608,7 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
         label: "Project role",
         type: "select",
         value: row.role,
-        editable: canEdit,
+        editable: canSetRole,
         options: ROLE_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
       },
       {
@@ -556,6 +737,16 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
       {staff.length > 0 && (
         <div className="mx-auto max-w-6xl px-6 pt-6">
           <ComplianceSummary staff={staff} />
+          {overCount > 0 && (
+            <p
+              role="status"
+              className="mt-2 flex items-center gap-1 text-sm font-medium"
+              style={{ color: "var(--danger, #dc2626)" }}
+            >
+              <AlertTriangle className="h-4 w-4" aria-hidden />
+              {overCount} {overCount === 1 ? "person" : "people"} over 100% across projects
+            </p>
+          )}
         </div>
       )}
 
@@ -574,11 +765,12 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
           canEdit
             ? (ids, clear) => (
                 <>
+                  {canSetRole && (
                   <Select
                     onValueChange={async (v) => {
                       if (!v) return;
                       await bulkFanOut(ids, (id) => patch(id, { role: v }));
-                      void refetch();
+                      afterSave();
                       clear();
                     }}
                   >
@@ -591,11 +783,12 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
                       ))}
                     </SelectContent>
                   </Select>
+                  )}
                   <Select
                     onValueChange={async (v) => {
                       if (!v) return;
                       await bulkFanOut(ids, (id) => patch(id, { onContract: v === "true" }));
-                      void refetch();
+                      afterSave();
                       clear();
                     }}
                   >
@@ -631,7 +824,20 @@ export function StaffingTracker({ orgId, projectId }: StaffingTrackerProps) {
           fields={staffFields(openRow)}
           open={openMemberId !== null}
           onOpenChange={(o) => !o && setOpenMemberId(null)}
-          onSaved={() => void refetch()}
+          onSaved={afterSave}
+          onFieldDraft={(key, value, outcome) => onFieldDraft(openRow.id, key, value, outcome)}
+          extra={({ refreshActivity }) => (
+            <AllocationPanel
+              key={openRow.id}
+              orgSlug={orgSlug ?? ""}
+              userId={openRow.userId}
+              total={totals?.get(openRow.orgMemberId)}
+              loaded={allocationReady}
+              thisProjectPercent={thisProjectPercent(openRow)}
+              canEdit={canEdit}
+              saveTeam={(teamId, pct) => saveTeam(openRow.id, teamId, pct, refreshActivity)}
+            />
+          )}
         />
       )}
     </>

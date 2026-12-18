@@ -1071,6 +1071,10 @@ model TeamMember {
   /// Team lead — distinct from ProjectRole.MANAGER, which is project-wide.
   isLead          Boolean  @default(false) @map("is_lead")
   joinedAt        DateTime @default(now()) @map("joined_at")
+  /// % of the person's TOTAL time spent on this team (same unit as
+  /// ProjectMember.allocationPercent, so a person's team %s add up toward their
+  /// project %). Null = not set. 0–100, checked in the database.
+  allocationPercent Int?   @map("allocation_percent")
 
   team          Team          @relation(fields: [teamId], references: [id], onDelete: Cascade)
   projectMember ProjectMember @relation(fields: [projectMemberId], references: [id], onDelete: Cascade)

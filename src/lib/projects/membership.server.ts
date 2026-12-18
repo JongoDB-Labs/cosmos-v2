@@ -16,6 +16,7 @@ import { z } from "zod";
 import { ProjectRole } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import { logAudit } from "@/lib/audit";
+import { logPmFieldChanges } from "@/lib/pm/activity-log";
 import { ConflictError, ForbiddenError, NotFoundError, type AuthContext } from "@/lib/rbac/check";
 import { ProblemError } from "@/lib/openapi/problem";
 import { Permission } from "@/lib/rbac/permissions";
@@ -28,7 +29,7 @@ export interface MembershipWriteMeta {
 const MANAGE_REFUSAL = "You must be a project manager or an org admin to manage project access.";
 
 /** The project must belong to the caller's org (tenant isolation); 404 otherwise. */
-async function requireProjectInOrg(ctx: AuthContext, projectId: string): Promise<void> {
+export async function requireProjectInOrg(ctx: AuthContext, projectId: string): Promise<void> {
   const project = await prisma.project.findFirst({ where: { id: projectId, orgId: ctx.orgId }, select: { id: true } });
   if (!project) throw new NotFoundError("Not found");
 }
@@ -60,6 +61,9 @@ export async function requireRosterManage(ctx: AuthContext, projectId: string, m
 export const setProjectMemberSchema = z.object({
   orgMemberId: z.string().uuid(),
   role: z.nativeEnum(ProjectRole),
+  // USMCPO-59: an optional allocation % for someone being ADDED. Applied only
+  // when this request creates the membership; ignored on a role change.
+  allocationPercent: z.number().int().min(0).max(100).nullish(),
 });
 
 /** Add someone to a project, or change their project role: `PUT .../members`. */
@@ -67,27 +71,45 @@ export async function setProjectMember(ctx: AuthContext, projectId: string, inpu
   await requireProjectInOrg(ctx, projectId);
   await requireRosterManage(ctx, projectId);
 
-  const { orgMemberId, role } = setProjectMemberSchema.parse(input);
+  const { orgMemberId, role, allocationPercent } = setProjectMemberSchema.parse(input);
   // No cross-tenant assignment: the target must be a member of THIS org.
   const target = await prisma.orgMember.findFirst({ where: { id: orgMemberId, orgId: ctx.orgId }, select: { id: true } });
   if (!target) throw new ProblemError(400, "invalid_request", "That person isn't a member of this organization.");
   if (role !== ProjectRole.MANAGER) await requireAnotherManager(projectId, orgMemberId);
 
-  const pm = await prisma.projectMember.upsert({
-    where: { projectId_orgMemberId: { projectId, orgMemberId } },
-    update: { role },
-    create: { projectId, orgMemberId, role },
-  });
+  // One statement: insert, or on a conflict change only the role. `xmax = 0`
+  // holds only for a row this statement inserted, so `created` and the stored
+  // % always come from the write that happened, even when a concurrent Add or
+  // Remove of the same person races this one. The update branch never touches
+  // allocation_percent: changing a % is the staffing screen's job.
+  const pct = allocationPercent ?? null;
+  const [pm] = await prisma.$queryRaw<{ id: string; created: boolean }[]>`
+    INSERT INTO project_members (project_id, org_member_id, role, allocation_percent)
+    VALUES (${projectId}::uuid, ${orgMemberId}::uuid, ${role}::"ProjectRole", ${pct}::int)
+    ON CONFLICT (project_id, org_member_id) DO UPDATE SET role = EXCLUDED.role
+    RETURNING id, (xmax = 0) AS created`;
+  const created = pm.created;
+  const allocationSet = created && pct !== null;
+
   await logAudit({
     orgId: ctx.orgId,
     userId: ctx.userId,
     action: "project_member.set",
     entity: "project",
     entityId: projectId,
-    metadata: { orgMemberId, role } as Record<string, string>,
+    // Never the number: the org audit log is readable without project access.
+    metadata: { orgMemberId, role, ...(allocationSet && { allocationSet: "true" }) } as Record<string, string>,
     ipAddress: meta.ipAddress ?? undefined,
   });
-  return { id: pm.id, orgMemberId, role };
+  if (allocationSet) {
+    // The value goes to the project-scoped staffing Activity instead.
+    await logPmFieldChanges(
+      { orgId: ctx.orgId, subjectType: "staff", subjectId: pm.id, userId: ctx.userId },
+      { allocationPercent: null },
+      { allocationPercent: pct },
+    );
+  }
+  return { id: pm.id, orgMemberId, role, created };
 }
 
 export const removeProjectMemberSchema = z.object({ orgMemberId: z.string().uuid() });

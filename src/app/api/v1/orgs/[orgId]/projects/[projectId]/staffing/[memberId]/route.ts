@@ -25,6 +25,11 @@ const updateSchema = z.object({
   accessStatus: z.string().max(40).nullish(),
   ndaStatus: z.string().max(40).nullish(),
   complianceNotes: z.string().nullish(),
+  // USMCPO-59: per-team % for the teams of THIS project the person is on.
+  teamAllocations: z
+    .array(z.object({ teamId: z.string().uuid(), allocationPercent: z.number().int().min(0).max(100).nullable() }))
+    .max(50)
+    .optional(),
 });
 
 // Membership is created/removed on the Members page; the staffing register only
@@ -76,7 +81,38 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (data.complianceNotes !== undefined)
       update.complianceNotes = data.complianceNotes ?? null;
 
-    const updated = await prisma.projectMember.update({ where: { id: memberId }, data: update });
+    // Team %s: each team must be a team of this project that this (current)
+    // member is on. Checked before any write, so a bad id changes nothing.
+    const teamInput = data.teamAllocations ?? [];
+    const teamIds = teamInput.map((t) => t.teamId.toLowerCase());
+    if (new Set(teamIds).size !== teamIds.length) {
+      return Response.json({ error: "Each team may appear only once." }, { status: 400 });
+    }
+    const teamRows = teamIds.length
+      ? await prisma.teamMember.findMany({
+          where: {
+            teamId: { in: teamIds },
+            projectMemberId: member.id,
+            team: { projectId: member.projectId },
+            projectMember: { orgMember: { removedAt: null } },
+          },
+          select: { id: true, teamId: true, allocationPercent: true, team: { select: { name: true } } },
+        })
+      : [];
+    if (teamRows.length !== teamIds.length) {
+      return Response.json({ error: "That person is not on one of those teams in this project." }, { status: 400 });
+    }
+    const rowByTeam = new Map(teamRows.map((r) => [r.teamId, r]));
+
+    // One transaction: the membership fields and the team %s land together.
+    const updated = await prisma.$transaction(async (tx) => {
+      const pm = await tx.projectMember.update({ where: { id: memberId }, data: update });
+      for (const t of teamInput) {
+        const row = rowByTeam.get(t.teamId.toLowerCase())!;
+        await tx.teamMember.update({ where: { id: row.id }, data: { allocationPercent: t.allocationPercent } });
+      }
+      return pm;
+    });
 
     // Recorded as the Members page records it, so every role change is in the
     // audit log whichever screen made it.
@@ -115,6 +151,18 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         ndaStatus: updated.ndaStatus,
       },
     );
+    // Team %s, labelled with the team's name at the time so history reads as it was.
+    if (teamInput.length) {
+      const before: Record<string, unknown> = {};
+      const after: Record<string, unknown> = {};
+      for (const t of teamInput) {
+        const row = rowByTeam.get(t.teamId.toLowerCase())!;
+        const label = `Team "${row.team.name}" %`;
+        before[label] = row.allocationPercent;
+        after[label] = t.allocationPercent;
+      }
+      await logPmFieldChanges({ orgId, subjectType: "staff", subjectId: memberId, userId: ctx.userId }, before, after);
+    }
 
     return success({ id: memberId });
   } catch (e) {

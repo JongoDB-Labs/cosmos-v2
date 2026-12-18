@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db/client";
  */
 export interface StaffRow {
   id: string; // projectMember id
+  orgMemberId: string; // joins a row to its cross-project allocation total
   userId: string;
   name: string;
   role: ProjectRole;
@@ -110,6 +111,7 @@ export async function loadStaffing(
       ndaOk(m.ndaStatus);
     return {
       id: m.id,
+      orgMemberId: m.orgMemberId,
       userId: m.orgMember.userId,
       name: m.orgMember.user.displayName,
       role: m.role,
