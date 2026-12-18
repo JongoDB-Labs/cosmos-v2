@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.587.1",
+    date: "2026-12-18",
+    title: "Sprint capacity uses your project's unit",
+    highlights: [
+      {
+        kind: "fix",
+        text: "The Plan capacity dialog now uses your project's unit: story points for software projects, hours for others. It used to always say hours, while Start Sprint and the Capacity panel read the same numbers as points in software projects. If you set capacity in hours in a software project, check it: it now shows as points.",
+      },
+      {
+        kind: "fix",
+        text: "For API users: sprint capacity is a number in the project's unit. `GET /api/v1/orgs/{orgId}/projects/{projectId}/intervals/{intervalId}/planning` returns it as `unit` (`points` or `hours`).",
+      },
+    ],
+  },
+  {
     version: "2.587.0",
     date: "2026-12-18",
     title: "Old ticket ids keep working after a move",

@@ -23,6 +23,11 @@ import {
 } from "@/lib/teams/ceremony-team-scope";
 import { notifyError } from "@/lib/errors/notify";
 import { fetchErrorOf } from "@/lib/query/json-fetcher";
+import {
+  type CapacityUnit,
+  unitAbbrev,
+  unitNoun,
+} from "@/lib/intervals/sprint-planning";
 
 interface CapacityEntry {
   userId: string;
@@ -47,6 +52,12 @@ interface CapacityDialogProps {
  * `entries` array and removes anyone omitted). Candidates are the PROJECT's
  * members with bots excluded — the route keys on User ids, so rows expose
  * `userId` explicitly rather than reusing `id` (which is the ProjectMember id).
+ *
+ * The numbers are in the project's capacity unit (story points for software
+ * projects, hours otherwise), read from /planning — the same source Start
+ * Sprint and the ceremony Capacity panel use, so all of them read a saved
+ * value the same way. Until both loads succeed nothing can be typed or saved:
+ * a number with no known unit would be misread later.
  */
 export function CapacityDialog({
   orgId,
@@ -93,21 +104,35 @@ export function CapacityDialog({
     [allMembers, teamId, roster],
   );
 
-  // userId -> hours, as a string for the controlled input.
-  const [hours, setHours] = useState<Record<string, string>>({});
+  // userId -> capacity in the project's unit, as a string for the controlled input.
+  const [values, setValues] = useState<Record<string, string>>({});
+  // The project's unit; null until /planning has loaded (or if it failed).
+  const [unit, setUnit] = useState<CapacityUnit | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const loadCapacity = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
-      const res = await fetch(`${basePath}/capacity`);
-      if (!res.ok) throw await fetchErrorOf(res);
-      const rows: CapacityEntry[] = await res.json();
+      const [capRes, planRes] = await Promise.all([
+        fetch(`${basePath}/capacity`),
+        fetch(`${basePath}/planning`),
+      ]);
+      if (!capRes.ok) throw await fetchErrorOf(capRes);
+      if (!planRes.ok) throw await fetchErrorOf(planRes);
+      const rows: CapacityEntry[] = await capRes.json();
+      const plan: { unit?: unknown } = await planRes.json();
+      if (plan.unit !== "points" && plan.unit !== "hours") {
+        throw new Error("Unknown capacity unit");
+      }
       const map: Record<string, string> = {};
       for (const r of rows) map[r.userId] = String(r.capacity);
-      setHours(map);
+      setValues(map);
+      setUnit(plan.unit);
     } catch (err) {
+      setLoadFailed(true);
       notifyError(err, "Couldn't load capacity.");
     } finally {
       setLoading(false);
@@ -123,7 +148,7 @@ export function CapacityDialog({
   async function save() {
     setSaving(true);
     try {
-      const entries = Object.entries(hours)
+      const entries = Object.entries(values)
         .map(([userId, h]) => ({ userId, capacity: Number(h) }))
         .filter((e) => Number.isFinite(e.capacity) && e.capacity > 0);
       const res = await fetch(`${basePath}/capacity`, {
@@ -142,14 +167,18 @@ export function CapacityDialog({
 
   // Totals the VISIBLE members, so a team's number is that team's number.
   //
-  // `hours` itself deliberately stays whole: `save()` sends every entry in it
+  // `values` itself deliberately stays whole: `save()` sends every entry in it
   // and the route REMOVES anyone omitted, so narrowing the state to the current
   // team would silently delete every other team's capacity the moment a lead
   // pressed Save. Filter what is rendered and summed, never what is stored.
   const total = members.reduce((sum, m) => {
-    const n = Number(hours[m.userId]);
+    const n = Number(values[m.userId]);
     return sum + (Number.isFinite(n) && n > 0 ? n : 0);
   }, 0);
+
+  // Both loads succeeded and the unit is known. Only then can anyone type or save.
+  const ready = !loading && !loadFailed && unit !== null;
+  const abbrev = unit ? unitAbbrev(unit) : null;
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -157,8 +186,9 @@ export function CapacityDialog({
         <DialogHeader>
           <DialogTitle>Capacity — {intervalName}</DialogTitle>
           <DialogDescription>
-            Planned hours per member for this interval. Used alongside velocity to
-            flag over-commitment.
+            {ready && unit
+              ? `Planned ${unitNoun(unit)} per member for this interval.`
+              : "Planned capacity per member for this interval."}
           </DialogDescription>
         </DialogHeader>
 
@@ -186,7 +216,11 @@ export function CapacityDialog({
           </div>
         ) : null}
 
-        {loading || !projectMembers ? (
+        {loadFailed ? (
+          <p className="py-4 text-sm text-muted-foreground">
+            Couldn&apos;t load capacity. Close and try again.
+          </p>
+        ) : !ready || !projectMembers ? (
           <div className="space-y-2 py-2">
             <Skeleton className="h-9 w-full" />
             <Skeleton className="h-9 w-full" />
@@ -209,15 +243,15 @@ export function CapacityDialog({
                     min={0}
                     step={1}
                     inputMode="numeric"
-                    aria-label={`Capacity hours for ${m.displayName}`}
+                    aria-label={`Capacity (${abbrev}) for ${m.displayName}`}
                     className="w-24"
                     disabled={!canEdit}
-                    value={hours[m.userId] ?? ""}
+                    value={values[m.userId] ?? ""}
                     onChange={(e) =>
-                      setHours((prev) => ({ ...prev, [m.userId]: e.target.value }))
+                      setValues((prev) => ({ ...prev, [m.userId]: e.target.value }))
                     }
                   />
-                  <span className="text-xs text-muted-foreground">hrs</span>
+                  <span className="text-xs text-muted-foreground">{abbrev}</span>
                 </div>
               </div>
             ))}
@@ -226,14 +260,21 @@ export function CapacityDialog({
 
         <DialogFooter className="items-center justify-between sm:justify-between">
           <span className="text-xs text-muted-foreground">
-            Total: <span className="font-medium text-foreground">{total} hrs</span>
+            {ready ? (
+              <>
+                Total:{" "}
+                <span className="font-medium text-foreground">
+                  {total} {abbrev}
+                </span>
+              </>
+            ) : null}
           </span>
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={onClose}>
               {canEdit ? "Cancel" : "Close"}
             </Button>
             {canEdit && (
-              <Button onClick={save} disabled={saving || loading}>
+              <Button onClick={save} disabled={saving || !ready}>
                 {saving ? "Saving…" : "Save capacity"}
               </Button>
             )}
