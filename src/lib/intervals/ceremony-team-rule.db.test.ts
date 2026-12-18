@@ -248,3 +248,16 @@ describe("Planning, sprint S", () => {
     expect(a.suggestions[user.a1]).toBeGreaterThan(0);
   });
 });
+
+// USMCPO-66: a non-UUID id reached a uuid column and came back as a 500.
+describe("a malformed team id", () => {
+  it("is a 400 on Review", async () => {
+    const r = await asOwner(ceremonyRoute, { projectId: P, intervalId: sprint.S }, `?boardId=${boardId}&teamId=not-a-uuid`);
+    expect([r.status, r.body.code]).toEqual([400, "invalid_request"]);
+  });
+
+  it("is a 400 on Planning", async () => {
+    const r = await asOwner(planningRoute, { projectId: P, intervalId: sprint.S }, "?teamId=not-a-uuid");
+    expect([r.status, r.body.code]).toEqual([400, "invalid_request"]);
+  });
+});

@@ -10,7 +10,7 @@ export const listIntervals = defineRoute({
   path: "/orgs/{orgId}/projects/{projectId}/intervals",
   operationId: "listIntervals",
   summary: "List intervals",
-  description: "The project's sprints, phases and Program Increments, newest first, each with its item count.",
+  description: "The project's sprints, phases and Program Increments, newest first, each with its item count (archived items are left out).",
   tags: ["Intervals"],
   stability: "stable",
   scopes: ["read"],

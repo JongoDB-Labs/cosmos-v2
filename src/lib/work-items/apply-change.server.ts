@@ -204,7 +204,11 @@ export function computeItemChange(args: {
   if (data.workCategory !== undefined) updateData.workCategory = data.workCategory;
   if (data.resolution !== undefined) updateData.resolution = data.resolution?.trim() || null;
   if (data.closeEvidenceNote !== undefined) updateData.closeEvidenceNote = data.closeEvidenceNote?.trim() || null;
-  if (data.archivedAt !== undefined) updateData.archivedAt = data.archivedAt ? new Date(data.archivedAt) : null;
+  // Archiving an item that is already archived keeps its first date: a sprint's
+  // numbers depend on whether it was archived before the sprint was completed.
+  if (data.archivedAt !== undefined) {
+    updateData.archivedAt = data.archivedAt ? (existing.archivedAt ?? new Date(data.archivedAt)) : null;
+  }
   if (data.highlight !== undefined) updateData.highlight = data.highlight;
   if (data.customFields !== undefined) {
     // MERGE partial custom-field updates into the existing JSON so a PUT

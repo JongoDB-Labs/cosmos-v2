@@ -4,6 +4,7 @@ import { getAuthContext } from "@/lib/auth/session";
 import { requireProjectRead } from "@/lib/rbac/require-project-read";
 import { teamItemScope } from "@/lib/teams/item-team.server";
 import { success, handleApiError } from "@/lib/api-helpers";
+import { countsInSprint } from "@/lib/intervals/sprint-items";
 import {
   capacityUnitForSector,
   committedTotal,
@@ -37,7 +38,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     const interval = await prisma.interval.findFirst({
       where: { id: intervalId, orgId, projectId },
-      select: { id: true, goal: true },
+      select: { id: true, goal: true, status: true, report: true },
     });
     if (!interval) return new Response("Interval not found", { status: 404 });
 
@@ -70,10 +71,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // Committed scope: everything currently pulled into the sprint, narrowed to
     // the team's work: items naming the team, plus team-less items assigned to
     // its people (USMCPO-65; the same rule as the board's team filter).
-    const items = await prisma.workItem.findMany({
-      where: { AND: [{ orgId, projectId, intervalId }, teamScope?.where ?? {}] },
-      select: { storyPoints: true, originalEstimate: true },
-    });
+    const items = (
+      await prisma.workItem.findMany({
+        where: { AND: [{ orgId, projectId, intervalId }, teamScope?.where ?? {}] },
+        select: { storyPoints: true, originalEstimate: true, archivedAt: true },
+      })
+    ).filter((i) => countsInSprint(i, interval));
     const committed = {
       total: committedTotal(items, unit),
       itemCount: items.length,
@@ -95,9 +98,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         where: { orgId, projectId, status: "COMPLETED" },
         orderBy: { number: "desc" },
         take: 3,
-        select: { id: true },
+        select: { id: true, status: true, report: true },
       });
       const completedIds = completed.map((c) => c.id);
+      const completedById = new Map(completed.map((c) => [c.id, c]));
       if (completedIds.length > 0) {
         const histItems = await prisma.workItem.findMany({
           where: {
@@ -106,12 +110,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
             intervalId: { in: completedIds },
             completedAt: { not: null },
           },
-          select: { assigneeId: true, storyPoints: true, intervalId: true },
+          select: { assigneeId: true, storyPoints: true, intervalId: true, archivedAt: true },
         });
         // userId → (intervalId → completed points in that sprint)
         const perMember = new Map<string, Map<string, number>>();
         for (const it of histItems) {
-          if (!it.assigneeId) continue;
+          if (!it.assigneeId || !countsInSprint(it, completedById.get(it.intervalId!)!)) continue;
           const byInterval = perMember.get(it.assigneeId) ?? new Map<string, number>();
           byInterval.set(
             it.intervalId!,
