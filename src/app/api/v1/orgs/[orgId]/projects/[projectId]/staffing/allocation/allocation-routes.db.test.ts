@@ -279,8 +279,8 @@ describe("PUT members allocationPercent", () => {
     // The export row for this add: its metadata carries the flag, not the number.
     const line = csv.split("\n").find((l) => l.includes(om.New))!;
     const meta = line.slice(line.indexOf("{"), line.lastIndexOf("}") + 1);
-    expect(meta).toContain("allocationSet");
-    expect(meta).not.toContain("37");
+    // Compare the parsed object, not a substring: a random id can contain "37".
+    expect(JSON.parse(meta.replace(/""/g, '"'))).toEqual({ orgMemberId: om.New, role: "MEMBER", allocationSet: "true" });
   });
 
   it("ignores the key on a role change and keeps the stored %", async () => {
