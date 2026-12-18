@@ -22,6 +22,8 @@ test.describe("@-tag any entity — chat", () => {
     page,
     signInAs,
   }) => {
+    // Two 20 s first-hit waits below: triple the 30 s test limit so they fit.
+    test.slow();
     await signInAs("alice@test.local");
     const composer = await openGeneral(page);
     await composer.pressSequentially("@Falcon", { delay: 30 });
