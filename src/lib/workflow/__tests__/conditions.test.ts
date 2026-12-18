@@ -49,6 +49,13 @@ describe("evaluateCondition", () => {
     expect(ev({ kind: "field", field: { custom: "root_cause" }, op: "isNotEmpty" })).toBe("false");
   });
 
+  it("compares a field that holds an id exactly, as written", () => {
+    const id = "ab12cd34-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    const c = ctx({ item: { ...ctx().item!, customFields: { ref: id } } });
+    expect(ev({ kind: "field", field: { custom: "ref" }, op: "eq", value: id }, c)).toBe("true");
+    expect(ev({ kind: "field", field: { custom: "ref" }, op: "eq", value: id.toUpperCase() }, c)).toBe("false");
+  });
+
   it("combines with all / any / not", () => {
     const yes: ConditionNode = { kind: "actorIsAssignee" };
     const no: ConditionNode = { kind: "actorIsCreator" };

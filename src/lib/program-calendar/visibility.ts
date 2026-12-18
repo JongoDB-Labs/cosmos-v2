@@ -75,10 +75,10 @@ export async function canAttachToProject(ctx: AuthContext, projectId: string): P
   if (!project) return false;
 
   const hidden = await hiddenProjectIds(ctx);
-  if (hidden.includes(projectId)) return false;
+  if (hidden.includes(project.id)) return false;
   if (isOrgAdministrator(ctx.orgRole)) return true;
   if (project.eventVisibility === "ORG") return true;
 
   const memberOf = await memberProjectIds(ctx);
-  return memberOf.has(projectId);
+  return memberOf.has(project.id);
 }
