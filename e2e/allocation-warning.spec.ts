@@ -168,10 +168,21 @@ test("team %s over the project % warn, save, and come back on reopen", async () 
   await openRow(bob, "Bob");
   const t1 = panel(bob).getByLabel(`T1 ${STAMP} %`);
   const t2 = panel(bob).getByLabel(`T2 ${STAMP} %`);
+  // Each box saves on blur with its own PATCH. Wait for both to land before
+  // reloading: a reload while one is in flight aborts it.
+  const saved = (n: number) => {
+    let seen = 0;
+    return bob.waitForResponse(
+      (r) => r.request().method() === "PATCH" && /\/staffing\/[^/]+$/.test(new URL(r.url()).pathname) && r.ok() && ++seen === n,
+      { timeout: 30_000 },
+    );
+  };
+  const bothSaved = saved(2);
   await t1.fill("30");
   await t1.blur();
   await t2.fill("30");
   await t2.blur();
+  await bothSaved;
   await expect(panel(bob).getByText(/Team split 60% is more than the project's 50%/)).toBeVisible();
   // His total stays under 100%: no over-allocation warning in the panel.
   await expect(panel(bob).getByRole("img", { name: "Over 100%" })).toHaveCount(0);
