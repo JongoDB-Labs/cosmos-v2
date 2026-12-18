@@ -65,4 +65,56 @@ test.describe("Boards — query language", () => {
     const mine = ((boards.data ?? boards) as { id: string; name: string }[]).find((b) => b.name === name);
     if (mine) await page.request.delete(`/api/v1/orgs/${org.id}/projects/${fal.id}/boards/${mine.id}`, { headers: { Origin: base } });
   });
+
+  // `blocked` is settled by the server from links, which change no work item:
+  // the board hears of them only through the live link events (USMCPO-78). A
+  // Table, because it has no live refresh of its own.
+  test("blocked = true follows a link added and removed elsewhere, without a reload", async ({ page, signInAs, baseURL }) => {
+    test.setTimeout(120_000);
+    const headers = { Origin: baseURL ?? "http://localhost:3000" };
+    await signInAs("alice@test.local");
+    await setQueryLanguage(page.request, true);
+    const list = async <T,>(path: string) => {
+      const body = await (await page.request.get(path)).json();
+      return (body.data ?? body) as T[];
+    };
+    const org = (await list<{ id: string; slug: string }>("/api/v1/orgs")).find((o) => o.slug === "test-org")!;
+    const fal = (await list<{ id: string; key: string }>(`/api/v1/orgs/${org.id}/projects`)).find((p) => p.key === "FAL")!;
+    const api = `/api/v1/orgs/${org.id}/projects/${fal.id}`;
+    const items = await list<{ id: string; title: string }>(`${api}/work-items`);
+    const idOf = (title: string) => items.find((i) => i.title === title)!.id;
+
+    const made = await page.request.post(`${api}/boards`, { data: { name: `Blocked board ${Date.now()}`, type: "TABLE" }, headers });
+    expect(made.ok(), await made.text()).toBe(true);
+    const madeBody = await made.json();
+    const board = (madeBody.data ?? madeBody) as { id: string; slug: string };
+    let linkId: string | null = null;
+    try {
+      // Both before the link is added, or its event could be missed, or the
+      // board's first answer could already hold it.
+      const stream = page.waitForResponse((r) => /\/orgs\/[^/]+\/events(\?|$)/.test(r.url()), { timeout: 60_000 });
+      const firstAnswer = page.waitForResponse((r) => r.url().endsWith("/work-items/query"), { timeout: 60_000 });
+      await page.goto(`/test-org/projects/FAL/boards/${board.slug}?cql=${encodeURIComponent("blocked = true")}&mode=advanced`);
+      await stream;
+      await (await firstAnswer).finished();
+      const card = page.getByRole("cell", { name: "Falcon radar upgrade" });
+      await expect(card).toBeHidden();
+
+      const linked = await page.request.post(`${api}/work-item-links`, {
+        data: { sourceItemId: idOf("Falcon telemetry pipeline"), targetItemId: idOf("Falcon radar upgrade"), type: "BLOCKS" },
+        headers,
+      });
+      expect(linked.ok(), await linked.text()).toBe(true);
+      const linkedBody = await linked.json();
+      linkId = (linkedBody.data ?? linkedBody).id as string;
+      await expect(card).toBeVisible({ timeout: 15_000 });
+
+      expect((await page.request.delete(`${api}/work-item-links/${linkId}`, { headers })).ok()).toBe(true);
+      linkId = null;
+      await expect(card).toBeHidden({ timeout: 15_000 });
+    } finally {
+      if (linkId) await page.request.delete(`${api}/work-item-links/${linkId}`, { headers });
+      await page.request.delete(`${api}/boards/${board.id}`, { headers });
+    }
+  });
 });
