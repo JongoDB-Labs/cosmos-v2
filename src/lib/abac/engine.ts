@@ -21,10 +21,13 @@
  *     "unresolvable" → the deny still fires (never silently bypassed). This is
  *     the fix for the fail-open-deny defect.
  *   - Numeric comparisons coerce numeric strings so a deny can't silently no-op.
+ *   - Attribute conditions on ids compare by value, as the database compares
+ *     them, not by spelling. (owns_resource still compares exactly.)
  *   - Attribute paths are own-property-only; __proto__/constructor/prototype
  *     segments and non-string paths are rejected. (R-6)
  *   - Malformed conditions are filtered at coerce time (no crash on bad JSON).
  */
+import { canonicalUuid } from "@/lib/ids";
 import { Permission, hasPermission, type PermissionKey } from "@/lib/rbac/permissions";
 
 export type AbacEffect = "allow" | "deny";
@@ -192,6 +195,12 @@ function resolveRelationship(
   return resolved ? "true" : "false";
 }
 
+/** The operators that compare identity or text. The numeric ones are left out, so
+ *  a long number is never read as an id. */
+const ID_OPERATORS = new Set<AbacOperator>(["eq", "ne", "in", "nin", "contains"]);
+
+const canonicalIfUuid = <T>(value: T): T | string => canonicalUuid(value) ?? value;
+
 function evalCondition(cond: AbacCondition, args: EvaluateAccessArgs): CondResult {
   if ("rel" in cond) return resolveRelationship(cond.rel, args);
   const actual = safeGet(args.resource, cond.attr);
@@ -203,6 +212,13 @@ function evalCondition(cond: AbacCondition, args: EvaluateAccessArgs): CondResul
   // with a missing attribute. (Authoring-time validation rejects these too.)
   const isSetOp = cond.op === "in" || cond.op === "nin";
   if (isSetOp !== Array.isArray(cond.value)) return "unresolvable";
+  // Here and not in compare(): the workflow engine shares compare(), and its
+  // conditions stay exact.
+  const id = ID_OPERATORS.has(cond.op) ? canonicalUuid(actual) : null;
+  if (id !== null) {
+    const expected = Array.isArray(cond.value) ? cond.value.map(canonicalIfUuid) : canonicalIfUuid(cond.value);
+    return compare(id, cond.op, expected) ? "true" : "false";
+  }
   return compare(actual, cond.op, cond.value) ? "true" : "false";
 }
 
