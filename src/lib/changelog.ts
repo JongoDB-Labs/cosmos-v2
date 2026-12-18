@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.587.2",
+    date: "2026-12-18",
+    title: "Sprint numbers leave out archived items",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Archived items no longer count in Sprint Planning, in Sprint Review or in a sprint's item count. When you complete a sprint, archived items stay in it instead of moving to the next sprint or the backlog. Work you archive after a sprint is completed still counts in that sprint's Review.",
+      },
+    ],
+  },
+  {
     version: "2.587.1",
     date: "2026-12-18",
     title: "Safer page redirects",
