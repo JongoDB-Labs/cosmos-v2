@@ -111,14 +111,16 @@ function setMembers(members: ProjectMemberRow[]) {
   >);
 }
 
-function renderDialog(props: Partial<{ viewerUserId: string; onClose: () => void }> = {}) {
+function renderDialog(
+  props: Partial<{ viewerUserId: string; onClose: () => void; canEdit: boolean }> = {},
+) {
   return render(
     <CapacityDialog
       orgId="o1"
       projectId="p1"
       intervalId="c1"
       intervalName="Sprint 5"
-      canEdit
+      canEdit={props.canEdit ?? true}
       viewerUserId={props.viewerUserId}
       onClose={props.onClose ?? (() => {})}
     />,
@@ -220,6 +222,65 @@ describe("CapacityDialog unit labels", () => {
     expect(dialog.textContent).not.toMatch(/pts|hrs|hours|story points/);
     expect(screen.queryByLabelText(/Capacity .* for Alice/)).toBeNull();
     expect(capacityPutBody(fetchMock)).toBeNull();
+  });
+
+  // The planning route answered 200 but with no unit, or one this dialog does
+  // not know. Guessing "hours" here would save a software team's points as
+  // hours, so it must be treated as a failed load.
+  it.each([
+    ["missing", { goal: "" }],
+    ["unknown", { unit: "days" }],
+  ] as const)("blocks editing and saving when the unit is %s", async (_name, plan) => {
+    setMembers([ALICE]);
+    const fetchMock = installFetch({ planning: plan, capacity: [ROW("u1", "Alice", 8)] });
+    renderDialog();
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(notifyError).toHaveBeenCalled();
+
+    const save = screen.getByRole("button", { name: "Save capacity" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(save);
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).not.toMatch(/pts|hrs|hours|story points/);
+    expect(screen.queryByLabelText(/Capacity .* for Alice/)).toBeNull();
+    expect(capacityPutBody(fetchMock)).toBeNull();
+  });
+
+  it("announces a failed load and tells an editor why Save is off", async () => {
+    setMembers([ALICE]);
+    installFetch({ planning: {}, planningStatus: 500 });
+    renderDialog();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/Couldn't load capacity/);
+    expect(alert.textContent).toMatch(/Saving is off until it loads/);
+    expect(alert.textContent).toMatch(/Close this dialog and open it again/);
+    // No button named in the text: editors see "Cancel", viewers "Close".
+    expect(alert.textContent).not.toMatch(/Cancel/);
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+
+    const save = screen.getByRole("button", { name: "Save capacity" });
+    expect(save.getAttribute("aria-describedby")).toBe(alert.id);
+    expect(alert.id).not.toBe("");
+  });
+
+  it("shows a viewer the load error without talking about saving", async () => {
+    setMembers([ALICE]);
+    installFetch({ planning: {}, planningStatus: 500 });
+    renderDialog({ canEdit: false });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/Couldn't load capacity/);
+    expect(alert.textContent).toMatch(/Close this dialog and open it again/);
+    expect(alert.textContent).not.toMatch(/Sav/);
+    // The footer button (the dialog's X is also named "Close").
+    expect(
+      screen.getAllByRole("button", { name: "Close" }).some((b) => b.textContent === "Close"),
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save capacity" })).toBeNull();
   });
 
   it("keeps other teams' saved rows when a team lead saves their own team", async () => {

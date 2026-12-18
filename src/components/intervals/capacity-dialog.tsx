@@ -29,6 +29,8 @@ import {
   unitNoun,
 } from "@/lib/intervals/sprint-planning";
 
+const LOAD_ERROR_ID = "capacity-load-error";
+
 interface CapacityEntry {
   userId: string;
   capacity: number;
@@ -217,8 +219,17 @@ export function CapacityDialog({
         ) : null}
 
         {loadFailed ? (
-          <p className="py-4 text-sm text-muted-foreground">
-            Couldn&apos;t load capacity. Close and try again.
+          // The only way to retry is to reopen the dialog. Editors see a
+          // "Cancel" button and viewers a "Close" one, so name the action, not
+          // the button. Save points here via aria-describedby.
+          <p
+            id={LOAD_ERROR_ID}
+            role="alert"
+            className="py-4 text-sm text-[var(--status-critical-text)]"
+          >
+            Couldn&apos;t load capacity.
+            {canEdit ? " Saving is off until it loads." : ""} Close this
+            dialog and open it again to retry.
           </p>
         ) : !ready || !projectMembers ? (
           <div className="space-y-2 py-2">
@@ -274,7 +285,11 @@ export function CapacityDialog({
               {canEdit ? "Cancel" : "Close"}
             </Button>
             {canEdit && (
-              <Button onClick={save} disabled={saving || !ready}>
+              <Button
+                onClick={save}
+                disabled={saving || !ready}
+                aria-describedby={loadFailed ? LOAD_ERROR_ID : undefined}
+              >
                 {saving ? "Saving…" : "Save capacity"}
               </Button>
             )}
