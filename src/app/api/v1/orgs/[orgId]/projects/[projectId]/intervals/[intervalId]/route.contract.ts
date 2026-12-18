@@ -10,7 +10,7 @@ export const getInterval = defineRoute({
   path: "/orgs/{orgId}/projects/{projectId}/intervals/{intervalId}",
   operationId: "getInterval",
   summary: "Get an interval",
-  description: "One interval with its work items, in board order.",
+  description: "One interval with its work items, in board order. Archived items are left out.",
   tags: ["Intervals"],
   stability: "stable",
   scopes: ["read"],
@@ -28,7 +28,8 @@ export const updateInterval = defineRoute({
     "Partial update. Setting `status` to `ACTIVE` starts it (409 while another sprint in the " +
     "project is active, and it also starts its Program Increment). A Program Increment can't be " +
     "started by hand, and completes only once every interval inside it has. A Program Increment " +
-    "is always top-level, so giving one a `parentId` is refused (400).",
+    "is always top-level, so giving one a `parentId` is refused (400). " +
+    "The item count leaves out archived items.",
   tags: ["Intervals"],
   stability: "stable",
   scopes: ["planning:write"],

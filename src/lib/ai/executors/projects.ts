@@ -153,7 +153,7 @@ export async function listIntervals(
     where,
     orderBy: { number: "desc" },
     take: Math.min(data.limit ?? 20, 50),
-    include: { _count: { select: { workItems: true } } },
+    include: { _count: { select: { workItems: { where: { orgId: ctx.orgId, projectId: data.projectId, archivedAt: null } } } } },
   });
 
   return { count: intervals.length, intervals };
@@ -399,7 +399,8 @@ export async function completeInterval(input: Record<string, unknown>, ctx: Tool
 
   const interval = await prisma.interval.findFirst({
     where: { id: data.intervalId, orgId: ctx.orgId, projectId: data.projectId },
-    include: { workItems: true },
+    // Only this project's own items that aren't archived, as the complete route reads them.
+    include: { workItems: { where: { orgId: ctx.orgId, projectId: data.projectId, archivedAt: null } } },
   });
   if (!interval) return { error: "Interval not found" };
   if (interval.status !== "ACTIVE") return { error: "Only active intervals can be completed" };
