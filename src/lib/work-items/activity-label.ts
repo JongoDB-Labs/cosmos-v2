@@ -39,6 +39,9 @@ const FIELD_LABELS: Record<string, string> = {
   // COSMOS-207: recorded with the other item's ticket ref as the value.
   mergedIntoId: "merged into",
   mergedFrom: "merged in",
+  // Written by the move script when a project's tickets move into another
+  // (src/lib/projects/moved.ts): the old id and the new one.
+  ticketKey: "ticket ID",
 };
 
 /** Friendly name for an activity's changed field (e.g. "assigneeId" → "assignee"). */

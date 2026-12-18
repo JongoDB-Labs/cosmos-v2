@@ -14,6 +14,7 @@ import {
   listItemLinks,
   linkItems,
   unlinkItems,
+  movedListRefusal,
 } from "./executors/work-items";
 import { draftWorkItemBatch } from "./executors/work-item-batches";
 import { searchWorkItems, describeCql } from "./executors/cql";
@@ -868,7 +869,10 @@ async function queryWorkItems(input: Record<string, unknown>, ctx: ToolContext) 
       input.teamId as string,
       input.projectId ? [input.projectId as string] : readable,
     );
-    if ("error" in team) return team;
+    if ("error" in team) {
+      // A named moved project says so first, as listWorkItems does.
+      return (input.projectId ? await movedListRefusal(ctx.orgId, input.projectId as string) : null) ?? team;
+    }
     where.projectId = team.projectId;
     where.AND = [team.where];
   }
@@ -884,6 +888,12 @@ async function queryWorkItems(input: Record<string, unknown>, ctx: ToolContext) 
       ticketNumber: true, tags: true,
     },
   });
+  // A named moved project says so rather than listing nothing; read after the
+  // tickets, for the reason given at movedListRefusal.
+  if (input.projectId) {
+    const moved = await movedListRefusal(ctx.orgId, input.projectId as string);
+    if (moved) return moved;
+  }
   return { count: items.length, items };
 }
 

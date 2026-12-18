@@ -18,12 +18,19 @@ import { quote } from "./print";
 import { cqlLexer, Identifier, KEYWORDS } from "./lexer";
 import { loadSchemaCustomFields } from "./resolve.server";
 import { escapeLike } from "./like";
+import { findMovedKeys, movedTarget } from "@/lib/projects/moved.server";
 
 export interface Suggestion {
   label: string;
   insert: string;
   detail?: string;
   kind: "user" | "project" | "type" | "status" | "sprint" | "team" | "label" | "item" | "value" | "function" | "keyword";
+  /**
+   * The text this suggestion answers to, when it differs from `label`: the old
+   * id of a moved ticket (`ACME-45` for `NEW-1045`). The editor matches what
+   * was typed against it and still shows and inserts the new id.
+   */
+  match?: string;
 }
 
 const KEYWORD_WORDS = new Set(KEYWORDS.map((k) => k.name.toLowerCase()));
@@ -259,6 +266,33 @@ async function refSuggestions(
       const m = /^([A-Za-z][A-Za-z0-9_]*)-(\d*)$/.exec(prefix);
       const projects = await prisma.project.findMany({ where: { orgId, id: { in: readable } }, select: { id: true, key: true } });
       const keyOf = new Map(projects.map((p) => [p.id, p.key]));
+      // A moved project's key (src/lib/projects/moved.ts) lists the moved
+      // tickets of the new project, if that one is readable, and nothing else:
+      // never the bare number elsewhere, never a title search.
+      const moved = m ? (await findMovedKeys(prisma, orgId, [m[1]])).get(m[1].toLowerCase()) : undefined;
+      if (m && moved) {
+        const mk = moved.marker;
+        const readableLc = new Set(readable.map((id) => id.toLowerCase()));
+        if (!readableLc.has(mk.projectId)) return [];
+        let numbers: { equals: number } | { gte: number; lte: number };
+        if (m[2]) {
+          const target = movedTarget(moved, Number(m[2]), (id) => readableLc.has(id));
+          if (!target) return [];
+          numbers = { equals: target.ticketNumber };
+        } else {
+          numbers = { gte: mk.offset + 1, lte: mk.offset + mk.maxNumber };
+        }
+        const rows = await prisma.workItem.findMany({
+          where: { orgId, projectId: mk.projectId, archivedAt: null, ticketNumber: numbers },
+          select: { projectId: true, ticketNumber: true, title: true },
+          take: limit,
+          orderBy: { updatedAt: "desc" },
+        });
+        return rows.map((r) => {
+          const key = `${keyOf.get(r.projectId) ?? "?"}-${r.ticketNumber}`;
+          return { label: key, insert: key, detail: r.title, kind: "item" as const, match: `${moved.key}-${r.ticketNumber - mk.offset}` };
+        });
+      }
       const project = m ? projects.find((p) => p.key.toLowerCase() === m[1].toLowerCase()) : undefined;
       const rows = await prisma.workItem.findMany({
         where: {
