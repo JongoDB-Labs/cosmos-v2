@@ -190,6 +190,9 @@ const INLINE: Record<string, Record<string, string>> = {
   [`${API}projects/[projectId]/boards/[boardId]/standup/route.ts`]: {
     ids: "a read: intersected with this project's non-archived items (loadStandupSummary); nothing is stored",
   },
+  [`${API}projects/[projectId]/staffing/[memberId]/route.ts`]: {
+    teamId: "inline: each must be a team of this project the member is on (teamMember lookup with team.projectId), else 400 and nothing is written",
+  },
   [`${API}agent-policy/route.ts`]: {
     allowedProjectIds: "an allowlist that only narrows what the assistant may touch: an id that isn't the org's own project matches nothing",
   },

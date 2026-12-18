@@ -167,6 +167,18 @@ export interface PmEntityDrawerProps {
    * phase drawer passes this; every other subject leaves it out.
    */
   phaseClosure?: { phase: PhaseClosureState; onChanged?: () => void };
+  /**
+   * Extra content under the fields (the staffing register's allocation panel).
+   * `refreshActivity` refetches this drawer's Activity tab. Other registers
+   * leave it out and render as before.
+   */
+  extra?: (api: { refreshActivity(): void }) => React.ReactNode;
+  /**
+   * Told what an editable field holds while it is being typed (`null` for a
+   * cleared box), and, once that field's save settles, `undefined` with the
+   * outcome. Lets a parent preview an unsaved value. Optional.
+   */
+  onFieldDraft?: (key: string, value: string | number | null | undefined, outcome?: "saved" | "failed") => void;
 }
 
 // Comment shape from the pm-comments GET contract.
@@ -246,6 +258,8 @@ export function PmEntityDrawer({
   open,
   onOpenChange,
   onSaved,
+  extra,
+  onFieldDraft,
 }: PmEntityDrawerProps) {
   const orgSlug = useOrgSlug();
   const qc = useQueryClient();
@@ -335,18 +349,20 @@ export function PmEntityDrawer({
             body: JSON.stringify({ [key]: wire }),
           });
         onSaved?.();
+        onFieldDraft?.(key, undefined, "saved");
         // A field change may have produced derived/audited changes server-side
         // (score/level) and an Activity row — refresh the activity log.
         invalidateActivity();
       } catch (err) {
         // Revert just this field.
         setValues((v) => ({ ...v, [key]: prev }));
+        onFieldDraft?.(key, undefined, "failed");
         notifyError(err, "Couldn't save the change.");
       }
     },
     // patchPath/fields are stable enough per-open; values setter is stable.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [patchPath, onSaved, fields, patch],
+    [patchPath, onSaved, fields, patch, onFieldDraft],
   );
 
   // --- Comment composer (with @-mention typeahead) ---------------------------
@@ -543,7 +559,10 @@ export function PmEntityDrawer({
                 key={f.key}
                 field={f}
                 value={values[f.key] ?? null}
-                onLocalChange={(v) => setValues((s) => ({ ...s, [f.key]: v }))}
+                onLocalChange={(v) => {
+                  setValues((s) => ({ ...s, [f.key]: v }));
+                  onFieldDraft?.(f.key, v);
+                }}
                 onCommit={(v) =>
                   void patchField(
                     f.key,
@@ -554,6 +573,8 @@ export function PmEntityDrawer({
               />
             ))}
           </div>
+
+          {extra?.({ refreshActivity: invalidateActivity })}
 
           <Separator />
 
@@ -935,6 +956,7 @@ function DrawerField({
       ) : field.type === "number" ? (
         <Input
           type="number"
+          aria-label={field.label}
           min={field.min}
           max={field.max}
           value={value == null ? "" : String(value)}

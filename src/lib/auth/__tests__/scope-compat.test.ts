@@ -121,6 +121,9 @@ const NEW_SESSION_ONLY = new Set([
   "getWorkItemBatchCapacity",
   "commitWorkItemBatch",
   "searchWorkItemBatchParents",
+  // USMCPO-59: the Members "Add" row's allocation preview. New, browser-only
+  // (empty scopes); its gate is the roster gate, which reads no bit here.
+  "getAllocationPreview",
 ]);
 /**
  * Not an exception, a gap in what this test reads: these handlers gate a key

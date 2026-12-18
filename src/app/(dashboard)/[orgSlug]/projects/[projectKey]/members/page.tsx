@@ -6,6 +6,7 @@ import { canManageProject } from "@/lib/rbac/scope";
 import { ProjectMembersManager } from "@/components/projects/project-members-manager";
 import { ProjectTeamsSection } from "@/components/projects/project-teams-section";
 import { escapeLike } from "@/lib/query/like";
+import { Permission } from "@/lib/rbac/permissions";
 
 type PageParams = {
   params: Promise<{ orgSlug: string; projectKey: string }>;
@@ -30,6 +31,9 @@ export default async function ProjectMembersPage({ params }: PageParams) {
   // Inheriting check: org admins (PROJECT_MANAGE) or a MANAGER of this project
   // can edit; everyone else sees it read-only.
   const canManage = await canManageProject(ctx, project.id);
+  // Adding people is the roster gate exactly (`requireRosterManage`): PROJECT_MANAGE
+  // on this project, which the default PROJECT_UPDATE check above can differ from.
+  const canManageRoster = await canManageProject(ctx, project.id, Permission.PROJECT_MANAGE);
 
   return (
     <div className="mx-auto max-w-3xl pb-6">
@@ -38,6 +42,7 @@ export default async function ProjectMembersPage({ params }: PageParams) {
         projectId={project.id}
         projectName={project.name}
         canManage={canManage}
+        canManageRoster={canManageRoster}
       />
       <ProjectTeamsSection
         orgId={ctx.orgId}
