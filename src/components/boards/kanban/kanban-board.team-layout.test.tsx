@@ -122,6 +122,7 @@ const teamA: EffectiveTeam = { active: true, teamId: "tA", locked: false };
 const moreFilters = () => screen.getByRole("button", { name: /More filters|Fewer filters/ });
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/acme/projects/P1/boards/b1"); // the mocked usePathname
   h.eff = { active: false };
   h.search = "";
   h.replace.mockClear();
