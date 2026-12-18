@@ -287,3 +287,32 @@ describe("an event cannot be declassified by whoever can merely see it", () => {
     });
   });
 });
+
+describe("attaching asks about the project, however its id is written", () => {
+  // Letters in the ids, so their upper case is a different text.
+  const restricted = `ab12cd34-0000-4000-8000-${stamp.padEnd(12, "0").replace(/[^0-9a-f]/g, "a")}`;
+  const own = `cd34ab12-0000-4000-8000-${stamp.padEnd(12, "0").replace(/[^0-9a-f]/g, "a")}`;
+
+  beforeAll(async () => {
+    const k = stamp.slice(0, 3).toUpperCase();
+    await prisma.project.create({
+      data: { id: restricted, orgId, name: "Restricted", key: `VR${k}`, teamScopedAccess: true, eventVisibility: "ORG" },
+    });
+    await prisma.project.create({ data: { id: own, orgId, name: "Own", key: `VW${k}` } });
+    const am = await prisma.orgMember.findFirstOrThrow({ where: { orgId, userId: alice }, select: { id: true } });
+    await prisma.projectMember.create({ data: { projectId: own, orgMemberId: am.id, role: "MEMBER" } });
+  });
+
+  it("refuses a restricted project to a non-member (guard)", async () => {
+    expect(await canAttachToProject(member(bob), restricted)).toBe(false);
+  });
+  it("refuses a restricted project to a non-member, id in upper case", async () => {
+    expect(await canAttachToProject(member(bob), restricted.toUpperCase())).toBe(false);
+  });
+  it("accepts a member's own project (guard)", async () => {
+    expect(await canAttachToProject(member(alice), own)).toBe(true);
+  });
+  it("accepts a member's own project, id in upper case", async () => {
+    expect(await canAttachToProject(member(alice), own.toUpperCase())).toBe(true);
+  });
+});
