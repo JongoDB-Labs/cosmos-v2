@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.586.4",
+    date: "2026-12-17",
+    title: "Backlog order with filters on",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Dragging an item on the Backlog while a filter is on no longer changes the place of the items you can't see.",
+      },
+    ],
+  },
+  {
     version: "2.585.1",
     date: "2026-12-17",
     title: "Safer bot replies in chat",
