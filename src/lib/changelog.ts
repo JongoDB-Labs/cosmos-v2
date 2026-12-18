@@ -49,7 +49,7 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.587.1",
+    version: "2.587.3",
     date: "2026-12-18",
     title: "Sprint capacity uses your project's unit",
     highlights: [
@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
       {
         kind: "fix",
         text: "For API users: sprint capacity is a number in the project's unit. `GET /api/v1/orgs/{orgId}/projects/{projectId}/intervals/{intervalId}/planning` returns it as `unit` (`points` or `hours`).",
+      },
+    ],
+  },
+  {
+    version: "2.587.1",
+    date: "2026-12-18",
+    title: "Safer page redirects",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Pages that send you on to another page now encode the organization and project in the address. Nothing looks different.",
       },
     ],
   },
