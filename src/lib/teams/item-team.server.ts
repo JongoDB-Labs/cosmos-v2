@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
+import { isUuid } from "@/lib/ids";
+import { ProblemError } from "@/lib/openapi/problem";
 import type { TeamRoster } from "@/lib/query/env";
 import { teamWorkItemWhere } from "@/lib/teams/item-teams";
 
@@ -70,9 +72,10 @@ export async function loadTeamRosters(
  * plus team-less items assigned to its current members. Also returns the
  * member ids, for the per-person halves (capacity, suggestions).
  *
- * null when no team is asked for ("All teams"). A team that does not exist, or
- * is another project's, matches NOTHING: not `teamWorkItemWhere(teamId, [])`,
- * which would still match old items left pointing at that foreign team.
+ * null when no team is asked for ("All teams"). A malformed id is a 400. A
+ * well-formed one that does not exist, or is another project's, matches
+ * NOTHING: not `teamWorkItemWhere(teamId, [])`, which would still match old
+ * items left pointing at that foreign team.
  */
 export async function teamItemScope(
   db: Pick<Prisma.TransactionClient, "team">,
@@ -80,6 +83,7 @@ export async function teamItemScope(
   teamId: string | null | undefined,
 ): Promise<{ memberUserIds: string[]; where: Prisma.WorkItemWhereInput } | null> {
   if (!teamId) return null;
+  if (!isUuid(teamId)) throw new ProblemError(400, "invalid_request", "teamId isn't a valid id");
   const team = await db.team.findFirst({
     where: { id: teamId, projectId },
     select: {
