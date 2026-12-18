@@ -4,7 +4,7 @@ import { getAuthContext } from "@/lib/auth/session";
 import { hasPermission, Permission } from "@/lib/rbac/permissions";
 import { success, handleApiError } from "@/lib/api-helpers";
 import { getReadableProjectIds, runWorkItemQuery } from "@/lib/work-items/query";
-import { escapeLike } from "@/lib/query/like";
+import { resolveTicketKey } from "@/lib/work-items/query/ticket-key.server";
 import { withIssueAvatars } from "@/lib/work-items/query/project";
 
 type RouteParams = { params: Promise<{ orgId: string; itemId: string }> };
@@ -43,33 +43,13 @@ export async function GET(_request: NextRequest, { params }: RouteParams) {
     // is only unique per project, so a duplicate ticket number across two
     // readable projects is deliberately not resolved — better no answer than a
     // silent guess at which one was meant.
+    // The rule lives in resolveTicketKey, shared with findReadableWorkItem.
+    // An old id of a moved project opens the moved ticket, behind the same
+    // readable set.
     let resolvedId = itemId;
-    const key = /^([A-Za-z][A-Za-z0-9_]*)-(\d+)$/.exec(itemId.trim());
-    if (key) {
-      // Two steps, because WorkItem has no `project` RELATION — only the
-      // scalar projectId — so the key cannot be matched in one where clause.
-      // (tsc is blind to this; it only showed up on a real request.)
-      const projects = await prisma.project.findMany({
-        where: {
-          orgId,
-          id: { in: allowedProjectIds },
-          key: { equals: escapeLike(key[1]), mode: "insensitive" },
-        },
-        select: { id: true },
-        take: 2,
-      });
-      if (projects.length !== 1) return new Response("Not found", { status: 404 });
-      const match = await prisma.workItem.findFirst({
-        where: {
-          orgId,
-          projectId: projects[0].id,
-          ticketNumber: Number(key[2]),
-        },
-        select: { id: true },
-      });
-      if (!match) return new Response("Not found", { status: 404 });
-      resolvedId = match.id;
-    }
+    const fromKey = await resolveTicketKey(orgId, allowedProjectIds, itemId);
+    if (fromKey === null) return new Response("Not found", { status: 404 });
+    if (fromKey !== undefined) resolvedId = fromKey;
 
     const result = await runWorkItemQuery({
       orgId,

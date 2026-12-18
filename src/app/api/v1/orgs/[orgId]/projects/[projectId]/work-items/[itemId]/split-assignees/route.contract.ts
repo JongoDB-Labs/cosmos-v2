@@ -16,5 +16,5 @@ export const splitWorkItemAssignees = defineRoute({
   scopes: ["items:write"],
   request: { params: z.object({ orgId: Uuid, projectId: Uuid, itemId: Uuid }) },
   responses: { 201: SplitResult },
-  errors: [400, 401, 403, 404],
+  errors: [400, 401, 403, 404, 409],
 });

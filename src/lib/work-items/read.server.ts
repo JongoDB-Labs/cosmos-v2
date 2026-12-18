@@ -158,6 +158,9 @@ export const ACTIVITY_VALUE_FIELDS: ReadonlySet<string> = new Set([
   // The closing rule's "no file needed" reason: readable on the item itself by
   // anyone who can read the history, and the audit trail is why it exists.
   "closeEvidenceNote",
+  // A ticket's old and new id after its project moved: ids anyone who can read
+  // the ticket already sees on it.
+  "ticketKey",
 ]);
 
 /** Activity rows as the history returns them: values only for ACTIVITY_VALUE_FIELDS. */

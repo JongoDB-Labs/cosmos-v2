@@ -26,8 +26,12 @@ import {
 const SOURCE = readFileSync(join(process.cwd(), "src/lib/work-items/allocate.ts"), "utf8");
 
 /** A transaction client that records the order of what it was asked to do. */
-function mockTx(maxTicket: number | null = null, maxSort: number | null = null) {
+function mockTx(maxTicket: number | null = null, maxSort: number | null = null, settings: unknown = {}) {
   const calls: string[] = [];
+  const findFirst = vi.fn(async () => {
+    calls.push("marker:project");
+    return { settings };
+  });
   const executeRaw = vi.fn(async (strings: TemplateStringsArray, ...params: unknown[]) => {
     calls.push(`lock:${strings.join("?").trim()}|${params.join(",")}`);
     return 1;
@@ -40,7 +44,8 @@ function mockTx(maxTicket: number | null = null, maxSort: number | null = null) 
     calls,
     executeRaw,
     aggregate,
-    tx: { $executeRaw: executeRaw, workItem: { aggregate } } as never,
+    findFirst,
+    tx: { $executeRaw: executeRaw, workItem: { aggregate }, project: { findFirst } } as never,
   };
 }
 
@@ -59,7 +64,41 @@ describe("allocateTicketNumber locks before it reads", () => {
     // already been captured by the time anyone else is excluded.
     const m = mockTx(4);
     await allocateTicketNumber(m.tx, { orgId: "o1", projectId: "p1" });
-    expect(m.calls.map((c) => c.split(":")[0])).toEqual(["lock", "read"]);
+    expect(m.calls.map((c) => c.split(":")[0])).toEqual(["lock", "marker", "read"]);
+  });
+
+  it("hashes the project id as a uuid, so any letter case takes the same lock", async () => {
+    const m = mockTx(1);
+    await allocateTicketNumber(m.tx, { orgId: "o1", projectId: "p1" });
+    expect(m.executeRaw.mock.calls[0][0].join("?")).toContain("hashtext((?::uuid)::text)");
+  });
+});
+
+describe("a moved project takes no new tickets", () => {
+  const moved = { movedTo: { projectId: "1e5fd279-0000-4000-8000-000000000001", offset: 100, maxNumber: 50 } };
+
+  it("reads the marker after the lock and before the maximum, and refuses with 409 project_moved", async () => {
+    // The move script writes the marker while holding the same lock. Read
+    // before the lock, the marker could be missed by a create that then waits
+    // and numbers a ticket into the moved project.
+    const m = mockTx(4, null, moved);
+    await expect(allocateTicketNumber(m.tx, { orgId: "o1", projectId: "p1" })).rejects.toMatchObject({
+      status: 409,
+      code: "project_moved",
+    });
+    expect(m.calls.map((c) => c.split(":")[0])).toEqual(["lock", "marker"]);
+  });
+
+  it("refuses the bulk allocation too", async () => {
+    await expect(allocateTicketNumbers(mockTx(4, null, moved).tx, { orgId: "o1", projectId: "p1" }, 3)).rejects.toMatchObject({
+      code: "project_moved",
+    });
+  });
+
+  it("a null or malformed marker counts as none", async () => {
+    for (const settings of [{ movedTo: null }, { movedTo: { projectId: "x", offset: 1, maxNumber: 1 } }, null]) {
+      await expect(allocateTicketNumber(mockTx(4, null, settings).tx, { orgId: "o1", projectId: "p1" })).resolves.toBe(5);
+    }
   });
 
   it("keys the lock on the project, so two projects never block each other", async () => {
@@ -133,35 +172,9 @@ describe("allocateSortOrder is deliberately NOT locked", () => {
   });
 });
 
-describe("every creation path goes through the allocator", () => {
-  // The original defect was not that the allocator was wrong — it was that its
-  // doc comment claimed a transaction alone made allocation safe, and seven
-  // other call sites hand-rolled `max + 1` on the strength of it. A fixed
-  // allocator that half the product bypasses fixes half the product.
-  const CALLERS = [
-    "src/lib/files/convert.ts",
-    "src/lib/ingest/items.ts",
-    "src/lib/feedback/remediate.ts",
-    "src/lib/ai/executors/work-items.ts",
-    "src/lib/import/import-engine.ts",
-    "src/app/api/v1/orgs/[orgId]/projects/[projectId]/work-items/route.ts",
-    "src/app/api/v1/orgs/[orgId]/projects/[projectId]/work-items/[itemId]/duplicate/route.ts",
-  ];
-
-  it.each(CALLERS)("%s allocates through the shared helper", (rel) => {
-    const src = readFileSync(join(process.cwd(), rel), "utf8");
-    expect(src).toContain("allocateTicketNumber");
-    // The shape that caused this: reading the max inline and adding one.
-    expect(src).not.toContain("_max: { ticketNumber: true }");
-  });
-
-  it("the check above would catch a reintroduced inline allocation", () => {
-    // Positive control: the assertion is only worth anything if the string it
-    // forbids is the one a regression would actually contain.
-    const regressed = 'const m = await tx.workItem.aggregate({ _max: { ticketNumber: true } });';
-    expect(regressed).toContain("_max: { ticketNumber: true }");
-  });
-});
+// Every creation path going through the allocator is checked per function, from
+// the source, in src/lib/projects/__tests__/moved-guards.test.ts. (It replaced
+// a hand-kept list of callers here, which a new path could miss.)
 
 describe("the lock is present in the source", () => {
   it("allocate.ts calls pg_advisory_xact_lock", () => {

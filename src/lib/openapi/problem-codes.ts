@@ -31,6 +31,9 @@ export const PROBLEM_CODES = {
   // The closing rule on a deliverable or phase (src/lib/pm/closing-evidence.ts).
   close_evidence_required: "Supporting file or reason required",
   closed_read_only: "Closed and read-only",
+  // A project whose tickets moved to another project takes no new ones and
+  // can't be deleted (src/lib/projects/moved.ts).
+  project_moved: "Project moved",
 } as const;
 
 export type ProblemCode = keyof typeof PROBLEM_CODES;

@@ -41,6 +41,7 @@ import { ID_SET_MAX, diag, tooBroad, type CqlDiagnostic, type Span } from "./err
 import { withStatementTimeout } from "./timeout.server";
 import type { CustomFieldType, SchemaCustomField } from "./typecheck";
 import { escapeLike } from "./like";
+import { findMovedKeys, movedTarget } from "@/lib/projects/moved.server";
 
 /** A dashboard variable's value as a caller supplies it: ids/names, or nothing (= everyone). */
 export type VarInput = string | number | boolean | null | undefined | (string | number | boolean)[];
@@ -281,10 +282,23 @@ export async function resolveQuery(a: ResolveArgs): Promise<ResolveResult> {
   ]);
 
   // Items: `ACME-12` (readable project key + number) or a readable item's id.
+  // The key of a moved project (src/lib/projects/moved.ts) finds the moved
+  // ticket in the new project, if that one is readable; it is indexed under the
+  // typed old key too, below, while its label stays the new id.
   const projectByKey = new Map(projects.map((p) => [p.key.toLowerCase(), p]));
-  const itemKeys = [...wanted.item]
-    .map((s) => KEY_RE.exec(s))
-    .filter((m): m is RegExpExecArray => !!m)
+  const keyMatches = [...wanted.item].map((s) => KEY_RE.exec(s)).filter((m): m is RegExpExecArray => !!m);
+  const movedKeys = keyMatches.length ? await findMovedKeys(prisma, orgId, keyMatches.map((m) => m[1])) : new Map();
+  const readableLc = new Set(readableIds.map((id) => id.toLowerCase()));
+  /** Typed old key (lower case) → the moved ticket it points to. */
+  const movedAlias = new Map<string, { projectId: string; ticketNumber: number }>();
+  for (const m of keyMatches) {
+    const moved = movedKeys.get(m[1].toLowerCase());
+    if (!moved) continue;
+    const target = movedTarget(moved, Number(m[2]), (id) => readableLc.has(id));
+    if (target) movedAlias.set(m[0].toLowerCase(), target);
+  }
+  const itemKeys = keyMatches
+    .filter((m) => !movedKeys.has(m[1].toLowerCase()))
     .map((m) => ({ project: projectByKey.get(m[1].toLowerCase()), n: Number(m[2]) }))
     .filter((x) => !!x.project);
   const itemRows = wanted.item.size
@@ -295,6 +309,7 @@ export async function resolveQuery(a: ResolveArgs): Promise<ResolveResult> {
           OR: [
             { id: { in: [...wanted.item].filter(isUuid) } },
             ...itemKeys.map((x) => ({ projectId: x.project!.id, ticketNumber: x.n })),
+            ...[...movedAlias.values()],
           ],
         },
         select: { id: true, projectId: true, ticketNumber: true, title: true },
@@ -365,6 +380,12 @@ export async function resolveQuery(a: ResolveArgs): Promise<ResolveResult> {
     const ref: Ref = { t: "ref", entity: "item", id: w.id, label: `${projectKeyById.get(w.projectId) ?? "?"}-${w.ticketNumber}` };
     put("item", ref.label!, ref);
     put("item", w.id, ref);
+  }
+  // Old ids of moved tickets, under the key as typed; the label stays the new id.
+  for (const [typed, target] of movedAlias) {
+    const w = itemRows.find((r) => r.ticketNumber === target.ticketNumber && r.projectId.toLowerCase() === target.projectId);
+    const ref = w && index.get("item")?.get(lc(w.id))?.[0];
+    if (ref) put("item", typed, ref);
   }
 
   // ── 4. Rewrite literals to refs ────────────────────────────────────────────
