@@ -294,7 +294,7 @@ export async function createWorkItem(
   // A project whose tickets moved takes no new ones: said here, before the
   // parent and sprint checks, so the answer is "moved" and not one of theirs.
   // Written out, not imported: the withheld-result list reads constants only
-  // (refusal.arch.test.ts); moved-refusal.test.ts keeps it equal to
+  // (refusal.arch.test.ts); src/lib/projects/moved.test.ts keeps it equal to
   // PROJECT_MOVED_TEXT.
   if (await isProjectMoved(prisma, { orgId: ctx.orgId, projectId: data.projectId })) {
     return { error: "This project moved to another project. Its old ticket ids still work." };

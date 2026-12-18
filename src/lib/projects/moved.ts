@@ -40,6 +40,10 @@ export const PROJECT_MOVED_TEXT = "This project moved to another project. Its ol
 export const PROJECT_MOVED_DELETE_TEXT =
   "This project can't be deleted: its old ticket ids point to tickets that moved to another project.";
 
+/** The text a refused delete of the project tickets moved INTO gives. Names no project. */
+export const PROJECT_MOVED_TARGET_DELETE_TEXT =
+  "This project can't be deleted: old ticket ids of another project point to its tickets.";
+
 function isWholeNumber(v: unknown, min: number): v is number {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= min && v <= INT4_MAX;
 }
@@ -55,6 +59,8 @@ export function movedToOf(settings: unknown): MovedTo | null {
   if (!m || typeof m !== "object" || Array.isArray(m)) return null;
   const { projectId, offset, maxNumber } = m as Record<string, unknown>;
   if (!isUuid(projectId) || !isWholeNumber(offset, 0) || !isWholeNumber(maxNumber, 1)) return null;
+  // Every moved number must fit the column, so range queries never overflow.
+  if (offset + maxNumber > INT4_MAX) return null;
   return { projectId: projectId.toLowerCase(), offset, maxNumber };
 }
 

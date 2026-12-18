@@ -261,12 +261,13 @@ const TICKET_ID_TEXT = /^[A-Za-z][A-Za-z0-9_]*-\d*$/;
 
 /**
  * Whether the options fetched earlier still answer the text typed since. Not
- * once it looks like a ticket id (`ACME-`, `ACME-4`): the server is asked
+ * once it looks like a ticket id (`ACME-`, `ACME-4`, `"ACME-4`): the server is asked
  * again at each key, because results fetched at `A` hold no ticket of a moved
  * project, whose old id only the server can match (src/lib/projects/moved.ts).
  */
 export function keepOptions(text: string): boolean {
-  return VALUE_TEXT.test(text) && !TICKET_ID_TEXT.test(text);
+  // A quoted value starts at its quote; the ticket id is what follows it.
+  return VALUE_TEXT.test(text) && !TICKET_ID_TEXT.test(text.replace(/^["']/, ""));
 }
 
 // ── lint ─────────────────────────────────────────────────────────────────────

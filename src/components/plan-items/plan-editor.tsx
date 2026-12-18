@@ -15,7 +15,7 @@ import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { UnsavedChangesGuard } from "@/components/ui/unsaved-changes-guard";
 import { useOrgQueryKey } from "@/lib/query/keys";
 import { useOrgMutation } from "@/lib/query/use-org-mutation";
-import { FetchError } from "@/lib/query/json-fetcher";
+import { FetchError, serverReason } from "@/lib/query/json-fetcher";
 import { notifyError } from "@/lib/errors/notify";
 import { cn } from "@/lib/utils";
 import type { CapacityUnit } from "@/lib/intervals/sprint-planning";
@@ -26,6 +26,13 @@ import { PlanSetup } from "./plan-setup";
 import { BatchGrid, type RowRef } from "./batch-grid";
 import { ReviewTabs, type ReviewTab } from "./review-tabs";
 import { CapacityTab } from "./capacity-tab";
+
+/** A 409 that says the project moved (problem code `project_moved`), not that the plan changed. */
+function isProjectMoved(err: unknown): boolean {
+  if (!(err instanceof FetchError) || !err.body || typeof err.body !== "object") return false;
+  const type = (err.body as { type?: unknown }).type;
+  return typeof type === "string" && type.endsWith("#project_moved");
+}
 
 export interface PlanEditorProps {
   orgId: string;
@@ -382,6 +389,13 @@ export function PlanEditor({ orgId, orgSlug, projectId, projectKey, projectName,
       setPhase("idle");
     } catch (err) {
       const status = err instanceof FetchError ? err.status : null;
+      if (status === 409 && isProjectMoved(err)) {
+        // The project's tickets moved elsewhere: no reload will help. Say so.
+        frozenRef.current = false;
+        setPhase("idle");
+        toast.error(serverReason((err as FetchError).body) ?? "This project moved to another project.");
+        return;
+      }
       if (status === 409 || status === 422) {
         // The plan changed, or has errors now: show the server's latest. Create
         // stays off until that reload has arrived.

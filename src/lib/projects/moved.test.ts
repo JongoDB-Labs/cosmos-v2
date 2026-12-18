@@ -8,6 +8,7 @@ import {
   withoutMovedTo,
   PROJECT_MOVED_TEXT,
   PROJECT_MOVED_DELETE_TEXT,
+  PROJECT_MOVED_TARGET_DELETE_TEXT,
 } from "./moved";
 import { VERBATIM_REFUSALS } from "@/lib/ai/egress/refusal";
 
@@ -16,7 +17,7 @@ const good = { projectId: NEW, offset: 1000, maxNumber: 50 };
 
 describe("the fixed texts", () => {
   it("name no project", () => {
-    for (const t of [PROJECT_MOVED_TEXT, PROJECT_MOVED_DELETE_TEXT]) {
+    for (const t of [PROJECT_MOVED_TEXT, PROJECT_MOVED_DELETE_TEXT, PROJECT_MOVED_TARGET_DELETE_TEXT]) {
       expect(t).not.toMatch(/[A-Z]{2,}/);
       expect(t).not.toMatch(/[0-9a-f]{8}-/i);
       expect(t).not.toContain("${");
@@ -44,6 +45,8 @@ describe("movedToOf", () => {
     expect(movedToOf({ movedTo: good })).toEqual(good);
     expect(movedToOf({ a: 1, movedTo: { ...good, projectId: NEW.toUpperCase() } })).toEqual(good);
     expect(movedToOf({ movedTo: { ...good, offset: 0 } })).toEqual({ ...good, offset: 0 });
+    const top = { ...good, offset: 2_147_483_597, maxNumber: 50 };
+    expect(movedToOf({ movedTo: top })).toEqual(top);
   });
 
   it.each([
@@ -61,6 +64,7 @@ describe("movedToOf", () => {
     ["maxNumber zero", { movedTo: { ...good, maxNumber: 0 } }],
     ["maxNumber a string", { movedTo: { ...good, maxNumber: "50" } }],
     ["maxNumber past int4", { movedTo: { ...good, maxNumber: 2 ** 31 } }],
+    ["offset + maxNumber past int4", { movedTo: { ...good, offset: 2_147_483_600, maxNumber: 100 } }],
   ])("%s → no marker", (_name, settings) => {
     expect(movedToOf(settings)).toBeNull();
   });

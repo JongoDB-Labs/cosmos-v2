@@ -14,7 +14,7 @@ const { prisma, loadEffectivePermissions, getReadableProjectIds, requireProjectR
       workItem: { findMany: vi.fn() },
       orgMember: { findMany: vi.fn(), findUnique: vi.fn() },
       team: { findMany: vi.fn(), findFirst: vi.fn() },
-      // findFirst: the moved-project check (src/lib/projects/moved.ts); no project is moved here.
+      // findFirst: the moved-project check (src/lib/projects/moved.server.ts); no project is moved here.
       project: { findMany: vi.fn(), findFirst: vi.fn().mockResolvedValue(null) },
       projectMember: { findMany: vi.fn() },
     },

@@ -15,7 +15,13 @@ import { Prisma } from "@prisma/client";
 import { isToggleableFeature } from "@/lib/project-features";
 import { parseRequest, respond } from "@/lib/openapi/respond";
 import { problem } from "@/lib/openapi/problem";
-import { movedToOf, withoutMovedTo, PROJECT_MOVED_DELETE_TEXT } from "@/lib/projects/moved";
+import {
+  movedToOf,
+  sameProjectId,
+  withoutMovedTo,
+  PROJECT_MOVED_DELETE_TEXT,
+  PROJECT_MOVED_TARGET_DELETE_TEXT,
+} from "@/lib/projects/moved";
 import { orgContext } from "@/lib/openapi/org-context";
 import { getProject, updateProject } from "./route.contract";
 import { boardForReader } from "@/lib/boards/board-dto";
@@ -268,7 +274,9 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     // Read and delete in one transaction, the row locked, so the move script
     // can't write the marker in between: if it is writing it right now, the
     // read waits and then sees it. A moved project can't be deleted, because
-    // its old ticket ids point into another project.
+    // its old ticket ids point into another project. Nor can the project the
+    // tickets moved into: that would delete the moved tickets and leave the
+    // old project unable to take tickets or be deleted.
     // Limits: 10 s to start, as the settings save; 120 s in all, because a
     // large project's delete cascades (Prisma's defaults are 2 s / 5 s).
     const outcome = await prisma.$transaction(
@@ -280,6 +288,13 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
         const row = rows[0];
         if (!row) return { gone: true as const };
         if (movedToOf(row.settings)) return { moved: true as const };
+        const pointing = await tx.$queryRaw<{ settings: unknown }[]>(Prisma.sql`
+          SELECT settings FROM projects
+           WHERE org_id = ${orgId}::uuid
+             AND lower(settings->'movedTo'->>'projectId') = lower(${projectId})`);
+        if (pointing.some((p) => sameProjectId(movedToOf(p.settings)?.projectId ?? "", projectId))) {
+          return { target: true as const };
+        }
         await tx.project.delete({ where: { id: projectId } });
         return { deleted: row };
       },
@@ -287,6 +302,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     );
     if ("gone" in outcome) return problem(404, "not_found", undefined, { request });
     if ("moved" in outcome) return problem(409, "project_moved", PROJECT_MOVED_DELETE_TEXT, { request });
+    if ("target" in outcome) return problem(409, "project_moved", PROJECT_MOVED_TARGET_DELETE_TEXT, { request });
     const existing = outcome.deleted;
 
     await logAudit({

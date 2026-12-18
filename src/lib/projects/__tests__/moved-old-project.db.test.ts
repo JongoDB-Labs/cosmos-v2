@@ -10,7 +10,7 @@ import { loadMemberAuthContext } from "@/lib/rbac/effective-permissions";
 import { apiKeyAuthContext } from "@/lib/auth/api-key";
 import type { AuthContext } from "@/lib/rbac/check";
 import { makeBatchWorld, type BatchWorld } from "@/lib/work-items/batch/__tests__/world";
-import { PROJECT_MOVED_DELETE_TEXT, PROJECT_MOVED_TEXT } from "@/lib/projects/moved";
+import { PROJECT_MOVED_DELETE_TEXT, PROJECT_MOVED_TARGET_DELETE_TEXT, PROJECT_MOVED_TEXT } from "@/lib/projects/moved";
 import { activityFieldLabel } from "@/lib/work-items/activity-label";
 import { jsonRequest, makeProject, movedPair, setMarker, ticket } from "./moved-world";
 
@@ -96,6 +96,23 @@ describe("deleting", () => {
     expect(await prisma.project.count({ where: { id: oldP.id } })).toBe(1);
   });
 
+  it("the project tickets moved into: 409 with the target text, and the row stays", async () => {
+    const { newP } = await movedPair(w.orgId);
+    h.ctx = owner;
+    const res = await del(newP.id);
+    expect(res.status).toBe(409);
+    expect((await res.json()).detail).toBe(PROJECT_MOVED_TARGET_DELETE_TEXT);
+    expect(await prisma.project.count({ where: { id: newP.id } })).toBe(1);
+  });
+
+  it("a project named only by a broken marker is still deleted", async () => {
+    const proj = await makeProject(w.orgId, "Named", "ACME");
+    const other = await makeProject(w.orgId, "Pointer", "ACME");
+    await setMarker(other.id, { projectId: proj.id, offset: "1", maxNumber: 3 });
+    h.ctx = owner;
+    expect((await del(proj.id)).status).toBe(204);
+  });
+
   it("a normal project is still deleted", async () => {
     const proj = await makeProject(w.orgId, "Plain", "ACME");
     h.ctx = owner;
@@ -163,6 +180,7 @@ describe("hidden target: a key limited to the old project", () => {
     expect(listed.status).toBe(409);
     bodies.push(await listed.text());
     const deleted = await del(oldP.id);
+    expect([403, 409]).toContain(deleted.status);
     bodies.push(await deleted.text());
     for (const b of bodies) {
       expect(b).not.toContain("Secret destination");

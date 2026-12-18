@@ -559,7 +559,11 @@ export async function runImport(
       // moved INTO this one (src/lib/projects/moved.ts) gives the moved number;
       // one that moved elsewhere, or a number that did not move, no match by
       // number at all.
-      const keyOf = (k: string) => /([A-Za-z][A-Za-z0-9_]*)-\d+\s*$/.exec(k.trim())?.[1] ?? null;
+      // The key part is bounded (project keys are at most 10 characters) and
+      // must start the cell or follow a non-word character, so a long cell
+      // costs linear time, not quadratic.
+      const keyOf = (k: string) =>
+        /(?:^|[^A-Za-z0-9_])([A-Za-z][A-Za-z0-9_]{0,19})-\d+$/.exec(k.trim())?.[1] ?? null;
       const movedKeys = await findMovedKeys(
         prisma,
         ctx.orgId,

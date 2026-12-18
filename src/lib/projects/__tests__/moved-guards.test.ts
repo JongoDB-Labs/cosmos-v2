@@ -93,6 +93,8 @@ describe("every function that creates a ticket numbers it through the allocator"
     const fns = functionsOf(f.src).filter((fn) => CREATE.test(code(fn.body)));
     expect(fns.length, "no function found around the create call").toBeGreaterThan(0);
     for (const fn of fns) expect(ALLOCATE.test(code(fn.body)), `${fn.name} creates a ticket without the allocator`).toBe(true);
+    // Nor reads the highest number itself and adds one (the bug the allocator replaced).
+    expect(f.src).not.toContain("_max: { ticketNumber: true }");
   });
 
   it("a create without the allocator would be caught", () => {
