@@ -184,7 +184,9 @@ describe("rerankContainer — reorder in a narrowed view", () => {
   });
 
   it("puts a shown row missing from the full list last", () => {
-    expect(ranks(rerankContainer(full(["a", "X"]), ["n", "a"]))).toEqual(["a", "X", "n"]);
+    const m = rerankContainer(full(["a", "X"]), ["n", "a"]);
+    expect(ranks(m)).toEqual(["a", "X", "n"]);
+    expect(new Set(m.values()).size).toBe(3);
   });
 
   it("keeps gaps: only the moved rows change", () => {

@@ -116,8 +116,7 @@ const row = (n: number, sortOrder: number, extra: Record<string, unknown> = {}):
   ...extra,
 });
 
-function renderBacklog() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderBacklog(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const r = render(
     <QueryClientProvider client={qc}>
       <BacklogView orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />
@@ -219,6 +218,24 @@ describe("BacklogView reorder: saving", () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
+  it("sends the lowest rows first, so a save cut short leaves the section in order", async () => {
+    h.server = Array.from({ length: 12 }, (_, i) => row(i + 1, i));
+    h.hold = true;
+    renderBacklog();
+    await screen.findByText("Item 1");
+    // w12 to the top: every row moves down one.
+    drag("w12", "w1");
+    await waitFor(() => expect(h.waiting).toHaveLength(8));
+    await release(8);
+    expect(h.puts.slice(0, 8).map((p) => p.sortOrder)).toEqual([11, 10, 9, 8, 7, 6, 5, 4]);
+    // Cut short after those 8: the saved rows sit below the unsaved ones, so
+    // the section still reads in its old order, not a mix of old and new.
+    expect(serverOrder()).toEqual(["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w10", "w11", "w12"]);
+    h.hold = false;
+    await release();
+    await settle();
+  });
+
   it("never more than 8 saves in flight", async () => {
     h.server = Array.from({ length: 20 }, (_, i) => row(i + 1, i));
     renderBacklog();
@@ -261,6 +278,8 @@ describe("BacklogView reorder: saving", () => {
     drag("w4", "w3");
     await settle();
     expect(h.puts.map((p) => p.id).sort()).toEqual(["w1", "w2"]);
+    // Both drags on screen while the first is still saving.
+    expect(shown()).toEqual(["w2", "w1", "w4", "w3"]);
     await release();
     await waitFor(() => expect(h.waiting).toHaveLength(2));
     expect(h.puts.slice(2).map((p) => p.id).sort()).toEqual(["w3", "w4"]);
@@ -315,6 +334,47 @@ describe("BacklogView reorder: saving", () => {
     await settle();
     expect(serverOrder()).toEqual(["w2", "w1", "w4", "w3"]);
     expect(shown()).toEqual(["w2", "w1", "w4", "w3"]);
+  });
+});
+
+describe("BacklogView reorder: leaving and coming back", () => {
+  // The app's own cache setting: a list loaded in the last 30 s is not reloaded on return.
+  const appClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+
+  it("coming back mid-save shows the new order", async () => {
+    h.hold = true;
+    const first = renderBacklog(appClient());
+    await screen.findByText("Item 1");
+    drag("w4", "w1");
+    await waitFor(() => expect(h.waiting).toHaveLength(4));
+    first.unmount();
+    renderBacklog(first.qc);
+    await screen.findByText("Item 1");
+    expect(shown()).toEqual(["w4", "w1", "w2", "w3"]);
+    h.hold = false;
+    await release();
+    await settle(100);
+    expect(shown()).toEqual(["w4", "w1", "w2", "w3"]);
+    expect(serverOrder()).toEqual(["w4", "w1", "w2", "w3"]);
+  });
+
+  it("coming back mid-save, a second drag keeps the first one", async () => {
+    h.hold = true;
+    const first = renderBacklog(appClient());
+    await screen.findByText("Item 1");
+    drag("w4", "w1");
+    await waitFor(() => expect(h.waiting).toHaveLength(4));
+    first.unmount();
+    renderBacklog(first.qc);
+    await screen.findByText("Item 1");
+    drag("w3", "w1");
+    h.hold = false;
+    await release();
+    await settle(100);
+    await release();
+    await settle(100);
+    expect(serverOrder()).toEqual(["w4", "w3", "w1", "w2"]);
+    expect(shown()).toEqual(["w4", "w3", "w1", "w2"]);
   });
 });
 

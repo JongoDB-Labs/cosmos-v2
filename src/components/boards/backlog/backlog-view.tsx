@@ -3,7 +3,7 @@
 import { useBoardQuery } from "@/components/boards/shared/use-board-query";
 import { BoardQueryBar } from "@/components/boards/shared/board-query-bar";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutationState, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadError } from "@/components/ui/load-error";
 import { loadErrorMessage } from "@/lib/query/load-state";
 import { useLoadState } from "@/hooks/use-load-state";
@@ -242,11 +242,20 @@ export function BacklogView({
     () => (board?.columns ?? []).slice().sort((a, b) => a.sortOrder - b.sortOrder),
     [board],
   );
-  // Numbers of a reorder still being saved, laid over the loaded list. Kept out
-  // of the list itself, so a reload that lands mid-save can't undo the order on
-  // screen or feed a half-saved one into the next drag.
-  const [pendingOrder, setPendingOrder] = useState<Map<string, number> | null>(null);
-  const reordersRunning = useRef(0);
+  // Numbers of the reorders still being saved in this project, laid over the
+  // loaded list. Kept out of the list itself, so a reload that lands mid-save
+  // can't undo the order on screen or feed a half-saved one into the next drag.
+  // Read from the mutation cache, not component state, so they survive leaving
+  // the Backlog and coming back.
+  const reorderScope = `backlog-order:${projectId}`;
+  const runningRanks = useMutationState({
+    filters: { status: "pending", predicate: (m) => m.options.scope?.id === reorderScope },
+    select: (m) => m.state.variables as Map<string, number>,
+  });
+  const pendingOrder = useMemo(
+    () => (runningRanks.length === 0 ? null : new Map(runningRanks.flatMap((r) => [...r]))),
+    [runningRanks],
+  );
   const items: WorkItem[] = useMemo(() => {
     const loaded = itemsQ.data ?? [];
     if (!pendingOrder) return loaded;
@@ -369,14 +378,20 @@ export function BacklogView({
 
   // Save a section's new numbers, one partial PUT per row whose number differs
   // from the loaded list. One reorder at a time: the next waits until this one
-  // has saved and reloaded, so it also sends any row this one failed to save.
+  // has saved and reloaded. A drag made while this one runs therefore also
+  // sends any row this one failed to save; a drag made after it has ended
+  // sends only its own changes, so a failed row stays until a drag moves it.
   const reorderMutation = useOrgMutation<unknown, Error, Map<string, number>>({
-    scope: { id: `backlog-order:${projectId}` },
+    scope: { id: reorderScope },
     mutationFn: async (rank) => {
       const updates = (qc.getQueryData<WorkItem[]>(itemsKey) ?? []).flatMap((i) => {
         const sortOrder = rank.get(i.id);
         return sortOrder === undefined || sortOrder === i.sortOrder ? [] : [{ id: i.id, sortOrder }];
       });
+      // Highest new number first. Numbers only rise slot by slot, so each saved
+      // row lands below the rows not yet saved: a half-done save (tab closed,
+      // another tab reloading) is still the old order plus a finished tail.
+      updates.sort((a, b) => b.sortOrder - a.sortOrder);
       const saved = new Map<string, number>();
       const errors: unknown[] = [];
       for (let at = 0; at < updates.length; at += REORDER_SAVES_AT_ONCE) {
@@ -405,8 +420,6 @@ export function BacklogView({
     // After a failure too, so the list then shows what was really saved.
     onSettled: async () => {
       await qc.invalidateQueries({ queryKey: itemsKey });
-      reordersRunning.current -= 1;
-      if (reordersRunning.current === 0) setPendingOrder(null);
     },
   });
 
@@ -581,8 +594,6 @@ export function BacklogView({
         const containerInterval = move.container === BACKLOG_CONTAINER ? null : move.container;
         const full = items.filter((i) => (i.intervalId ?? null) === containerInterval).sort(byRank);
         const rank = rerankContainer(full, list);
-        setPendingOrder((prev) => new Map([...(prev ?? []), ...rank]));
-        reordersRunning.current += 1;
         reorderMutation.mutate(rank);
       } else {
         // Moved to a different section → change its interval (null = back to
