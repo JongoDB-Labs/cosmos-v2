@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.585.2",
+    date: "2026-12-18",
+    title: "Sprint board and Backlog fixes",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Clicking to another page right after a Sprint board opens no longer sends you back to the board.",
+      },
+      {
+        kind: "fix",
+        text: "Boards filtered by blocked or linked items now update right away when a link is added or removed, without a reload.",
+      },
+      {
+        kind: "fix",
+        text: "Dragging an item on the Backlog while a filter is on no longer changes the place of the items you can't see.",
+      },
+    ],
+  },
+  {
     version: "2.585.1",
     date: "2026-12-17",
     title: "Safer bot replies in chat",
