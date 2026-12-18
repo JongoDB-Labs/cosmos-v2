@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.585.3",
+    date: "2026-12-18",
+    title: "Safer page redirects",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Pages that send you on to another page now encode the organization and project in the address. Nothing looks different.",
+      },
+    ],
+  },
+  {
     version: "2.585.2",
     date: "2026-12-18",
     title: "Sprint board and Backlog fixes",
