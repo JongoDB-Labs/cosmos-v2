@@ -102,8 +102,10 @@ export function StartSprintDialog({
   }, [loadPlan]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const unit: CapacityUnit = plan?.unit ?? "hours";
-  const abbrev = unitAbbrev(unit);
+  // No fallback: until the plan loads the unit is unknown, and guessing hours
+  // was wrong for every software project.
+  const unit: CapacityUnit | null = plan?.unit ?? null;
+  const abbrev = plan ? unitAbbrev(plan.unit) : "";
 
   // The row for a member: their edits if any, else defaults derived from the
   // plan (saved capacity ?? recent-velocity suggestion ?? constant; 100% avail).
@@ -187,8 +189,9 @@ export function StartSprintDialog({
         <DialogHeader>
           <DialogTitle>Start {interval.name}</DialogTitle>
           <DialogDescription>
-            Plan capacity and commitment in {unitNoun(unit)} before the sprint
-            begins.
+            {unit
+              ? `Plan capacity and commitment in ${unitNoun(unit)} before the sprint begins.`
+              : "Plan capacity and commitment before the sprint begins."}
           </DialogDescription>
         </DialogHeader>
 

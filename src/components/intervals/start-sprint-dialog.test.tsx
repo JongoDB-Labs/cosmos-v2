@@ -27,6 +27,7 @@ vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
 
 import { StartSprintDialog } from "./start-sprint-dialog";
 import { useProjectMembers } from "./use-project-members";
+import { notifyError } from "@/lib/errors/notify";
 import type { ProjectMemberRow } from "@/lib/intervals/allocatable-members";
 
 const MEMBERS: ProjectMemberRow[] = [
@@ -175,5 +176,36 @@ describe("StartSprintDialog", () => {
     // which also proves it was dropped before the total was computed rather
     // than merely hidden from the list.
     expect(screen.getByText("18 pts")).toBeTruthy();
+  });
+  it.each([
+    ["never loads", () => new Promise<Response>(() => {}), false],
+    ["fails", async () => jsonResponse({}, 500), true],
+  ] as const)("names no unit in the header while the plan %s", async (_name, planning, fails) => {
+    // Software projects plan in points: a header that said "in hours" before
+    // the plan arrived (or forever, if it failed) was wrong for them.
+    vi.mocked(useProjectMembers).mockReturnValue({ data: MEMBERS } as ReturnType<
+      typeof useProjectMembers
+    >);
+    globalThis.fetch = vi.fn(async (url: RequestInfo | URL) =>
+      String(url).endsWith("/planning") ? planning() : jsonResponse([]),
+    ) as unknown as typeof fetch;
+
+    render(
+      <StartSprintDialog
+        orgId="o1"
+        projectId="p1"
+        interval={{ id: "c1", name: "Sprint 5", goal: null }}
+        onClose={() => {}}
+        onStarted={() => {}}
+      />,
+    );
+
+    const header = await screen.findByText(/Plan capacity and commitment/);
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    if (fails) await waitFor(() => expect(notifyError).toHaveBeenCalled());
+    expect(header.textContent).toBe(
+      "Plan capacity and commitment before the sprint begins.",
+    );
+    expect(header.textContent).not.toMatch(/hours|story points/);
   });
 });
