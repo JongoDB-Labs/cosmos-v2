@@ -180,9 +180,12 @@ describe("Note-taker: 3 items, the rest in a draft, and the server's line", () =
     expect(posted).not.toContain("I drafted");
   });
 
-  it("a draft in another project the invoker can reach: saved, no line", async () => {
+  it("a draft in another project: refused, no line", async () => {
     const { posted, lastResults } = await run([() => [{ name: "draft_work_item_batch", input: { projectId: otherProjectId, rows: draftRows(2) } }]]);
-    expect(lastResults[0].error).toBeUndefined();
+    // The run is bound to the channel's project, even though the invoker can reach this one.
+    expect(lastResults[0].error).toBeDefined();
+    expect(lastResults[0].error).not.toMatch(/Too many draft calls/);
+    expect(await batches({ projectId: otherProjectId })).toHaveLength(0);
     expect(posted).not.toContain("I drafted");
     expect(posted).not.toContain(`NTO${k}`);
   });

@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.587.1",
+    date: "2026-12-18",
+    title: "Note-taker stays in its channel's project",
+    highlights: [
+      {
+        kind: "fix",
+        text: "In a channel linked to a project, the Note-taker now reads and creates work only in that project. In other channels and in DMs it reads no project data. It no longer searches notes, contracts or meetings.",
+      },
+    ],
+  },
+  {
     version: "2.587.0",
     date: "2026-12-18",
     title: "Old ticket ids keep working after a move",
