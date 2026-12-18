@@ -49,7 +49,7 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.587.3",
+    version: "2.587.5",
     date: "2026-12-18",
     title: "Sprint capacity uses your project's unit",
     highlights: [
@@ -60,6 +60,39 @@ const RELEASES: Release[] = [
       {
         kind: "fix",
         text: "For API users: sprint capacity is a number in the project's unit. `GET /api/v1/orgs/{orgId}/projects/{projectId}/intervals/{intervalId}/planning` returns it as `unit` (`points` or `hours`).",
+      },
+    ],
+  },
+  {
+    version: "2.587.4",
+    date: "2026-12-18",
+    title: "Note-taker stays in its channel's project",
+    highlights: [
+      {
+        kind: "fix",
+        text: "In a channel linked to a project, the Note-taker now reads and creates work only in that project. In other channels and in DMs it reads no project data. It no longer searches notes, contracts or meetings.",
+      },
+    ],
+  },
+  {
+    version: "2.587.3",
+    date: "2026-12-18",
+    title: "Project access restrictions",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Access restrictions that name a specific project now match that project reliably.",
+      },
+    ],
+  },
+  {
+    version: "2.587.2",
+    date: "2026-12-18",
+    title: "Sprint numbers leave out archived items",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Archived items no longer count in Sprint Planning, in Sprint Review or in a sprint's item count. When you complete a sprint, archived items stay in it instead of moving to the next sprint or the backlog. Work you archive after a sprint is completed still counts in that sprint's Review.",
       },
     ],
   },

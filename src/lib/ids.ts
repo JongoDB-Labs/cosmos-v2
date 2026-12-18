@@ -14,7 +14,8 @@
  * scope helpers.
  */
 
-/** The shape Postgres accepts for a `uuid` column. */
+/** The standard spelling of a uuid, in any letter case. Postgres reads others
+ *  too: see `canonicalUuid`. */
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** `true` when `value` is a string Postgres will accept as a uuid. */
@@ -26,4 +27,19 @@ export function isUuid(value: unknown): value is string {
 export function isOptionalUuid(value: unknown): boolean {
   if (value === undefined || value === null) return true;
   return isUuid(value);
+}
+
+const PG_UUID_RE = /^(?:[0-9a-f]{4}-?){7}[0-9a-f]{4}$/i;
+
+/**
+ * The spelling Postgres prints for a uuid, from any spelling Postgres reads;
+ * null for anything else. Use it wherever an id is compared as text with one
+ * that came from a row: the database compares ids by value.
+ */
+export function canonicalUuid(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const bare = value.startsWith("{") && value.endsWith("}") ? value.slice(1, -1) : value;
+  if (!PG_UUID_RE.test(bare)) return null;
+  const hex = bare.replaceAll("-", "").toLowerCase();
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }

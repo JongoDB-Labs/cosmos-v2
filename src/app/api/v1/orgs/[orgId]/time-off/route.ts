@@ -11,6 +11,7 @@ import { totalHours } from "@/lib/time/time-off";
 import { approvalAuthority } from "@/lib/time/approval";
 import { isManagerOf, hasManager } from "@/lib/time/timesheet-actions";
 import { roleCountsFor } from "@/lib/rbac/key-role";
+import { canonicalUuid } from "@/lib/ids";
 import type { Prisma } from "@prisma/client";
 import { logAudit } from "@/lib/audit";
 
@@ -176,7 +177,8 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
     const body = createSchema.parse(await readJsonBody(req));
     const mayDecide = hasPermission(ctx.permissions, Permission.TIME_APPROVE);
 
-    const subject = body.userId ?? ctx.userId;
+    // Compared with the caller's own id below, so in the database's spelling.
+    const subject = body.userId ? (canonicalUuid(body.userId) ?? body.userId) : ctx.userId;
     const onBehalf = subject !== ctx.userId;
     if (onBehalf && !mayDecide) {
       return new Response("Forbidden", { status: 403 });

@@ -13,6 +13,7 @@ import type { BoardLike } from "@/lib/rbac/board-visibility";
 import { computeSprintReview } from "@/lib/intervals/sprint-review";
 import { loadStatusCategories } from "@/lib/boards/status-categories.server";
 import { resolveCarriedItems } from "@/lib/intervals/ceremony-carried";
+import { countsInSprint } from "@/lib/intervals/sprint-items";
 import { teamItemScope } from "@/lib/teams/item-team.server";
 import { shippedItems, statusLabelFor } from "@/lib/intervals/ceremony-payload";
 import { computeNextSprintDefaults } from "@/lib/intervals/next-sprint";
@@ -260,6 +261,7 @@ export async function getCeremonyPayload(
             // server one in lib/intervals/ceremony-payload.ts. They are
             // hand-duplicated, and tsc cannot see a field missing from here.
             highlight: true,
+            archivedAt: true, // for countsInSprint only; never sent
           },
         },
       },
@@ -288,6 +290,10 @@ export async function getCeremonyPayload(
   await requireBoardRead(ctx, projectId, board);
   if (!board) throw new NotFoundError("Board not found");
 
+  const items = interval.workItems
+    .filter((i) => countsInSprint(i, interval))
+    .map(({ archivedAt: _archivedAt, ...item }) => item);
+
   const ceremony = board.ceremonies[0] ?? null;
   const config = (board.config ?? {}) as { showNoteAuthors?: boolean };
 
@@ -298,13 +304,13 @@ export async function getCeremonyPayload(
   const metrics = computeSprintReview({
     startDate: interval.startDate,
     endDate: interval.endDate,
-    items: interval.workItems,
+    items,
     columns: statuses,
   });
 
   const carried = resolveCarriedItems({
     status: interval.status,
-    items: interval.workItems,
+    items,
     report: interval.report,
     statuses,
   });
@@ -394,7 +400,7 @@ export async function getCeremonyPayload(
       sortOrder: c.sortOrder,
     })),
     metrics,
-    shipped: shippedItems(interval.workItems, statuses),
+    shipped: shippedItems(items, statuses),
     carried: {
       kind: carried.kind,
       items: carriedItems.map((i) => ({
