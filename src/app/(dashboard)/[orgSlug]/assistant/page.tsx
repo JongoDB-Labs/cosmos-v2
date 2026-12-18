@@ -12,5 +12,5 @@ export default async function AssistantRedirect({
   params: Promise<{ orgSlug: string }>;
 }) {
   const { orgSlug } = await params;
-  redirect(`/${orgSlug}`);
+  redirect(`/${encodeURIComponent(orgSlug)}`);
 }
