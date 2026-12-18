@@ -97,4 +97,9 @@ describe("slot page", () => {
     project({ teamLayout: true, disabledBoardTypes: ["SPRINT_PLANNING"] });
     expect(((await run("planning")) as ReactElement<EmptyProps>).props.canCreate).toBe(false);
   });
+
+  it("encodes the params in the base its links are built on", async () => {
+    await SlotPageContent({ params: Promise.resolve({ orgSlug: "/a", projectKey: "b/c", slot: "sprint" }) });
+    expect(loadTeamLayoutInput).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "/%2Fa/projects/b%2Fc");
+  });
 });
