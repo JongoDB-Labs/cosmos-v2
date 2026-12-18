@@ -376,3 +376,247 @@ describe("useBoardQuery", () => {
     expect(calls("/cql/predicate")).toHaveLength(0);
   });
 });
+
+// ── scopeWhere (USMCPO-64): the resolved filter the board's rows come from ──
+//
+// Sprint Health reads which interval the filter picks from the predicate
+// REPLY's `query`, the same reply that decides the rows. These pin each state.
+describe("useBoardQuery: scopeWhere", () => {
+  type Reply = (body: { query?: { where?: unknown } }) => unknown;
+  const HIGH = { op: "cmp", field: { kind: "sys", id: "priority" }, cmp: "eq", value: { t: "str", v: "HIGH" } };
+  const BASELINE = { query: { v: 1, where: HIGH } };
+  /** Per-route answers; a test swaps one. The predicate echoes the query it was sent, as the server resolves it. */
+  let routes: Record<string, Reply>;
+  const never = () => new Promise(() => {});
+  beforeEach(() => {
+    routes = {
+      "/query-language": () => ({ enabled: true, canManage: false }),
+      "/cql/schema": () => SCHEMA,
+      "/cql/validate": () => ({ valid: true, diagnostics: [] }),
+      "/cql/predicate": (b) => ({ where: {}, query: b.query }),
+      "/work-items/query": () => ({ ids }),
+    };
+    vi.mocked(jsonFetch).mockImplementation((async (url: string, init?: RequestInit) => {
+      const key = Object.keys(routes).find((k) => String(url).endsWith(k));
+      if (!key) return [];
+      return routes[key](init?.body ? JSON.parse(String(init.body)) : {});
+    }) as never);
+  });
+  const mount = (opts: { config?: unknown; currentSprintIds?: string[]; rows?: typeof ROWS } = {}) => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
+    const w = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const r = renderHook(
+      () => useBoardQuery({ orgId: "o1", projectId: "p1", config: opts.config, currentSprintIds: opts.currentSprintIds, rows: opts.rows ?? ROWS }),
+      { wrapper: w },
+    );
+    return { ...r, qc };
+  };
+  const sentQuery = (n = 0) => JSON.parse(String((calls("/cql/predicate")[n][1] as RequestInit).body)).query;
+  const state = (r: { current: { scopeWhere: { state: string } } }) => r.current.scopeWhere.state;
+  const whereOf = (r: { current: { scopeWhere: unknown } }) => (r.current.scopeWhere as { where: unknown }).where;
+  const errorRetry = (r: { current: { scopeWhere: unknown } }) => (r.current.scopeWhere as { retry: () => void }).retry;
+
+  it("ready with the reply's query: baseline only, user only, both", async () => {
+    // Baseline only.
+    let m = mount({ config: BASELINE });
+    await waitFor(() => expect(state(m.result)).toBe("ready"));
+    expect(whereOf(m.result)).toEqual(sentQuery(0).where);
+    expect(JSON.stringify(whereOf(m.result))).toContain("HIGH");
+    m.unmount();
+    // User only.
+    params = new URLSearchParams("cql=priority%20%3D%20LOW");
+    m = mount();
+    await waitFor(() => expect(state(m.result)).toBe("ready"));
+    expect(JSON.stringify(whereOf(m.result))).toContain("LOW");
+    expect(JSON.stringify(whereOf(m.result))).not.toContain("HIGH");
+    m.unmount();
+    // Both.
+    m = mount({ config: BASELINE });
+    await waitFor(() => expect(state(m.result)).toBe("ready"));
+    expect(JSON.stringify(whereOf(m.result))).toContain("LOW");
+    expect(JSON.stringify(whereOf(m.result))).toContain("HIGH");
+  });
+
+  it("ready reads the REPLY's query, not what was sent", async () => {
+    const resolved = { op: "cmp", field: { kind: "sys", id: "sprint" }, cmp: "eq", value: { t: "ref", entity: "interval", id: "s0" } };
+    routes["/cql/predicate"] = () => ({ where: {}, query: { v: 1, where: resolved } });
+    const { result } = mount({ config: BASELINE });
+    await waitFor(() => expect(state(result)).toBe("ready"));
+    expect(whereOf(result)).toEqual(resolved);
+  });
+
+  it("ready null with no text and no baseline, and with text that does not parse", async () => {
+    let m = mount();
+    await waitFor(() => expect(m.result.current.enabled).toBe(true));
+    expect(m.result.current.scopeWhere).toEqual({ state: "ready", where: null, reply: null });
+    m.unmount();
+    params = new URLSearchParams("cql=priority%20%3D%3D%20%28");
+    m = mount();
+    await waitFor(() => expect(m.result.current.enabled).toBe(true));
+    expect(m.result.current.scopeWhere).toEqual({ state: "ready", where: null, reply: null });
+    expect(calls("/cql/predicate")).toHaveLength(0);
+  });
+
+  it("pending while the predicate is held", async () => {
+    routes["/cql/predicate"] = never;
+    const { result } = mount({ config: BASELINE });
+    await waitFor(() => expect(calls("/cql/predicate")).toHaveLength(1));
+    expect(state(result)).toBe("pending");
+  });
+
+  it("pending while /query-language is held, and while /cql/schema is held", async () => {
+    routes["/query-language"] = never;
+    let m = mount({ config: BASELINE });
+    await waitFor(() => expect(calls("/query-language")).toHaveLength(1));
+    expect(state(m.result)).toBe("pending");
+    m.unmount();
+    routes["/query-language"] = () => ({ enabled: true, canManage: false });
+    routes["/cql/schema"] = never;
+    m = mount({ config: BASELINE });
+    await waitFor(() => expect(calls("/cql/schema")).toHaveLength(1));
+    expect(state(m.result)).toBe("pending");
+  });
+
+  it("pending while the ids for undecided rows are held, then ready once they answer", async () => {
+    params = new URLSearchParams("cql=watcher%20%3D%20me");
+    routes["/cql/predicate"] = (b) => ({ where: { watchers: { some: { userId: "me" } } }, query: b.query });
+    let answer!: (v: unknown) => void;
+    routes["/work-items/query"] = () => new Promise((r) => (answer = r));
+    const { result } = mount();
+    await waitFor(() => expect(calls("/work-items/query")).toHaveLength(1));
+    expect(state(result)).toBe("pending");
+    await act(async () => answer({ ids: ["a"] }));
+    await waitFor(() => expect(state(result)).toBe("ready"));
+    expect(result.current.keep(ROWS[0])).toBe(true);
+  });
+
+  it("refused after a predicate 400, a baseline problem, and a reply with no query", async () => {
+    routes["/cql/predicate"] = () => Promise.reject(new FetchError(400, { error: "bad" }, "bad"));
+    let m = mount({ config: BASELINE });
+    await waitFor(() => expect(state(m.result)).toBe("refused"));
+    m.unmount();
+    m = mount({ config: { query: { v: 1, where: { op: "bogus" } } } });
+    await waitFor(() => expect(m.result.current.enabled).toBe(true));
+    expect(state(m.result)).toBe("refused");
+    m.unmount();
+    routes["/cql/predicate"] = () => ({ where: {} });
+    m = mount({ config: BASELINE });
+    await waitFor(() => expect(state(m.result)).toBe("refused"));
+  });
+
+  it.each([
+    ["500", () => new FetchError(500, null, "Server error")],
+    ["429", () => new FetchError(429, null, "Too many requests")],
+    ["network", () => new TypeError("Failed to fetch")],
+  ])("error after a predicate %s on first answer; retry asks again", async (_n, err) => {
+    routes["/cql/predicate"] = () => Promise.reject(err());
+    const { result } = mount({ config: BASELINE });
+    await waitFor(() => expect(state(result)).toBe("error"));
+    expect((result.current.scopeWhere as { error: unknown }).error).toBeInstanceOf(Error);
+    routes["/cql/predicate"] = (b) => ({ where: {}, query: b.query });
+    act(() => errorRetry(result)());
+    await waitFor(() => expect(state(result)).toBe("ready"));
+    expect(calls("/cql/predicate")).toHaveLength(2);
+  });
+
+  it("a predicate 404: retry reads the switch again, then ready null once it is off", async () => {
+    routes["/cql/predicate"] = () => Promise.reject(new FetchError(404, null, "Not found"));
+    const { result } = mount({ config: BASELINE });
+    await waitFor(() => expect(state(result)).toBe("error"));
+    expect(calls("/query-language")).toHaveLength(1);
+    routes["/query-language"] = () => ({ enabled: false, canManage: false });
+    act(() => errorRetry(result)());
+    await waitFor(() => expect(result.current.scopeWhere).toEqual({ state: "ready", where: null, reply: null }));
+    expect(calls("/query-language")).toHaveLength(2);
+    expect(result.current.enabled).toBe(false);
+  });
+
+  it("after a predicate 400, the switch read again as off: ready null, not refused", async () => {
+    routes["/cql/predicate"] = () => Promise.reject(new FetchError(400, null, "bad"));
+    const { result, qc } = mount({ config: BASELINE });
+    await waitFor(() => expect(state(result)).toBe("refused"));
+    routes["/query-language"] = () => ({ enabled: false, canManage: false });
+    await act(() => qc.invalidateQueries({ queryKey: ["org", "acme", "query-language"] }));
+    await waitFor(() => expect(result.current.scopeWhere).toEqual({ state: "ready", where: null, reply: null }));
+  });
+
+  it.each([
+    ["/query-language", "a baseline", { config: BASELINE }, ""],
+    ["/cql/schema", "a baseline", { config: BASELINE }, ""],
+    ["/query-language", "?cql= only", {}, "cql=priority%20%3D%20HIGH"],
+  ])("error after a %s 500 with %s; ready after retry succeeds", async (route, _what, opts, qs) => {
+    params = new URLSearchParams(qs);
+    const good = routes[route];
+    routes[route] = () => Promise.reject(new FetchError(500, null, "Server error"));
+    const { result } = mount(opts);
+    await waitFor(() => expect(state(result)).toBe("error"));
+    expect(calls("/cql/predicate")).toHaveLength(0);
+    routes[route] = good;
+    act(() => errorRetry(result)());
+    await waitFor(() => expect(state(result)).toBe("ready"));
+    expect(JSON.stringify(whereOf(result))).toContain("HIGH");
+  });
+
+  it.each(["/query-language", "/cql/schema"])("a %s 500 with no baseline and no text: ready null (nothing to apply)", async (route) => {
+    routes[route] = () => Promise.reject(new FetchError(500, null, "Server error"));
+    const { result } = mount();
+    await waitFor(() => expect(calls(route)).toHaveLength(1));
+    await waitFor(() => expect(result.current.scopeWhere).toEqual({ state: "ready", where: null, reply: null }));
+  });
+
+  it("kept reply: a failed refetch of the same query keeps the reply", async () => {
+    const { result, qc } = mount({ config: BASELINE });
+    await waitFor(() => expect(state(result)).toBe("ready"));
+    const first = whereOf(result);
+    routes["/cql/predicate"] = () => Promise.reject(new FetchError(500, null, "Server error"));
+    await act(() => qc.invalidateQueries({ queryKey: ["org", "acme", "board-predicate"] }));
+    await waitFor(() => expect(calls("/cql/predicate")).toHaveLength(2));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(state(result)).toBe("ready");
+    expect(whereOf(result)).toBe(first);
+  });
+
+  it("currentSprintIds: the predicate is sent refs, not the function", async () => {
+    params = new URLSearchParams("cql=sprint%20IN%20currentSprint()");
+    const { result } = mount({ currentSprintIds: ["s1", "s2"] });
+    await waitFor(() => expect(state(result)).toBe("ready"));
+    const sent = JSON.stringify(sentQuery(0));
+    expect(sent).not.toContain('"t":"fn"');
+    expect(sent).toContain('"id":"s1"');
+    expect(sent).toContain('"id":"s2"');
+    // Control: without the option the function is sent as is.
+    const other = mount();
+    await waitFor(() => expect(calls("/cql/predicate")).toHaveLength(2));
+    expect(JSON.stringify(sentQuery(1))).toContain('"t":"fn"');
+    other.unmount();
+  });
+
+  it("currentSprintIds: a query without the function sends the same body and key as no option", async () => {
+    params = new URLSearchParams("cql=priority%20%3D%20HIGH");
+    const a = mount({ currentSprintIds: ["s1"] });
+    await waitFor(() => expect(state(a.result)).toBe("ready"));
+    const keyA = a.qc.getQueryCache().findAll({ queryKey: ["org", "acme", "board-predicate"] }).map((q) => q.queryKey);
+    const b = mount();
+    await waitFor(() => expect(state(b.result)).toBe("ready"));
+    const keyB = b.qc.getQueryCache().findAll({ queryKey: ["org", "acme", "board-predicate"] }).map((q) => q.queryKey);
+    expect(calls("/cql/predicate")).toHaveLength(2);
+    expect((calls("/cql/predicate")[0][1] as RequestInit).body).toBe((calls("/cql/predicate")[1][1] as RequestInit).body);
+    expect(keyA).toEqual(keyB);
+  });
+
+  it("validate held, or valid: false, does not change scopeWhere", async () => {
+    params = new URLSearchParams("cql=priority%20%3D%20HIGH");
+    routes["/cql/validate"] = never;
+    let m = mount();
+    await waitFor(() => expect(state(m.result)).toBe("ready"));
+    expect(calls("/cql/validate")).toHaveLength(1);
+    expect(JSON.stringify(whereOf(m.result))).toContain("HIGH");
+    m.unmount();
+    routes["/cql/validate"] = () => ({ valid: false, diagnostics: [{ code: "CQL_UNKNOWN", severity: "error", message: "x", from: 0, to: 1, line: 1, column: 1 }] });
+    m = mount();
+    await waitFor(() => expect(state(m.result)).toBe("ready"));
+    await waitFor(() => expect(m.result.current.diagnostics).toHaveLength(1));
+    expect(state(m.result)).toBe("ready");
+    expect(JSON.stringify(whereOf(m.result))).toContain("HIGH");
+  });
+});

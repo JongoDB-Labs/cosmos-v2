@@ -33,9 +33,11 @@ import {
 import { teamFilter } from "./teams";
 import { calendarDateInput, toCalendarNoonUTC } from "../date-input";
 import { allocateTicketNumber, allocateSortOrder } from "@/lib/work-items/allocate";
+import { isProjectMoved } from "@/lib/projects/moved.server";
 import { intervalRequirementError } from "@/lib/work-items/interval-required.server";
 import { foreignRef, refsError } from "@/lib/rbac/foreign-refs";
 import { escapeLike } from "@/lib/query/like";
+import { publishToOrg } from "@/lib/realtime/broker";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────
 
@@ -289,6 +291,15 @@ export async function createWorkItem(
     throw e;
   }
 
+  // A project whose tickets moved takes no new ones: said here, before the
+  // parent and sprint checks, so the answer is "moved" and not one of theirs.
+  // Written out, not imported: the withheld-result list reads constants only
+  // (refusal.arch.test.ts); src/lib/projects/moved.test.ts keeps it equal to
+  // PROJECT_MOVED_TEXT.
+  if (await isProjectMoved(prisma, { orgId: ctx.orgId, projectId: data.projectId })) {
+    return { error: "This project moved to another project. Its old ticket ids still work." };
+  }
+
   const strangerAssignee = await assertAssigneeInOrg(ctx.orgId, data.assigneeId);
   if (strangerAssignee) return strangerAssignee;
 
@@ -323,56 +334,67 @@ export async function createWorkItem(
 
   const columnKey = data.columnKey ?? "todo";
 
-  const item = await prisma.$transaction(async (tx) => {
-    const ticketNumber = await allocateTicketNumber(tx, {
-      orgId: ctx.orgId,
-      projectId: data.projectId,
-    });
-
-    const sortOrder = await allocateSortOrder(tx, {
-      orgId: ctx.orgId,
-      projectId: data.projectId,
-      columnKey,
-    });
-
-    const created = await createWorkItemRow(tx, {
-      data: {
+  // A move that lands after the check above is refused by the allocator; the
+  // Teams form shows the returned `error`, so it gets the same text. Any other
+  // failure is thrown, as before.
+  let item;
+  try {
+    item = await prisma.$transaction(async (tx) => {
+      const ticketNumber = await allocateTicketNumber(tx, {
         orgId: ctx.orgId,
         projectId: data.projectId,
-        workItemTypeId: resolvedTypeId!,
-        title: data.title,
-        description: data.description ?? "",
-        columnKey,
-        // Multi-assign: the SET (`WorkItemAssignee`) is what the ticket's
-        // Assignees control reads, and it is what the REST create route writes.
-        // Setting only the legacy scalar left that set empty, so a ticket Cosmo
-        // had just assigned opened on "Unassigned" (COSMOS-192). Written as the
-        // route writes it, from the set the check above asked about.
-        ...assigneeSetData(assigneeIds),
-        priority: data.priority ?? Priority.MEDIUM,
-        intervalId: data.intervalId ?? null,
-        parentId: data.parentId ?? null,
-        ticketNumber,
-        storyPoints: data.storyPoints ?? null,
-        dueDate: toCalendarNoonUTC(data.dueDate),
-        startDate: toCalendarNoonUTC(data.startDate),
-        sortOrder,
-        columnEnteredAt: new Date(),
-        createdById: ctx.userId,
-      },
-    }, { actorId: ctx.userId, source: "AI" });
+      });
 
-    await tx.activity.create({
-      data: {
+      const sortOrder = await allocateSortOrder(tx, {
         orgId: ctx.orgId,
-        workItemId: created.id,
-        userId: ctx.userId,
-        action: "created",
-      },
-    });
+        projectId: data.projectId,
+        columnKey,
+      });
 
-    return created;
-  });
+      const created = await createWorkItemRow(tx, {
+        data: {
+          orgId: ctx.orgId,
+          projectId: data.projectId,
+          workItemTypeId: resolvedTypeId!,
+          title: data.title,
+          description: data.description ?? "",
+          columnKey,
+          // Multi-assign: the SET (`WorkItemAssignee`) is what the ticket's
+          // Assignees control reads, and it is what the REST create route writes.
+          // Setting only the legacy scalar left that set empty, so a ticket Cosmo
+          // had just assigned opened on "Unassigned" (COSMOS-192). Written as the
+          // route writes it, from the set the check above asked about.
+          ...assigneeSetData(assigneeIds),
+          priority: data.priority ?? Priority.MEDIUM,
+          intervalId: data.intervalId ?? null,
+          parentId: data.parentId ?? null,
+          ticketNumber,
+          storyPoints: data.storyPoints ?? null,
+          dueDate: toCalendarNoonUTC(data.dueDate),
+          startDate: toCalendarNoonUTC(data.startDate),
+          sortOrder,
+          columnEnteredAt: new Date(),
+          createdById: ctx.userId,
+        },
+      }, { actorId: ctx.userId, source: "AI" });
+
+      await tx.activity.create({
+        data: {
+          orgId: ctx.orgId,
+          workItemId: created.id,
+          userId: ctx.userId,
+          action: "created",
+        },
+      });
+
+      return created;
+    });
+  } catch (e) {
+    if (e instanceof ProblemError && e.code === "project_moved") {
+      return { error: "This project moved to another project. Its old ticket ids still work." };
+    }
+    throw e;
+  }
 
   // RAG: embed-on-write. Runs AFTER the row is committed; best-effort.
   await storeEmbedding("work_items", item.id, `${item.title}\n${item.description}`).catch(() => {
@@ -707,6 +729,17 @@ export async function deleteWorkItem(
   if (outOfScope) return { error: "Work item not found" };
 
   await prisma.workItem.delete({ where: { id: existing.id } });
+  // Tell open boards, as the app's route does. The delete is done: a
+  // live-update error never fails the tool.
+  try {
+    publishToOrg(ctx.orgId, "work-item.deleted", {
+      id: existing.id,
+      projectId: existing.projectId,
+      ticketNumber: existing.ticketNumber,
+    });
+  } catch {
+    /* boards catch up on their next refresh */
+  }
   return { deleted: true, id: existing.id, ticketNumber: existing.ticketNumber, title: existing.title };
 }
 
@@ -795,6 +828,18 @@ export async function getWorkItem(
   };
 }
 
+/**
+ * The refusal a ticket list gives for a moved project, or null. Call it AFTER
+ * reading the tickets: the move script moves the tickets and writes the marker
+ * in one commit, so a list that came back empty because of the move always
+ * sees the marker. Text written out for the withheld-result list (see
+ * createWorkItem).
+ */
+export async function movedListRefusal(orgId: string, projectId: string): Promise<{ error: string } | null> {
+  if (!(await isProjectMoved(prisma, { orgId, projectId }))) return null;
+  return { error: "This project moved to another project. Its old ticket ids still work." };
+}
+
 export async function listWorkItems(
   input: Record<string, unknown>,
   ctx: ToolContext
@@ -824,9 +869,11 @@ export async function listWorkItems(
   if (data.createdById) where.createdById = data.createdById;
   if (data.search) where.title = { contains: escapeLike(data.search), mode: "insensitive" };
   if (data.parentId) where.parentId = data.parentId;
+  // A moved project says so rather than listing nothing. Checked before each
+  // early answer below, and after the tickets are read (see movedListRefusal).
   if (data.teamId) {
     const team = await teamFilter(ctx.orgId, data.teamId, [data.projectId]);
-    if ("error" in team) return team;
+    if ("error" in team) return (await movedListRefusal(ctx.orgId, data.projectId)) ?? team;
     // Appended, not assigned, so a later AND clause added above can't be lost.
     const and = where.AND ? (Array.isArray(where.AND) ? where.AND : [where.AND]) : [];
     where.AND = [...and, team.where];
@@ -836,7 +883,7 @@ export async function listWorkItems(
     const typeId = await resolveWorkItemTypeId(ctx.orgId, data.projectId, data.type);
     if (typeId) where.workItemTypeId = typeId;
     // unresolved type → no results (don't 500)
-    else return { count: 0, items: [] };
+    else return (await movedListRefusal(ctx.orgId, data.projectId)) ?? { count: 0, items: [] };
   }
 
   const limit = Math.min(data.limit ?? 50, 100);
@@ -862,6 +909,8 @@ export async function listWorkItems(
       tags: true,
     },
   });
+  const moved = await movedListRefusal(ctx.orgId, data.projectId);
+  if (moved) return moved;
 
   // Name every assignee in one directory lookup, so a listing reads "Ryan
   // Beatty" rather than the id the model would otherwise have to echo.
@@ -966,7 +1015,7 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
   // BOTH ends must be work items in THIS org+project (no cross-project edges).
   const ends = await prisma.workItem.findMany({
     where: { id: { in: [fromId, toId] }, orgId: ctx.orgId, projectId },
-    select: { id: true },
+    select: { id: true, projectId: true },
   });
   if (ends.length !== 2) return { error: "Both items must be in this project" };
 
@@ -1001,6 +1050,12 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
     data: { orgId: ctx.orgId, sourceItemId: fromId, targetItemId: toId, type },
     select: { id: true, type: true, sourceItemId: true, targetItemId: true, createdAt: true },
   });
+  // The row's project id, not the input's: listeners compare it as exact text.
+  try {
+    publishToOrg(ctx.orgId, "work-item-link.created", { projectId: ends[0].projectId, link });
+  } catch {
+    /* the link is made; boards catch up on their next refresh */
+  }
   return { created: true, id: link.id, link };
 }
 
@@ -1026,10 +1081,15 @@ export async function unlinkItems(input: Record<string, unknown>, ctx: ToolConte
   // Scope the link to this org + project (via its source item's project).
   const existing = await prisma.workItemLink.findFirst({
     where: { id: linkId, orgId: ctx.orgId, sourceItem: { projectId } },
-    select: { id: true },
+    select: { id: true, sourceItem: { select: { projectId: true } } },
   });
   if (!existing) return { error: "Link not found" };
 
   await prisma.workItemLink.delete({ where: { id: existing.id } });
+  try {
+    publishToOrg(ctx.orgId, "work-item-link.deleted", { projectId: existing.sourceItem.projectId, linkId: existing.id });
+  } catch {
+    /* the link is gone; boards catch up on their next refresh */
+  }
   return { deleted: true, id: existing.id };
 }

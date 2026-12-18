@@ -16,5 +16,5 @@ export const duplicateWorkItem = defineRoute({
   scopes: ["items:write"],
   request: { params: z.object({ orgId: Uuid, projectId: Uuid, itemId: Uuid }), body: DuplicateRequest },
   responses: { 201: WorkItemDuplicate },
-  errors: [400, 401, 403, 404],
+  errors: [400, 401, 403, 404, 409],
 });

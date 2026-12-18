@@ -31,7 +31,20 @@ export interface CqlClientSchema {
   functions: FunctionDef[];
 }
 
-export function useCqlSchema(orgId: string): { enabled: boolean; schema: CqlClientSchema | null; isLoading: boolean } {
+export function useCqlSchema(orgId: string): {
+  enabled: boolean;
+  schema: CqlClientSchema | null;
+  isLoading: boolean;
+  /**
+   * The switch or the schema could not be read (and nothing was read before).
+   * Not a switch-off: that is `enabled: false` from the flag, or a schema 404.
+   */
+  failed: boolean;
+  /** Why, when `failed`. */
+  error: unknown;
+  /** Reads again whichever of the two failed. */
+  retry: () => void;
+} {
   // The same query (and cache entry) as the org settings card, so turning CQL
   // on or off there refreshes this too.
   const flag = useQuery({
@@ -58,7 +71,14 @@ export function useCqlSchema(orgId: string): { enabled: boolean; schema: CqlClie
   });
   // Only a real schema switches CQL on; anything else is the legacy bar.
   const schema = on && q.data && q.data.version === 1 && Array.isArray(q.data.fields) ? q.data : null;
-  return { enabled: !!schema, schema, isLoading: flag.isLoading || (on && q.isLoading) };
+  const flagFailed = flag.isError && flag.data === undefined;
+  const failed = flagFailed || (on && q.isError && q.data === undefined);
+  const { refetch: refetchFlag } = flag;
+  const { refetch: refetchSchema } = q;
+  const retry = useCallback(() => {
+    void (flagFailed ? refetchFlag() : refetchSchema());
+  }, [flagFailed, refetchFlag, refetchSchema]);
+  return { enabled: !!schema, schema, isLoading: flag.isLoading || (on && q.isLoading), failed, error: flagFailed ? flag.error : failed ? q.error : null, retry };
 }
 
 export interface CqlValidation {

@@ -33,6 +33,7 @@ export const updateProject = defineRoute({
     "project manager or org admin. " +
     "Only a project manager or org admin can change `settings.teamLayout`; an API key never can (403). " +
     "Sending back the stored value unchanged is allowed. " +
+    "`settings.movedTo` is ignored: only the ticket move sets it. " +
     "A settings save that cannot finish because the database is busy returns 503 `server_busy` with `Retry-After`.",
   tags: ["Projects"],
   stability: "stable",

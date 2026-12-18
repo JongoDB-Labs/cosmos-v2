@@ -159,20 +159,32 @@ export function resolveDrag(
 }
 
 /**
- * New 0..n ranks for a whole container after a reorder in a narrowed view.
+ * New numbers for a whole container after a reorder in a narrowed view.
  *
- * `fullIds` is every item in the container in rank order, including rows the
+ * `full` is every item in the container in rank order, including rows the
  * view hides (other teams, done, filtered out). `visibleIds` is the shown
  * rows in their new order. Hidden rows keep their slots; the shown rows are
- * laid back into the shown rows' slots in their new order. With nothing
- * hidden this is plain 0..n over `visibleIds`. A shown id missing from
- * `fullIds` goes last.
+ * laid back into the shown rows' slots in their new order. A shown id missing
+ * from `full` goes last.
+ *
+ * Each slot keeps the number it had, raised only where it would not be above
+ * the one before it. So gaps stay, repeats are split, and only the rows that
+ * moved (plus those below a repeat, up to the next gap) get a new number.
  */
-export function rerankContainer(fullIds: string[], visibleIds: string[]): Map<string, number> {
+export function rerankContainer(
+  full: { id: string; sortOrder: number }[],
+  visibleIds: string[],
+): Map<string, number> {
+  const known = new Set(full.map((i) => i.id));
   const shown = new Set(visibleIds);
-  const next = visibleIds.filter((id) => fullIds.includes(id));
+  const next = visibleIds.filter((id) => known.has(id));
+  const rank = new Map<string, number>();
+  let last = -1;
   let k = 0;
-  const order = fullIds.map((id) => (shown.has(id) ? next[k++] : id));
-  for (const id of visibleIds) if (!fullIds.includes(id)) order.push(id);
-  return new Map(order.map((id, idx) => [id, idx]));
+  for (const slot of full) {
+    last = Math.max(slot.sortOrder, last + 1);
+    rank.set(shown.has(slot.id) ? next[k++] : slot.id, last);
+  }
+  for (const id of visibleIds) if (!known.has(id)) rank.set(id, ++last);
+  return rank;
 }

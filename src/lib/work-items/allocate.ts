@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { assertNotMoved } from "@/lib/projects/moved.server";
 
 /**
  * Allocation shared by every path that creates a work item.
@@ -74,8 +75,12 @@ async function lockProjectTickets(tx: Tx, projectId: string): Promise<void> {
   // lock is still taken — the statement runs either way — so the failure mode
   // was an exception AFTER acquiring, which reads as "no collisions" precisely
   // because nothing got created at all.
+  //
+  // Hashed from the id as a uuid, written back as text, so `ACME`'s id in upper
+  // case (as a URL may carry it) takes the same lock as in lower case. The move
+  // script takes this lock too, from the lower-case id.
   await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(${TICKET_LOCK_NAMESPACE}::int, hashtext(${projectId}))
+    SELECT pg_advisory_xact_lock(${TICKET_LOCK_NAMESPACE}::int, hashtext((${projectId}::uuid)::text))
   `;
 }
 
@@ -83,13 +88,20 @@ async function lockProjectTickets(tx: Tx, projectId: string): Promise<void> {
  * Next ticket number for a project — `PRJ-<n>` counts up per project.
  *
  * Blocks until any other transaction allocating in this project has finished,
- * so the maximum read here is the real one.
+ * so the maximum read here is the real one. Throws the 409 `project_moved` for
+ * a project whose tickets moved (src/lib/projects/moved.ts): every create path
+ * numbers its ticket here, so this is where that refusal is guaranteed.
  */
 export async function allocateTicketNumber(
   tx: Tx,
   where: { orgId: string; projectId: string }
 ): Promise<number> {
   await lockProjectTickets(tx, where.projectId);
+  // After the lock, in its own statement: the move script writes the marker
+  // while holding this same lock, so a create that waited for it reads the
+  // committed marker here (READ COMMITTED) and is refused. Before the lock it
+  // could read the old settings and then number a ticket into a moved project.
+  await assertNotMoved(tx, where);
   const max = await tx.workItem.aggregate({
     where,
     _max: { ticketNumber: true },

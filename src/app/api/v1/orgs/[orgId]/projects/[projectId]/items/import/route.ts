@@ -7,6 +7,7 @@ import { requireProjectRead, requireProjectVisible } from "@/lib/rbac/require-pr
 import { Permission } from "@/lib/rbac/permissions";
 import { success, created, handleApiError, readJsonBody } from "@/lib/api-helpers";
 import { itemImportSchema, ingestItems } from "@/lib/ingest/items";
+import { assertNotMoved } from "@/lib/projects/moved.server";
 
 type RouteParams = { params: Promise<{ orgId: string; projectId: string }> };
 
@@ -144,6 +145,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     if (!ctx) return new Response("Unauthorized", { status: 401 });
     await requireProjectVisible(ctx, projectId);
     await requireProjectManage(ctx, projectId, Permission.ITEM_CREATE);
+    // Before reading the body: the import writes item by item, so a moved
+    // project would otherwise get its milestones and sprints and then stop at
+    // the first ticket.
+    await assertNotMoved(prisma, { orgId, projectId });
 
     const body = itemImportSchema.parse(await readJsonBody(request));
     const report = await ingestItems({

@@ -7,5 +7,5 @@ export default async function SettingsIndexPage({ params }: { params: Promise<{ 
   const ctx = await getAuthContext(orgSlug);
   if (!ctx) redirect("/");
   const first = SETTINGS_NAV_GROUPS.flatMap((g) => g.items).find((i) => canViewSettings(ctx, i.href));
-  redirect(`/${orgSlug}${first?.href ?? "/settings/profile"}`);
+  redirect(`/${encodeURIComponent(orgSlug)}${first?.href ?? "/settings/profile"}`);
 }

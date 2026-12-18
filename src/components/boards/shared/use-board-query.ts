@@ -18,9 +18,9 @@
  * about those rows only (`among`), and asks again when one of them changes.
  */
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FetchError, jsonFetch } from "@/lib/query/json-fetcher";
-import { useOrgQueryKey } from "@/lib/query/keys";
+import { orgQueryKey, useOrgQueryKey, useOrgSlug } from "@/lib/query/keys";
 import { parseCql } from "@/lib/query/parser";
 import { printCql } from "@/lib/query/print";
 import { hashQuery, hashText, validateAst } from "@/lib/query/normalize";
@@ -33,6 +33,7 @@ import type { WorkItemFilter } from "@/lib/work-items/query/filter";
 import { useCqlSchema, useCqlUrlState, useCqlValidate, viewerTimeZone, type CqlClientSchema, type QueryMode } from "@/components/work-items/cql/use-cql";
 import { IDS_ONLY_MAX, amongLimitMessage } from "@/lib/query/ids-limit";
 import { filterIdsFromCql } from "@/lib/assistant/filter-ids";
+import { withCurrentSprint } from "@/lib/query/interval-pick";
 import { useFiltersPageContext } from "@/components/assistant/page-context-registrars";
 
 const ref = (field: "project" | "sprint" | "pi", entity: "project" | "interval", id: string, label?: string): CqlNode => ({
@@ -95,6 +96,31 @@ export function boardBaseline(
   return { query: where ? { v: CQL_VERSION, where } : null, ...(problem ? { problem } : {}) };
 }
 
+/**
+ * The filter the board's rows come from, as the server resolved it: the
+ * predicate reply's `query.where` (refs carry ids). Sprint Health reads which
+ * interval it picks from this (USMCPO-64), so the pick and the rows always
+ * come from the same reply.
+ *
+ * - `pending`: not known yet (the query-language switch or schema is loading,
+ *   or the predicate, or the first server answer for undecided rows).
+ * - `error`: it can't be known: the switch or schema read failed while there is
+ *   a query to apply, or the predicate failed with no reply (not a 400).
+ * - `refused`: the board keeps no rows (an unreadable saved query, a predicate
+ *   400, or a reply with no `query`).
+ * - `ready`: `where` is the resolved filter; null = the query language is off,
+ *   or there is no query. `reply` is the predicate reply it came from (null
+ *   without one): a new object only when the server answered something new.
+ *   `where` alone can't say that: React Query keeps the unchanged parts of a
+ *   refetched reply, so the same query keeps the same `where` object even when
+ *   the rows it compiled to changed.
+ */
+export type ScopeWhere =
+  | { state: "pending" }
+  | { state: "error"; error: unknown; retry: () => void }
+  | { state: "refused" }
+  | { state: "ready"; where: CqlNode | null; reply: object | null };
+
 export interface BoardQuery {
   /** The org has the query language on (else the board keeps its legacy bar). */
   enabled: boolean;
@@ -113,6 +139,8 @@ export interface BoardQuery {
   mode: QueryMode | null;
   setMode: (mode: QueryMode) => void;
   diagnostics: CqlDiagnostic[];
+  /** See `ScopeWhere`. */
+  scopeWhere: ScopeWhere;
 }
 
 export function useBoardQuery(opts: {
@@ -129,8 +157,16 @@ export function useBoardQuery(opts: {
    */
   scopePending?: boolean;
   rows: Record<string, unknown>[];
+  /**
+   * The ids of this project's ACTIVE intervals, as the board read them (any
+   * kind, sorted). When given and not empty, each `currentSprint()` in the
+   * query is sent as these refs, so the rows and the board's own reading of
+   * the query use one list (USMCPO-64).
+   */
+  currentSprintIds?: string[];
 }): BoardQuery {
-  const { orgId, projectId, config, sprint, scopePending = false, rows } = opts;
+  const { orgId, projectId, config, sprint, scopePending = false, rows, currentSprintIds } = opts;
+  const qc = useQueryClient();
   const cqlSchema = useCqlSchema(orgId);
   const enabled = cqlSchema.enabled;
   const url = useCqlUrlState();
@@ -152,16 +188,21 @@ export function useBoardQuery(opts: {
   const userOk = !user.diagnostics.some((d) => d.severity === "error");
   // The query sent to the server: baseline AND the user's (while it parses) AND
   // this board's project, so the id fallback never reaches beyond the board.
+  // `currentSprint()` as the board's own ACTIVE ids (see `currentSprintIds`).
+  const activeKey = currentSprintIds?.join(",") ?? "";
   const effective = useMemo<CqlQuery | null>(() => {
-    const where = and(baseline.query?.where, userOk ? user.query.where : null);
+    const ids = activeKey ? activeKey.split(",") : [];
+    const where = withCurrentSprint(and(baseline.query?.where, userOk ? user.query.where : null), ids);
     return where ? { v: CQL_VERSION, where: and(where, ref("project", "project", projectId)) } : null;
-  }, [baseline.query, user.query, userOk, projectId]);
+  }, [baseline.query, user.query, userOk, projectId, activeKey]);
   const hash = effective ? hashQuery(effective) : "none";
 
+  const predicateKey = useOrgQueryKey("board-predicate", projectId, hash);
+  const orgSlug = useOrgSlug();
   const predicate = useQuery({
-    queryKey: useOrgQueryKey("board-predicate", projectId, hash),
+    queryKey: predicateKey,
     queryFn: () =>
-      jsonFetch<{ where: unknown }>(`/api/v1/orgs/${orgId}/cql/predicate`, {
+      jsonFetch<{ where: unknown; query?: CqlQuery }>(`/api/v1/orgs/${orgId}/cql/predicate`, {
         method: "POST",
         body: JSON.stringify({ query: effective, tz: viewerTimeZone(), contextProjectId: projectId }),
       }),
@@ -246,8 +287,61 @@ export function useBoardQuery(opts: {
     return false;
   };
 
+  const scopeWhere = useMemo((): ScopeWhere => {
+    if (cqlSchema.isLoading) return { state: "pending" };
+    const asked = enabled && !!effective && !baseline.problem;
+    if (asked && (scopePending || predicate.isLoading || (undecided && ids.isLoading))) return { state: "pending" };
+    if (cqlSchema.failed && (!!effective || !!baseline.problem)) {
+      return { state: "error", error: cqlSchema.error, retry: cqlSchema.retry };
+    }
+    if (enabled && baseline.problem) return { state: "refused" };
+    if (enabled && predicate.isError && predicate.data === undefined) {
+      const status = predicate.error instanceof FetchError ? predicate.error.status : null;
+      if (status === 400) return { state: "refused" };
+      const refetch = predicate.refetch;
+      // A 404: the query language was switched off since the flag was read
+      // (the flag is cached). Read the switch again, then the predicate.
+      const retry =
+        status === 404
+          ? () => {
+              void Promise.all([
+                qc.invalidateQueries({ queryKey: orgQueryKey(orgSlug, "query-language") }),
+                qc.invalidateQueries({ queryKey: orgQueryKey(orgSlug, "cql-schema") }),
+              ]).then(() => refetch());
+            }
+          : () => void refetch();
+      return { state: "error", error: predicate.error, retry };
+    }
+    if (enabled && predicate.data) {
+      const q = predicate.data.query;
+      return q ? { state: "ready", where: q.where, reply: predicate.data } : { state: "refused" };
+    }
+    // Asked and no answer of any kind yet: never read as "no filter".
+    if (asked) return { state: "pending" };
+    return { state: "ready", where: null, reply: null };
+  }, [
+    cqlSchema.isLoading,
+    cqlSchema.failed,
+    cqlSchema.error,
+    cqlSchema.retry,
+    enabled,
+    effective,
+    baseline.problem,
+    scopePending,
+    predicate.isLoading,
+    predicate.isError,
+    predicate.error,
+    predicate.data,
+    predicate.refetch,
+    undecided,
+    ids.isLoading,
+    qc,
+    orgSlug,
+  ]);
+
   return {
     enabled,
+    scopeWhere,
     keep,
     pending: enabled && (scopePending || (!!effective && (predicate.isLoading || (undecided && ids.isLoading)))),
     baselineCql: baseline.query && !scopePending ? printCql(baseline.query) : null,

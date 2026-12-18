@@ -20,5 +20,5 @@ export default async function AccountingIndexPage({
   params: Promise<{ orgSlug: string }>;
 }) {
   const { orgSlug } = await params;
-  redirect(`/${orgSlug}${ACCOUNTING_SECTION_DEFAULT}`);
+  redirect(`/${encodeURIComponent(orgSlug)}${ACCOUNTING_SECTION_DEFAULT}`);
 }

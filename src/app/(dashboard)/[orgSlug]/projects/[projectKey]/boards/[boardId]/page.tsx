@@ -57,7 +57,7 @@ export default async function BoardPage({ params }: PageParams) {
 
   // Canonicalize to the readable slug URL when reached via UUID (or a stale slug).
   if (board.slug && boardId !== board.slug) {
-    redirect(`/${orgSlug}/projects/${projectKey}/boards/${board.slug}`);
+    redirect(`/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectKey)}/boards/${board.slug}`);
   }
 
   // A board's view variant lives in its config (e.g. a TIMELINE board rendered as

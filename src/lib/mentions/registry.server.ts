@@ -34,6 +34,7 @@ import { entityUrl } from "./urls";
 import { parseTicketQuery } from "./ticket-query";
 import { ATTRIBUTE_BUDGET_MS, itemAttributeMatch, type AttributeMatch } from "./item-attributes.server";
 import { withStatementTimeout } from "@/lib/query/timeout.server";
+import { findMovedKeys, movedTarget } from "@/lib/projects/moved.server";
 import { escapeLike } from "@/lib/query/like";
 import type { Prisma } from "@prisma/client";
 
@@ -213,13 +214,30 @@ function makeHandler(cfg: {
       // Entities with a ticket number are looked up BY that number at least as
       // often as by title — "TEST-123" is how people refer to them — but the
       // number was only ever selected for display, never searched.
-      const ticket = cfg.hasTicket ? parseTicketQuery(q).ticketNumber : undefined;
-      const text = ticket === undefined ? { [cfg.field]: ci(q) } : { OR: [{ [cfg.field]: ci(q) }, { ticketNumber: ticket }] };
+      const tq = cfg.hasTicket ? parseTicketQuery(q) : {};
+      let ticket = tq.ticketNumber;
 
       // The name match, or the attribute match, inside the caller's bounds either way.
       const inBounds = await bounds(scope);
       const find = (db: Delegate, match: Record<string, unknown>) =>
         db.findMany({ where: { orgId: scope.orgId, AND: [match, ...inBounds] }, select, take, orderBy: { [cfg.field]: "asc" } });
+
+      // An old id of a moved project (src/lib/projects/moved.ts) finds by
+      // number only the moved ticket, never the bare number in other projects.
+      // That ticket goes on top, from its own exact lookup inside the same
+      // bounds: the title search below sorts by title and stops at `take`, so it
+      // could push it out. Its own query, so it is not under the attribute
+      // branch's time limit.
+      let pinned: Record<string, unknown>[] = [];
+      if (tq.projectKey && ticket !== undefined) {
+        const moved = (await findMovedKeys(prisma, scope.orgId, [tq.projectKey])).get(tq.projectKey.toLowerCase());
+        if (moved) {
+          const target = movedTarget(moved, ticket, () => true);
+          ticket = undefined;
+          if (target) pinned = await narrow(await find(cfg.delegate, target), scope);
+        }
+      }
+      const text = ticket === undefined ? { [cfg.field]: ci(q) } : { OR: [{ [cfg.field]: ci(q) }, { ticketNumber: ticket }] };
 
       // Any failure in the attribute branch (building it, running out of time,
       // describing it) costs the extra matches, never the name matches.
@@ -240,7 +258,8 @@ function makeHandler(cfg: {
       }
       rows ??= await find(cfg.delegate, text);
 
-      const raws = (await narrow(rows, scope)).map(toRaw);
+      const pinnedIds = new Set(pinned.map((r) => r.id));
+      const raws = [...pinned, ...(await narrow(rows, scope)).filter((r) => !pinnedIds.has(r.id))].slice(0, take).map(toRaw);
       if (also) {
         try {
           // Say why only where the name doesn't already show it.

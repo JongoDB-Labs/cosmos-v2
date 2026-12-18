@@ -21,7 +21,7 @@ export default async function NavigationSettingsPage({ params }: PageParams) {
   const { orgSlug } = await params;
   const ctx = await getAuthContext(orgSlug);
   if (!ctx) redirect("/");
-  if (!canViewSettings(ctx, "/settings/navigation")) redirect(`/${orgSlug}/settings`);
+  if (!canViewSettings(ctx, "/settings/navigation")) redirect(`/${encodeURIComponent(orgSlug)}/settings`);
 
   const org = await prisma.organization.findUnique({
     where: { id: ctx.orgId },

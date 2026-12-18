@@ -33,11 +33,13 @@ export default async function ProjectPage({ params }: PageParams) {
 
   if (!project || !(await canReadProject(ctx, project.id))) notFound();
 
+  const base = `/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectKey)}`;
+
   // Team layout (USMCPO-58): land on the user's default, the project's, else
   // the Sprint slot, among the boards this viewer may open. A default that is a
   // board of a slot type opens that slot's board for the header team.
   if (isTeamLayout(project)) {
-    const { tabsInput } = await loadTeamLayoutInput(ctx, project, `/${orgSlug}/projects/${projectKey}`);
+    const { tabsInput } = await loadTeamLayoutInput(ctx, project, base);
     redirect(layoutTabs(tabsInput).defaultHref);
   }
 
@@ -83,12 +85,12 @@ export default async function ProjectPage({ params }: PageParams) {
       const key = defaultTab.slice("feature:".length);
       const route = FEATURE_ROUTES[key];
       if (route && project.enabledFeatures.includes(key) && !hiddenFeatureTabs.includes(key)) {
-        redirect(`/${orgSlug}/projects/${projectKey}/${route}`);
+        redirect(`${base}/${route}`);
       }
     } else if (defaultTab.startsWith("board:")) {
       const boardId = defaultTab.slice("board:".length);
       if (project.boards.some((b) => b.id === boardId)) {
-        redirect(`/${orgSlug}/projects/${projectKey}/boards/${boardId}`);
+        redirect(`${base}/boards/${boardId}`);
       }
     }
     // Invalid token (disabled feature / deleted board) → caller falls through.
@@ -102,7 +104,7 @@ export default async function ProjectPage({ params }: PageParams) {
     typeof userPrefs?.defaultBoardId === "string" &&
     project.boards.some((b) => b.id === userPrefs.defaultBoardId)
   ) {
-    redirect(`/${orgSlug}/projects/${projectKey}/boards/${userPrefs.defaultBoardId}`);
+    redirect(`${base}/boards/${userPrefs.defaultBoardId}`);
   }
 
   // 3) The project-level default tab (manager baseline).
@@ -116,7 +118,7 @@ export default async function ProjectPage({ params }: PageParams) {
       defaultBoardId && project.boards.some((b) => b.id === defaultBoardId)
         ? defaultBoardId
         : project.boards[0].id;
-    redirect(`/${orgSlug}/projects/${projectKey}/boards/${target}`);
+    redirect(`${base}/boards/${target}`);
   }
 
   // No boards yet - show empty state

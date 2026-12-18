@@ -167,8 +167,12 @@ async function suggest(orgId: string, field: string, prefix: string): Promise<Su
   }
 }
 
+// A moved ticket's suggestion answers to its old id (`match`): the editor
+// filters on `label`, so the old id goes there and the new id is what is shown
+// and inserted.
 const toOption = (s: Suggestion): CmCompletion => ({
-  label: s.label,
+  label: s.match ?? s.label,
+  ...(s.match && { displayLabel: s.label }),
   detail: s.detail,
   type: s.kind === "function" ? "function" : s.kind === "keyword" ? "keyword" : "constant",
   apply: apply(`${s.insert} `),
@@ -186,7 +190,10 @@ function valueHover(orgId: string): Extension {
       const word = tok.image.replace(/^["']|["']$/g, "");
       const unq = (s: string) => s.replace(/^"|"$/g, "").toLowerCase();
       const hit = (await suggest(orgId, slot.field, word)).find(
-        (s) => s.label.toLowerCase() === word.toLowerCase() || unq(s.insert) === word.toLowerCase(),
+        (s) =>
+          s.label.toLowerCase() === word.toLowerCase()
+          || unq(s.insert) === word.toLowerCase()
+          || s.match?.toLowerCase() === word.toLowerCase(),
       );
       if (!hit?.detail) return null;
       return {
@@ -245,8 +252,22 @@ function completionSource(orgId: string, getSchema: () => CqlClientSchema | null
         break;
       }
     }
-    return { from, options, validFor: /^[\w\s"'$-]*$/ };
+    return { from, options, validFor: keepOptions };
   };
+}
+
+const VALUE_TEXT = /^[\w\s"'$-]*$/;
+const TICKET_ID_TEXT = /^[A-Za-z][A-Za-z0-9_]*-\d*$/;
+
+/**
+ * Whether the options fetched earlier still answer the text typed since. Not
+ * once it looks like a ticket id (`ACME-`, `ACME-4`, `"ACME-4`): the server is asked
+ * again at each key, because results fetched at `A` hold no ticket of a moved
+ * project, whose old id only the server can match (src/lib/projects/moved.ts).
+ */
+export function keepOptions(text: string): boolean {
+  // A quoted value starts at its quote; the ticket id is what follows it.
+  return VALUE_TEXT.test(text) && !TICKET_ID_TEXT.test(text.replace(/^["']/, ""));
 }
 
 // ── lint ─────────────────────────────────────────────────────────────────────

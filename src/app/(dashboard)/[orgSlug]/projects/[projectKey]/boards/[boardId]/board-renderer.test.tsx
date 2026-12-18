@@ -1,6 +1,18 @@
-import { describe, it, expect } from "vitest";
+// @vitest-environment jsdom
+import { useEffect } from "react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, cleanup } from "@testing-library/react";
 import { BoardType } from "@prisma/client";
-import { BOARD_VIEWS } from "./board-renderer";
+
+const mounted = vi.hoisted(() => [] as string[]);
+vi.mock("@/components/boards/shared/board-ids-live-refresh", () => ({
+  BoardIdsLiveRefresh: function Refresh({ orgId, projectId }: { orgId: string; projectId: string }) {
+    useEffect(() => void mounted.push(`refresh ${orgId} ${projectId}`), [orgId, projectId]);
+    return null;
+  },
+}));
+
+import { BOARD_VIEWS, BoardRenderer } from "./board-renderer";
 
 /**
  * The renderer used to `switch` on the board type with `default:` returning the
@@ -24,5 +36,25 @@ describe("board view map", () => {
     expect(Object.keys(BOARD_VIEWS).sort()).toEqual(
       Object.values(BoardType).sort()
     );
+  });
+});
+
+describe("live refresh of server-settled filters (USMCPO-78)", () => {
+  const table = BOARD_VIEWS.TABLE;
+  afterEach(() => {
+    BOARD_VIEWS.TABLE = table;
+    cleanup();
+  });
+
+  it("mounts once for the board's project, before the view, so it marks old answers first", () => {
+    function View() {
+      useEffect(() => void mounted.push("view"), []);
+      return null;
+    }
+    BOARD_VIEWS.TABLE = function renderView() {
+      return <View />;
+    };
+    render(<BoardRenderer boardType="TABLE" orgId="o1" projectId="p1" projectKey="ENG" boardId="b1" />);
+    expect(mounted).toEqual(["refresh o1 p1", "view"]);
   });
 });

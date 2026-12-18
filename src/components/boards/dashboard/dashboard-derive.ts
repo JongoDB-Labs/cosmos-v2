@@ -18,6 +18,7 @@ import { isProgramIncrement } from "@/lib/intervals/pi-lifecycle";
 import { sprintTrend } from "@/lib/intervals/sprint-trend";
 import { workTypeMix } from "@/lib/dashboard/delivery-metrics";
 import type { StatusColumn } from "@/lib/boards/project-statuses";
+import type { IntervalPick } from "@/lib/query/interval-pick";
 import { isWorkItemResolved } from "@/lib/work-items/done-state";
 import type {
   BoardWidgetData,
@@ -55,6 +56,55 @@ export function memberNamesOf(members: OrgMember[]): Map<string, string> {
   return new Map(
     members.map((m) => [m.userId, m.user?.displayName ?? m.user?.email ?? "Unknown"]),
   );
+}
+
+// ── The Current sprint tab's scope (USMCPO-64, F1) ─────────────────────────
+
+/**
+ * One sprint's items. The same array when `sprintId` is null, so memos
+ * downstream can reuse their work.
+ */
+export function inSprint(items: WorkItem[], sprintId: string | null): WorkItem[] {
+  if (sprintId === null) return items;
+  return items.filter((i) => i.intervalId === sprintId);
+}
+
+/**
+ * What the Current sprint tab shows.
+ *
+ * - `noAccess`: the viewer can't read intervals; no sprint step, no burndown.
+ * - `pick`: the filter picks one non-PI interval; the tab and the burndowns show it.
+ * - `current`: the filter names no interval; the current sprint, by the
+ *   ceremony rule (`defaultCeremonyInterval`).
+ * - `none`: no interval named and the project has no non-PI interval: all items.
+ * - `filter`: the filter names intervals in another way; no sprint step, and
+ *   the burndowns show the current sprint within the filter.
+ */
+export type TabScopeKind = "noAccess" | "pick" | "current" | "none" | "filter";
+
+export interface TabScope {
+  kind: TabScopeKind;
+  /** The interval every widget is narrowed to; null = no sprint step. */
+  sprint: Interval | null;
+  /** The interval the burndowns draw. */
+  burndown: Interval | null;
+}
+
+export function tabScope(input: {
+  pick: IntervalPick;
+  intervals: Interval[];
+  noAccess: boolean;
+}): TabScope {
+  const { pick, intervals, noAccess } = input;
+  if (noAccess) return { kind: "noAccess", sprint: null, burndown: null };
+  if (pick.kind === "pick") {
+    const x = intervals.find((i) => i.id === pick.id) ?? null;
+    if (x) return { kind: "pick", sprint: x, burndown: x };
+  }
+  const current = defaultCeremonyInterval(intervals);
+  if (pick.kind !== "none") return { kind: "filter", sprint: null, burndown: current };
+  if (!current) return { kind: "none", sprint: null, burndown: null };
+  return { kind: "current", sprint: current, burndown: current };
 }
 
 // ── Schedule Slippage ────────────────────────────────────────────────────────
@@ -338,6 +388,8 @@ export interface WidgetDataInput {
   statuses: StatusColumn[];
   members: OrgMember[];
   intervals: Interval[];
+  /** The interval the burndown draws (the tab's scope; see `tabScope`). */
+  burndownInterval: Interval | null;
   projectKey: string;
   now: Date;
 }
@@ -348,7 +400,7 @@ export interface WidgetDataInput {
  * the default one, and every number comes from a route that already gated it.
  */
 export function deriveBoardWidgetData(input: WidgetDataInput): BoardWidgetData {
-  const { items, columns, statuses, members, intervals, projectKey, now } = input;
+  const { items, columns, statuses, members, intervals, burndownInterval, projectKey, now } = input;
   const categories = categoryMapOf(columns);
   const names = memberNamesOf(members);
   const columnName = new Map(columns.map((c) => [c.key, c.name]));
@@ -371,7 +423,8 @@ export function deriveBoardWidgetData(input: WidgetDataInput): BoardWidgetData {
         color: t.color ?? undefined,
       })),
     },
-    burndown: activeBurndown(items, intervals, categories, now),
+    // A one-item list: `defaultCeremonyInterval` returns that item whatever its status.
+    burndown: activeBurndown(items, burndownInterval ? [burndownInterval] : [], categories, now),
     rows: items.map((i) => ({
       id: i.id,
       key: `${projectKey}-${i.ticketNumber}`,
