@@ -37,7 +37,7 @@ export default async function NewBoardPage({ params }: PageParams) {
   const canCreate =
     hasPermission(ctx.permissions, Permission.BOARD_CREATE) ||
     (await canManageProject(ctx, project.id));
-  if (!canCreate) redirect(`/${orgSlug}/projects/${project.key}`);
+  if (!canCreate) redirect(`/${encodeURIComponent(orgSlug)}/projects/${project.key}`);
 
   return (
     <TemplateGallery

@@ -124,4 +124,10 @@ describe("ProjectPage default-view resolution (COSMOS-7)", () => {
     expect(notFound).toHaveBeenCalled();
     expect(canReadProject).toHaveBeenCalledWith(expect.objectContaining({ userId: USER_ID }), PROJECT_ID);
   });
+
+  it("encodes the params in the target", async () => {
+    mockProject({});
+    await ProjectPage({ params: Promise.resolve({ orgSlug: "/a", projectKey: "b/c" }) }).catch(() => {});
+    expect(redirect).toHaveBeenLastCalledWith(`/%2Fa/projects/b%2Fc/boards/${BOARD_1}`);
+  });
 });
