@@ -22,12 +22,15 @@ test.describe("@-tag any entity — chat", () => {
     page,
     signInAs,
   }) => {
+    // Two 20 s first-hit waits below: triple the 30 s test limit so they fit.
+    test.slow();
     await signInAs("alice@test.local");
     const composer = await openGeneral(page);
     await composer.pressSequentially("@Falcon", { delay: 30 });
 
     // One query surfaces multiple entity classes: a work item AND the project.
-    await expect(page.getByRole("button", { name: /Falcon radar/ })).toBeVisible();
+    // next dev compiles routes on first hit in CI; first result can take >5 s.
+    await expect(page.getByRole("button", { name: /Falcon radar/ })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: /Falcon Program/ })).toBeVisible();
 
     // Pick the project → send → chip renders as a link to the project page.
@@ -35,7 +38,8 @@ test.describe("@-tag any entity — chat", () => {
     await composer.press("Enter");
 
     const chip = page.getByRole("link", { name: /Falcon Program/ }).last();
-    await expect(chip).toBeVisible();
+    // next dev compiles routes on first hit in CI; first result can take >5 s.
+    await expect(chip).toBeVisible({ timeout: 20_000 });
     await expect(chip).toHaveAttribute("href", /\/test-org\/projects\/FAL/);
   });
 
