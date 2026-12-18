@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { CardDetailSheet } from "@/components/work-items/card-detail-sheet";
 import { jsonFetch } from "@/lib/query/json-fetcher";
+import { intervalsRetry } from "@/lib/query/interval-pick";
 import { useOrgQueryKey } from "@/lib/query/keys";
 import {
   projectStatusColumns,
@@ -32,6 +33,12 @@ interface BoardItemDetailSheetProps {
   boardId?: string;
   /** Passed to the sheet: where focus returns when it closes. */
   finalFocus?: ComponentProps<typeof CardDetailSheet>["finalFocus"];
+  /**
+   * The host's interval list. When given, the sheet uses it and reads none of
+   * its own: Sprint Health passes a list it empties after a 403, so a cached
+   * one never shows here either (USMCPO-64).
+   */
+  intervals?: Interval[];
 }
 
 /**
@@ -56,6 +63,7 @@ export function BoardItemDetailSheet({
   projectId,
   boardId,
   finalFocus,
+  intervals,
 }: BoardItemDetailSheetProps) {
   const qc = useQueryClient();
   const basePath = `/api/v1/orgs/${orgId}/projects/${projectId}`;
@@ -97,8 +105,11 @@ export function BoardItemDetailSheet({
       {
         queryKey: intervalsKey,
         queryFn: () => jsonFetch<Interval[]>(`${basePath}/intervals`),
-        enabled: !!itemId,
+        enabled: !!itemId && !intervals,
         staleTime,
+        // This observer writes its options into the shared query, so with a
+        // host list it keeps the host's rule (a 403 is never retried).
+        ...(intervals ? { retry: intervalsRetry } : {}),
       },
       {
         queryKey: boardsKey,
@@ -157,7 +168,7 @@ export function BoardItemDetailSheet({
       orgId={orgId}
       projectId={projectId}
       members={(membersQ.data as OrgMember[] | undefined) ?? []}
-      intervals={(intervalsQ.data as Interval[] | undefined) ?? []}
+      intervals={intervals ?? (intervalsQ.data as Interval[] | undefined) ?? []}
       teams={detailTeams}
       columns={columns}
       // `undefined`, not `[]`, whenever the host board's own columns should be

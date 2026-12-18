@@ -5,12 +5,14 @@
 // team-layout test mocks useEffectiveTeam; this one does not).
 //
 // The fixture (./__tests__/by-team-fixture.ts) is built so every panel number
-// differs: Alpha 6 items, Bravo 3, No team 2; workload peaks 3 / 1 / 1;
-// burn-down scopes 4 / 3 / 1. UTC and a frozen Date, so nothing depends on
-// the machine.
+// differs. The Current sprint tab shows sprint S only (USMCPO-64, F1), so i2
+// and i6 (no interval) and i8 (in C) are out of scope: Alpha 4 items, Bravo 3,
+// No team 1; workload peaks 2 / 1 / 0; burn-down scopes 4 / 3 / 1. UTC and a
+// frozen Date, so nothing depends on the machine.
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { render, screen, waitFor, fireEvent, within, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 
 const tz = vi.hoisted(() => {
@@ -115,16 +117,23 @@ import { LayoutBoardProvider, TeamLayoutProvider } from "@/components/projects/t
 import { EMPTY_TEAM_LAYOUT_PREFS } from "@/lib/projects/team-layout";
 import { orgQueryKey } from "@/lib/query/keys";
 import { fromWorkItemFilter } from "@/lib/query/adapters";
+import { normalize } from "@/lib/query/normalize";
+import type { CqlQuery } from "@/lib/query/ast";
 import {
+  COLUMNS,
   FROZEN_NOW,
+  INTERVALS,
   ITEMS,
   MEMBERS,
   TEAMS,
   defaultReplies,
   mkBoard,
+  mkItem,
   replyFor,
   type FixtureReplies,
 } from "./__tests__/by-team-fixture";
+import { activeBurndown, categoryMapOf } from "./dashboard-derive";
+import type { Interval, WorkItem } from "@/types/models";
 
 // ── Harness ───────────────────────────────────────────────────────────────
 
@@ -132,7 +141,11 @@ let replies: FixtureReplies;
 let log: string[] = [];
 /** Per-URL forced failures: path suffix → status. */
 let fail: Record<string, number> = {};
-let cql: { on: boolean; where: unknown } = { on: false, where: {} };
+/**
+ * The predicate stub. `query` is the resolved query it returns; by default it
+ * echoes the sent query, normalized as the server's `validateAst` does.
+ */
+let cql: { on: boolean; where: unknown; query?: CqlQuery } = { on: false, where: {} };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -144,7 +157,7 @@ beforeEach(() => {
   cql = { on: false, where: {} };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string | URL | Request) => {
+    vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
       log.push(u);
       const path = u.split("?")[0];
@@ -153,7 +166,10 @@ beforeEach(() => {
       }
       if (path.endsWith("/query-language")) return json({ enabled: cql.on, canManage: false });
       if (path.endsWith("/cql/schema")) return cql.on ? json(await cqlSchema()) : json({ error: "Not found" }, 404);
-      if (path.endsWith("/cql/predicate")) return json({ where: cql.where });
+      if (path.endsWith("/cql/predicate")) {
+        const sent = JSON.parse(String(init?.body ?? "{}")) as { query: CqlQuery };
+        return json({ where: cql.where, query: cql.query ?? normalize(sent.query) });
+      }
       if (path.endsWith("/cql/validate")) return json({ valid: true, diagnostics: [] });
       return json(replyFor(u, replies));
     }),
@@ -184,7 +200,9 @@ interface Opts {
 }
 
 function setup(first: Opts = {}) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // `retryDelay: 0`: DV's intervals query retries a non-403 failure once, and
+  // the default 1 s delay equals the default `findBy` timeout.
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } });
   const ui = (o: Opts) => {
     const {
       teamLayout = true,
@@ -374,10 +392,10 @@ describe("By team panels (pass/fail 3-6)", () => {
       "No team",
     ]);
     expect(byTeamButton()).toHaveAttribute("aria-pressed", "true");
-    // i4 (u1, no team) counts in both teams.
-    expect(metric(region("Alpha"), "Total Items")).toBe("6");
+    // i4 (u1, no team) counts in both teams. Sprint S only: i2, i6, i8 are out.
+    expect(metric(region("Alpha"), "Total Items")).toBe("4");
     expect(metric(region("Bravo"), "Total Items")).toBe("3");
-    expect(metric(region("No team"), "Total Items")).toBe("2");
+    expect(metric(region("No team"), "Total Items")).toBe("1");
     for (const name of ["Alpha", "Bravo", "No team"]) {
       expect(within(region(name)).getByRole("heading", { level: 4, name: "Assignee Workload" })).toBeTruthy();
       expect(within(region(name)).getByRole("heading", { level: 4, name: "Interval Burndown" })).toBeTruthy();
@@ -412,7 +430,7 @@ describe("By team panels (pass/fail 3-6)", () => {
     await chooseByTeam();
     const markers = async (name: string) =>
       Promise.all(panelRegions().map(async (r) => (await chart(r, name)).getAttribute("data-max")));
-    expect(await markers("workload")).toEqual(["3", "3", "3"]);
+    expect(await markers("workload")).toEqual(["2", "2", "2"]);
     expect(await markers("burndown")).toEqual(["4", "4", "4"]);
     const bravoPeak = Math.max(...(await chartData(region("Bravo"), "workload")).map((w: { items: number }) => w.items));
     expect(bravoPeak).toBe(1);
@@ -581,9 +599,9 @@ describe("board changes", () => {
     update({ boardId: "b2" });
     await ready(qc);
     await chooseByTeam();
-    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items 6" }));
+    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items 4" }));
     await screen.findByRole("dialog");
-    expect(dialogTitle()).toBe("Alpha: All items · 6 items");
+    expect(dialogTitle()).toBe("Alpha: All items · 4 items");
     expect(log.some((u) => u.endsWith("/boards/b2"))).toBe(true);
   });
 
@@ -653,10 +671,11 @@ describe("board filters (pass/fail 8)", () => {
     const { qc } = setup();
     await ready(qc);
     await chooseByTeam();
-    expect(["Alpha", "Bravo", "No team"].map((n) => metric(region(n), "Total Items"))).toEqual(["6", "3", "2"]);
-    expect(await workload("Alpha")).toEqual(["Uma One: 3"]);
+    expect(["Alpha", "Bravo", "No team"].map((n) => metric(region(n), "Total Items"))).toEqual(["4", "3", "1"]);
+    expect(await workload("Alpha")).toEqual(["Uma One: 2"]);
     expect(await workload("Bravo")).toEqual(["Uma One: 1", "Ugo Two: 1"]);
-    expect(await workload("No team")).toEqual(["Ula Three: 1"]);
+    // No team's only S item (i7) is unassigned; i6 (Ula Three) is not in S.
+    expect(await workload("No team")).toEqual([]);
     expect([await scope("Alpha"), await scope("Bravo"), await scope("No team")]).toEqual([4, 3, 1]);
 
     await pickPriority("High");
@@ -679,10 +698,11 @@ describe("board filters (pass/fail 8)", () => {
     await waitFor(() => expect(log.some((u) => u.endsWith("/cql/predicate"))).toBe(true));
     await chooseByTeam();
     const totals = () => ["Alpha", "Bravo", "No team"].map((n) => metric(region(n), "Total Items"));
-    await waitFor(() => expect(totals()).toEqual(["2", "1", "1"]));
-    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items 2" }));
+    // HIGH/CRITICAL in S: i1 (Alpha), i3 (Bravo), i7 (No team). i8 is in C.
+    await waitFor(() => expect(totals()).toEqual(["1", "1", "1"]));
+    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items 1" }));
     await screen.findByRole("dialog");
-    expect(dialogRows().sort()).toEqual(["i1", "i8"]);
+    expect(dialogRows().sort()).toEqual(["i1"]);
   });
 });
 
@@ -716,7 +736,8 @@ describe("panel memo compares what it renders", () => {
 
 describe("teams the page has not loaded, and name clashes (pass/fail 5)", () => {
   it("an item naming an unknown team shows the reload line and Combined, with no request", async () => {
-    replies.items = ITEMS.map((i) => (i.id === "i6" ? { ...i, teamId: "tX" } : i));
+    // i7 is in S (the tab's scope); an out-of-scope item does not count (below).
+    replies.items = ITEMS.map((i) => (i.id === "i7" ? { ...i, teamId: "tX" } : i));
     const { qc } = setup();
     await ready(qc);
     const before = log.length;
@@ -732,6 +753,19 @@ describe("teams the page has not loaded, and name clashes (pass/fail 5)", () => 
     await invalidate(qc, "project-teams", "p1");
     await waitFor(() => expect(panelRegions()).toHaveLength(4));
     expect(metric(region("Xray"), "Total Items")).toBe("1");
+  });
+
+  it("an out-of-sprint item naming an unknown team does not block By team", async () => {
+    // i6 has no interval, so it is not in the tab's scope (sprint S).
+    replies.items = ITEMS.map((i) => (i.id === "i6" ? { ...i, teamId: "tX" } : i));
+    const { qc } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    expect(panelRegions()).toHaveLength(3);
+    expect(
+      screen.queryByText("Some items name a team this page has not loaded. Reload the page to see By team."),
+    ).toBeNull();
+    expect(metric(region("No team"), "Total Items")).toBe("1");
   });
 
   it("a real team named No team gets a distinct name", async () => {
@@ -823,7 +857,7 @@ describe("charts mount only near the screen", () => {
     expect(document.activeElement).toBe(within(alpha).getByTestId("chart-burndown"));
 
     // Focus leaves the panel's charts: they unmount.
-    within(alpha).getByRole("button", { name: "Alpha: Total Items 6" }).focus();
+    within(alpha).getByRole("button", { name: "Alpha: Total Items 4" }).focus();
     await waitFor(() => expect(within(alpha).queryByTestId("chart-workload")).toBeNull());
     expect(within(alpha).queryByTestId("chart-burndown")).toBeNull();
     // Headings and counts always render.
@@ -971,7 +1005,8 @@ describe("saved widgets and requests", () => {
     expect(panelRegions()[0].compareDocumentPosition(cap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const counter = () => screen.getAllByTestId("widget-value-w-counter")[0].textContent;
     const velocity = () => within(grid).getByTestId("widget-body-w-vel").innerHTML;
-    expect(counter()).toBe("6");
+    // Alpha in S: i1, i4 (untagged, assigned to Alpha member u1), i9, i10.
+    expect(counter()).toBe("4");
     const v = velocity();
     expect(v).toContain("Story points per finished sprint");
     update({ headerTeamId: "tB" });
@@ -997,5 +1032,181 @@ describe("saved widgets and requests", () => {
     await chooseByTeam();
     fireEvent.click(screen.getByRole("link", { name: "Skip to other charts" }));
     expect(document.activeElement?.textContent).toBe("Item charts below show Alpha only.");
+  });
+});
+
+// ── USMCPO-64 (F1): the Current sprint tab shows one interval ─────────────
+
+describe("the Current sprint scope (USMCPO-64)", () => {
+  /** One more done item in C (team A), so C's series has a step and differs from S's. */
+  const cDone = mkItem({
+    id: "i11",
+    ticketNumber: 11,
+    title: "Alpha done in C",
+    teamId: "tA",
+    assigneeId: "u1",
+    columnKey: "done",
+    intervalId: "C",
+    completedAt: "2026-02-05T10:00:00.000Z",
+    updatedAt: "2026-02-05T10:00:00.000Z",
+  });
+  const intervalC = (INTERVALS as unknown as Interval[]).find((i) => i.id === "C")!;
+  /** The burndown the board should draw for these items over C. */
+  const cSeries = (ids: string[]) =>
+    JSON.parse(
+      JSON.stringify(
+        activeBurndown(
+          [...ITEMS, cDone].filter((i) => ids.includes(i.id)) as unknown as WorkItem[],
+          [intervalC],
+          categoryMapOf(COLUMNS as never),
+          FROZEN_NOW,
+        ),
+      ),
+    );
+  const scopeLine = () => screen.getByTestId("tab-scope").textContent;
+
+  /** Pick an interval in the FilterBar's Interval select. */
+  async function pickInterval(label: string) {
+    const more = screen.queryByRole("button", { name: /More filters/ });
+    if (more) fireEvent.click(more);
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("combobox", { name: "Filter by interval" })[0]);
+    await user.click(await screen.findByRole("option", { name: label }));
+  }
+
+  it("By team under a pick: each panel shows C's items of its team and C's burndown", async () => {
+    replies.items = [...ITEMS, cDone];
+    const { qc } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    const alphaS = { counts: counts(region("Alpha")), burndown: await chartData(region("Alpha"), "burndown") };
+    expect(alphaS.counts).toEqual(["4", "1", "1", "0"]);
+
+    await pickInterval("Sprint C");
+    await waitFor(() => expect(metric(region("Alpha"), "Total Items")).toBe("2"));
+    // C: i8 and i11, both Alpha's and done.
+    expect(counts(region("Alpha"))).toEqual(["2", "2", "0", "0"]);
+    expect(counts(region("Bravo"))).toEqual(["0", "0", "0", "0"]);
+    const alphaC = await chartData(region("Alpha"), "burndown");
+    expect(alphaC).toEqual(cSeries(["i8", "i11"]));
+    expect(alphaC.length).toBeGreaterThan(0);
+    expect(alphaC).not.toEqual(alphaS.burndown);
+    expect(await chartData(region("Bravo"), "burndown")).toEqual([]);
+    expect(scopeLine()).toBe("Showing your filter's results.");
+  });
+
+  it("By team under a filter (the PI): panels show the filter's rows, burndowns stay S within the filter", async () => {
+    // iP is planned straight into the PI: in the PI filter's rows, not in S.
+    const iP = mkItem({ id: "i12", ticketNumber: 12, title: "Alpha in PI", teamId: "tA", columnKey: "todo", intervalId: "pi" });
+    replies.items = [...ITEMS, cDone, iP];
+    const { qc } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    const alphaS = await chartData(region("Alpha"), "burndown");
+    expect(metric(region("Alpha"), "Total Items")).toBe("4");
+
+    await pickInterval("PI One (whole PI)");
+    await waitFor(() => expect(metric(region("Alpha"), "Total Items")).toBe("5"));
+    fireEvent.click(within(region("Alpha")).getByRole("button", { name: "Alpha: Total Items 5" }));
+    await screen.findByRole("dialog");
+    expect(dialogRows().sort()).toEqual(["i1", "i10", "i12", "i4", "i9"]);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // iP is not in S, so the burndown (S within the filter) is unchanged.
+    expect(await chartData(region("Alpha"), "burndown")).toEqual(alphaS);
+    expect(alphaS.length).toBeGreaterThan(0);
+    expect(scopeLine()).toBe("Showing your filter's results.");
+  });
+
+  it("read failure, By team: a retry state, no panel and no counts", async () => {
+    fail["/intervals"] = 500;
+    const { qc } = setup();
+    await screen.findByText("Failed to load sprints");
+    // DV retries a non-403 once: wait for the retried request.
+    await waitFor(() => expect(log.filter((u) => u.split("?")[0].endsWith("/intervals"))).toHaveLength(2));
+    await settle(qc);
+    fireEvent.click(byTeamButton());
+    expect(byTeamButton()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Failed to load sprints")).toBeTruthy();
+    expect(panelRegions()).toHaveLength(0);
+    expect(screen.queryAllByTestId(/^metric-/)).toHaveLength(0);
+  });
+
+  it("access lost under a frozen clock: 403 → success → 403, the latch counts reads", async () => {
+    const { qc } = setup({ headerTeamId: null });
+    await ready(qc);
+    const normal = "Showing Sprint S (active).";
+    const denied = "Showing all items (you can't see sprints).";
+    expect(scopeLine()).toBe(normal);
+
+    fail["/intervals"] = 403;
+    await invalidate(qc, "intervals", "p1");
+    await waitFor(() => expect(scopeLine()).toBe(denied));
+
+    delete fail["/intervals"];
+    await invalidate(qc, "intervals", "p1");
+    await waitFor(() => expect(scopeLine()).toBe(normal));
+
+    fail["/intervals"] = 403;
+    await invalidate(qc, "intervals", "p1");
+    await waitFor(() => expect(scopeLine()).toBe(denied));
+    // The clock never moved: the latch did not compare time stamps.
+    expect(Date.now()).toBe(FROZEN_NOW.getTime());
+  });
+
+  it("a saved software.burndown under a pick draws C's series; the counter counts C", async () => {
+    replies.items = [...ITEMS, cDone];
+    replies.board = mkBoard({
+      config: {
+        widgets: [
+          { id: "w-counter", type: "counter", config: { title: "Open work", metric: "total" }, layout: { x: 0, y: 0, w: 3, h: 2 } },
+          { id: "w-burn", type: "software.burndown", config: { title: "Burn" }, layout: { x: 3, y: 0, w: 6, h: 4 } },
+        ],
+      },
+    });
+    const { qc } = setup({ headerTeamId: null });
+    await ready(qc);
+    const counter = () => screen.getAllByTestId("widget-value-w-counter")[0].textContent;
+    const burn = async () => chartData(screen.getAllByTestId("widget-body-w-burn")[0], "burndown");
+    // S: i1, i3, i4, i5, i7, i9, i10.
+    expect(counter()).toBe("7");
+    const sSeries = await burn();
+
+    await pickInterval("Sprint C");
+    await waitFor(() => expect(counter()).toBe("2"));
+    const c = await burn();
+    expect(c).toEqual(cSeries(["i8", "i11"]));
+    expect(c.length).toBeGreaterThan(0);
+    expect(c).not.toEqual(sSeries);
+  });
+
+  it("a team picked in the header: every widget shows that team's S items only", async () => {
+    const { qc } = setup({ headerTeamId: "tA" });
+    await ready(qc);
+    // Alpha in S, written out from the fixture: i1 (done), i4 (doing, untagged,
+    // u1 is in Alpha), i9 and i10 (to do). Alpha's i2 (no interval) and i8 (C) are out.
+    expect(combinedCounts()).toEqual(["4", "1", "1", "0"]);
+    expect(combinedChart("status")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "DONE", value: 1 }),
+        expect.objectContaining({ name: "IN PROGRESS", value: 1 }),
+        expect.objectContaining({ name: "TODO", value: 2 }),
+      ]),
+    );
+    expect(combinedChart("status").reduce((n: number, p: { value: number }) => n + p.value, 0)).toBe(4);
+    expect(combinedChart("workload")).toEqual([{ name: "Uma One", items: 2 }]);
+    const activity = screen.getAllByRole("heading", { name: "Recent Activity" })[0].parentElement!.textContent;
+    expect(activity).toContain("Alpha done");
+    expect(activity).not.toContain("Alpha doing");
+    expect(activity).not.toContain("Alpha in C");
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^Total Items/ })[0]);
+    await screen.findByRole("dialog");
+    expect(dialogRows().sort()).toEqual(["i1", "i10", "i4", "i9"]);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getAllByRole("button", { name: /^In Progress/ })[0]);
+    await screen.findByRole("dialog");
+    expect(dialogRows()).toEqual(["i4"]);
   });
 });
