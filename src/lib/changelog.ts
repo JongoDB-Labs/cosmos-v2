@@ -49,13 +49,69 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.586.6",
-    date: "2026-12-17",
-    title: "Project access restrictions",
+    version: "2.587.2",
+    date: "2026-12-18",
+    title: "Sprint numbers leave out archived items",
     highlights: [
       {
         kind: "fix",
-        text: "Access restrictions that name a specific project now match that project reliably.",
+        text: "Archived items no longer count in Sprint Planning, in Sprint Review or in a sprint's item count. When you complete a sprint, archived items stay in it instead of moving to the next sprint or the backlog. Work you archive after a sprint is completed still counts in that sprint's Review.",
+      },
+    ],
+  },
+  {
+    version: "2.587.1",
+    date: "2026-12-18",
+    title: "Safer page redirects",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Pages that send you on to another page now encode the organization and project in the address. Nothing looks different.",
+      },
+    ],
+  },
+  {
+    version: "2.587.0",
+    date: "2026-12-18",
+    title: "Old ticket ids keep working after a move",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "When a project's tickets move to another project, their old ticket ids keep working in links, search and queries.",
+      },
+    ],
+  },
+  {
+    version: "2.586.0",
+    date: "2026-12-18",
+    title: "Current sprint tab shows only the sprint",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Dashboard, Portfolio and Program boards: the Current sprint tab now shows only the current sprint, not the whole project. Pick one sprint in the filter to see that sprint instead. A line at the top says what the tab shows. Burndown and Across time are unchanged.",
+      },
+      {
+        kind: "improvement",
+        text: "When you change the query, the Current sprint tab shows a loading placeholder until the new numbers are ready.",
+      },
+    ],
+  },
+  {
+    version: "2.585.2",
+    date: "2026-12-18",
+    title: "Sprint board and Backlog fixes",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Clicking to another page right after a Sprint board opens no longer sends you back to the board.",
+      },
+      {
+        kind: "fix",
+        text: "Boards filtered by blocked or linked items now update right away when a link is added or removed, without a reload.",
+      },
+      {
+        kind: "fix",
+        text: "Dragging an item on the Backlog while a filter is on no longer changes the place of the items you can't see.",
       },
     ],
   },

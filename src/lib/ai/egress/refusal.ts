@@ -100,6 +100,7 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "This link would create a circular dependency — the two items would each depend on the other.",
   "This organization has no connection for that provider.",
   "This organization's Microsoft 365 connection isn't set up or couldn't sign in, so your mail, calendar and files can't be opened here.",
+  "This project moved to another project. Its old ticket ids still work.",
   "Work item not found",
   "Work item not in this project",
   "You do not have permission to change this project",

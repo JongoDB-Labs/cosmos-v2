@@ -287,13 +287,18 @@ jobs:
     # parallel runners: each shard gets its OWN Postgres service + dev server and
     # still runs 1 worker internally, so there is no cross-test DB contention —
     # we just halve the wall-clock. fail-fast:false so one shard failing still
-    # lets the other report. `e2e` is informational (only `check` gates main), so
-    # the matrixed check names (`e2e (1)`/`e2e (2)`) don't affect branch protection.
+    # lets the other report. Branch protection on main requires `e2e (1)` and
+    # `e2e (2)` (with `check` and `e2e-interaction`), so renaming or adding a
+    # shard needs the protection rule changed too.
+    #
+    # 35 minutes, not 25: by Dec 2026 each shard took 17-24 min, and shard 2
+    # (136 tests) started hitting 25 on main itself, cancelling required checks.
+    # Splitting into 3 shards is the real fix (it needs the protection change).
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    timeout-minutes: 25
+    timeout-minutes: 35
     services:
       postgres:
         image: mirror.gcr.io/pgvector/pgvector:pg16

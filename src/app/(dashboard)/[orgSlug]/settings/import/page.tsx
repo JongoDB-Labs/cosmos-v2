@@ -24,7 +24,7 @@ export default async function OrgImportPage({ params }: PageParams) {
   const { orgSlug } = await params;
   const ctx = await getAuthContext(orgSlug);
   if (!ctx) redirect("/");
-  if (!hasPermission(ctx.permissions, Permission.ORG_IMPORT)) redirect(`/${orgSlug}/settings`);
+  if (!hasPermission(ctx.permissions, Permission.ORG_IMPORT)) redirect(`/${encodeURIComponent(orgSlug)}/settings`);
 
   const enabled = await getEnabledPluginSlugs(ctx.orgId);
   const entities = availableEntityDefs(PluginRegistry.getAll(), enabled).filter(

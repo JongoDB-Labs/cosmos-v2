@@ -14,6 +14,7 @@ import {
   listItemLinks,
   linkItems,
   unlinkItems,
+  movedListRefusal,
 } from "./executors/work-items";
 import { draftWorkItemBatch } from "./executors/work-item-batches";
 import { searchWorkItems, describeCql } from "./executors/cql";
@@ -44,6 +45,7 @@ import {
   type ToolContext as ExecutorToolContext,
 } from "./executors/_ctx";
 import { isOptionalUuid, isUuid } from "@/lib/ids";
+import { countsInSprint } from "@/lib/intervals/sprint-items";
 import { getReadableProjectIds } from "@/lib/work-items/query/scope";
 import { visibleProjectRecordsWhere } from "@/lib/rbac/project-access";
 import { logAudit } from "@/lib/audit";
@@ -868,7 +870,10 @@ async function queryWorkItems(input: Record<string, unknown>, ctx: ToolContext) 
       input.teamId as string,
       input.projectId ? [input.projectId as string] : readable,
     );
-    if ("error" in team) return team;
+    if ("error" in team) {
+      // A named moved project says so first, as listWorkItems does.
+      return (input.projectId ? await movedListRefusal(ctx.orgId, input.projectId as string) : null) ?? team;
+    }
     where.projectId = team.projectId;
     where.AND = [team.where];
   }
@@ -884,6 +889,12 @@ async function queryWorkItems(input: Record<string, unknown>, ctx: ToolContext) 
       ticketNumber: true, tags: true,
     },
   });
+  // A named moved project says so rather than listing nothing; read after the
+  // tickets, for the reason given at movedListRefusal.
+  if (input.projectId) {
+    const moved = await movedListRefusal(ctx.orgId, input.projectId as string);
+    if (moved) return moved;
+  }
   return { count: items.length, items };
 }
 
@@ -916,25 +927,28 @@ async function queryIntervals(input: Record<string, unknown>, ctx: ToolContext) 
   if (!auth) return { error: "Insufficient permissions" };
   const readable = await getReadableProjectIds(auth, "SPRINT_READ");
 
-  const where: Prisma.IntervalWhereInput = { orgId: ctx.orgId };
+  let projectFilter: string | { in: string[] };
   if (isUuid(input.projectId)) {
     // The FULL gate on the named path: `assertProjectRead(…, "SPRINT_READ")` runs
     // `requireAccess` for SPRINT_READ on that project.
     const outOfScope = await assertProjectRead(ctx, input.projectId, "SPRINT_READ");
     if (outOfScope) return outOfScope;
-    where.projectId = input.projectId;
+    projectFilter = input.projectId;
   } else {
     // An EMPTY readable set must mean nothing, never "no filter". The set is asked
     // about SPRINT_READ, so a rule denying a project's sprints drops that project here too.
-    where.projectId = { in: readable };
+    projectFilter = { in: readable };
   }
+  const where: Prisma.IntervalWhereInput = { orgId: ctx.orgId, projectId: projectFilter };
   if (input.status) where.status = input.status as "PLANNED" | "ACTIVE" | "COMPLETED";
 
   const intervals = await prisma.interval.findMany({
     where,
     take: Math.min((input.limit as number) || 10, 20),
     orderBy: { number: "desc" },
-    include: { _count: { select: { workItems: true } } },
+    // A count filter cannot name each sprint's own project, so with no project
+    // named, an item of another READABLE project that points at a sprint still counts.
+    include: { _count: { select: { workItems: { where: { orgId: ctx.orgId, projectId: projectFilter, archivedAt: null } } } } },
   });
   return { count: intervals.length, intervals };
 }
@@ -1033,9 +1047,12 @@ async function generateIntervalBrief(input: Record<string, unknown>, ctx: ToolCo
   // Without it the brief still gives the counts, but no titles.
   const mayReadItems = !(await assertProjectRead(ctx, interval.projectId, "ITEM_READ"));
 
-  const items = await prisma.workItem.findMany({
-    where: { orgId: ctx.orgId, projectId: interval.projectId, intervalId: interval.id },
-  });
+  const sprint = interval;
+  const items = (
+    await prisma.workItem.findMany({
+      where: { orgId: ctx.orgId, projectId: interval.projectId, intervalId: interval.id },
+    })
+  ).filter((i) => countsInSprint(i, sprint));
   const totalPoints = items.reduce((s, i) => s + (i.storyPoints ?? 1), 0);
   const completedItems = items.filter((i) => i.completedAt);
   const completedPoints = completedItems.reduce((s, i) => s + (i.storyPoints ?? 1), 0);

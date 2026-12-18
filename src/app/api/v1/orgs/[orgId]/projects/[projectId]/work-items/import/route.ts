@@ -8,6 +8,8 @@ import { runImport } from "@/lib/import/import-engine";
 import type { ImportRequest } from "@/lib/import/work-item-fields";
 import { publishToOrg } from "@/lib/realtime/broker";
 import { requireProjectVisible } from "@/lib/rbac/require-project-read";
+import { ProblemError } from "@/lib/openapi/problem";
+import { movedToOf, PROJECT_MOVED_TEXT } from "@/lib/projects/moved";
 
 const MAX_ROWS = 5000;
 const MAX_CELL = 20_000; // chars per cell — bounds the verbatim sourceRecord
@@ -62,9 +64,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // The project must belong to this org.
     const project = await prisma.project.findFirst({
       where: { id: projectId, orgId },
-      select: { id: true },
+      select: { id: true, settings: true },
     });
     if (!project) return new Response("Project not found", { status: 404 });
+    // Before reading the body, in both modes: the engine catches errors row by
+    // row, so a moved project would otherwise answer 200 with every row failed.
+    if (movedToOf(project.settings)) throw new ProblemError(409, "project_moved", PROJECT_MOVED_TEXT);
 
     const body = await readJsonBody(request);
     const req = importSchema.parse(body) as ImportRequest;

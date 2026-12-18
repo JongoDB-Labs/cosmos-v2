@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from "vitest";
+import { describe, it, expect, vi, afterAll, beforeEach } from "vitest";
 import { prisma } from "@/lib/db/client";
 import { ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
 import {
@@ -13,6 +13,10 @@ import {
 } from "./work-items";
 import { memberToolCtx, stubToolCtx } from "@/lib/testing/tool-auth";
 import { Permission } from "@/lib/rbac/permissions";
+
+const publishToOrg = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/realtime/broker", async (actual) => ({ ...(await actual<object>()), publishToOrg }));
+beforeEach(() => void publishToOrg.mockReset());
 
 /** Covers the work-item DEPENDENCY LINK tools added to this executor. */
 const NON_MEMBER = "00000000-0000-0000-0000-000000000000";
@@ -117,6 +121,75 @@ describe("work-item link executors (e2e DB)", () => {
     expect(await unlinkItems({ projectId: project.id, linkId: NON_MEMBER }, denyCtx)).toEqual({
       error: "Insufficient permissions",
     });
+  });
+
+  // Open boards re-check a `blocked` filter on these events (USMCPO-78).
+  it("link, unlink and delete each send the live event the app's own routes send", async () => {
+    const { ctx, org, project, a, b } = await makeOrg();
+    const { id: linkId, link } = (await linkItems(
+      { projectId: project.id, fromId: a.id, toId: b.id, type: "BLOCKS" },
+      ctx,
+    )) as { id: string; link: unknown };
+    expect(publishToOrg.mock.calls).toEqual([
+      [org.id, "work-item-link.created", { projectId: project.id, link }],
+    ]);
+
+    publishToOrg.mockClear();
+    await unlinkItems({ projectId: project.id, linkId }, ctx);
+    expect(publishToOrg.mock.calls).toEqual([[org.id, "work-item-link.deleted", { projectId: project.id, linkId }]]);
+
+    publishToOrg.mockClear();
+    await deleteWorkItem({ itemId: a.id }, ctx);
+    expect(publishToOrg.mock.calls).toEqual([
+      [org.id, "work-item.deleted", { id: a.id, projectId: project.id, ticketNumber: a.ticketNumber }],
+    ]);
+  });
+
+  it("names the project as the database stores it, however the tool call spelled the id", async () => {
+    const { ctx, project, a, b } = await makeOrg();
+    const upper = project.id.toUpperCase();
+    const { id: linkId } = (await linkItems({ projectId: upper, fromId: a.id, toId: b.id, type: "BLOCKS" }, ctx)) as {
+      id: string;
+    };
+    await unlinkItems({ projectId: upper, linkId }, ctx);
+    expect(publishToOrg.mock.calls.map(([, type, data]) => [type, data.projectId])).toEqual([
+      ["work-item-link.created", project.id],
+      ["work-item-link.deleted", project.id],
+    ]);
+  });
+
+  it("a refused link, unlink or delete sends nothing", async () => {
+    const { ctx, denyCtx, project, a, b } = await makeOrg();
+    const { id: linkId } = (await linkItems(
+      { projectId: project.id, fromId: a.id, toId: b.id, type: "BLOCKS" },
+      ctx,
+    )) as { id: string };
+    publishToOrg.mockClear();
+    for (const res of [
+      await linkItems({ projectId: project.id, fromId: a.id, toId: b.id, type: "BLOCKS" }, ctx),
+      await linkItems({ projectId: project.id, fromId: a.id, toId: b.id, type: "RELATES" }, denyCtx),
+      await unlinkItems({ projectId: project.id, linkId }, denyCtx),
+      await unlinkItems({ projectId: project.id, linkId: NON_MEMBER }, ctx),
+      await deleteWorkItem({ itemId: a.id }, denyCtx),
+    ]) {
+      expect(res).toHaveProperty("error");
+    }
+    expect(publishToOrg).not.toHaveBeenCalled();
+  });
+
+  it("a live-update failure never fails the tool", async () => {
+    const { ctx, project, a, b } = await makeOrg();
+    publishToOrg.mockImplementation(() => {
+      throw new Error("broker down");
+    });
+    const link = (await linkItems(
+      { projectId: project.id, fromId: a.id, toId: b.id, type: "BLOCKS" },
+      ctx,
+    )) as { created: boolean; id: string };
+    expect(link.created).toBe(true);
+    expect(await unlinkItems({ projectId: project.id, linkId: link.id }, ctx)).toMatchObject({ deleted: true });
+    expect(await deleteWorkItem({ itemId: a.id }, ctx)).toMatchObject({ deleted: true });
+    expect(publishToOrg).toHaveBeenCalledTimes(3);
   });
 });
 

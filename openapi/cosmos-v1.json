@@ -153,7 +153,8 @@
               "workflow_in_use",
               "automation_invalid",
               "close_evidence_required",
-              "closed_read_only"
+              "closed_read_only",
+              "project_moved"
             ]
           },
           "requestId": {
@@ -9545,7 +9546,7 @@
       "put": {
         "operationId": "updateProject",
         "summary": "Update a project",
-        "description": "Partial update: send only the fields to change. `settings` is merged into the existing settings, not replaced. Changing `teamScopedAccess` or `eventVisibility` (who can see the project, or its calendar) needs a project manager or org admin. Only a project manager or org admin can change `settings.teamLayout`; an API key never can (403). Sending back the stored value unchanged is allowed. A settings save that cannot finish because the database is busy returns 503 `server_busy` with `Retry-After`.",
+        "description": "Partial update: send only the fields to change. `settings` is merged into the existing settings, not replaced. Changing `teamScopedAccess` or `eventVisibility` (who can see the project, or its calendar) needs a project manager or org admin. Only a project manager or org admin can change `settings.teamLayout`; an API key never can (403). Sending back the stored value unchanged is allowed. `settings.movedTo` is ignored: only the ticket move sets it. A settings save that cannot finish because the database is busy returns 503 `server_busy` with `Retry-After`.",
         "tags": [
           "Projects"
         ],
@@ -10514,7 +10515,7 @@
       "get": {
         "operationId": "listIntervals",
         "summary": "List intervals",
-        "description": "The project's sprints, phases and Program Increments, newest first, each with its item count.",
+        "description": "The project's sprints, phases and Program Increments, newest first, each with its item count (archived items are left out).",
         "tags": [
           "Intervals"
         ],
@@ -10874,7 +10875,7 @@
       "get": {
         "operationId": "getInterval",
         "summary": "Get an interval",
-        "description": "One interval with its work items, in board order.",
+        "description": "One interval with its work items, in board order. Archived items are left out.",
         "tags": [
           "Intervals"
         ],
@@ -11026,7 +11027,7 @@
       "put": {
         "operationId": "updateInterval",
         "summary": "Update an interval",
-        "description": "Partial update. Setting `status` to `ACTIVE` starts it (409 while another sprint in the project is active, and it also starts its Program Increment). A Program Increment can't be started by hand, and completes only once every interval inside it has. A Program Increment is always top-level, so giving one a `parentId` is refused (400).",
+        "description": "Partial update. Setting `status` to `ACTIVE` starts it (409 while another sprint in the project is active, and it also starts its Program Increment). A Program Increment can't be started by hand, and completes only once every interval inside it has. A Program Increment is always top-level, so giving one a `parentId` is refused (400). The item count leaves out archived items.",
         "tags": [
           "Intervals"
         ],
@@ -16349,7 +16350,7 @@
       "get": {
         "operationId": "listProjectWorkItems",
         "summary": "List a project's work items",
-        "description": "Every work item in the project, in board order (the board, backlog and timeline read this). Archived items are left out unless `archived` asks for them. The filters combine with AND. For search across projects, paging and sorting, use the org-wide work-item search.",
+        "description": "Every work item in the project, in board order (the board, backlog and timeline read this). Archived items are left out unless `archived` asks for them. The filters combine with AND. For search across projects, paging and sorting, use the org-wide work-item search. A project whose tickets moved to another project answers 409 `project_moved`.",
         "tags": [
           "Work items"
         ],
@@ -16594,13 +16595,31 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflicts with the current state (`conflict`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "This request's id. Echoed when you send one; quote it to support.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
       "post": {
         "operationId": "createWorkItem",
         "summary": "Create a work item",
-        "description": "Creates an item in the project. It gets the next ticket number. Assignees must be members of the org: an unknown id and someone from another org get the same 422 `assignee_not_in_org`. A project-scoped key creates only in its projects.",
+        "description": "Creates an item in the project. It gets the next ticket number. Assignees must be members of the org: an unknown id and someone from another org get the same 422 `assignee_not_in_org`. A project-scoped key creates only in its projects. A project whose tickets moved to another project takes no new ones: 409 `project_moved`.",
         "tags": [
           "Work items"
         ],
@@ -16723,6 +16742,24 @@
           },
           "404": {
             "description": "Not found, or not visible to this caller (`not_found`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "This request's id. Echoed when you send one; quote it to support.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state (`conflict`).",
             "headers": {
               "X-Request-Id": {
                 "description": "This request's id. Echoed when you send one; quote it to support.",
@@ -18117,6 +18154,24 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Conflicts with the current state (`conflict`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "This request's id. Echoed when you send one; quote it to support.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -18400,6 +18455,24 @@
           },
           "404": {
             "description": "Not found, or not visible to this caller (`not_found`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "This request's id. Echoed when you send one; quote it to support.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicts with the current state (`conflict`).",
             "headers": {
               "X-Request-Id": {
                 "description": "This request's id. Echoed when you send one; quote it to support.",

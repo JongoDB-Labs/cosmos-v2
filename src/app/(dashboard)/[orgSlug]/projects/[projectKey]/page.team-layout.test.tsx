@@ -86,4 +86,9 @@ describe("ProjectPage with Team layout on", () => {
     expect(notFound).toHaveBeenCalled();
     expect(loadTeamLayoutInput).not.toHaveBeenCalled();
   });
+
+  it("encodes the params in the base its tab links are built on", async () => {
+    await ProjectPage({ params: Promise.resolve({ orgSlug: "/a", projectKey: "b/c" }) }).catch(() => {});
+    expect(loadTeamLayoutInput).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "/%2Fa/projects/b%2Fc");
+  });
 });

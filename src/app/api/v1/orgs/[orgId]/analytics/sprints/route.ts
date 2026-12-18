@@ -5,6 +5,7 @@ import { requirePermission } from "@/lib/rbac/check";
 import { Permission } from "@/lib/rbac/permissions";
 import { success, handleApiError } from "@/lib/api-helpers";
 import { requireProjectRead } from "@/lib/rbac/require-project-read";
+import { countsInSprint } from "@/lib/intervals/sprint-items";
 
 type RouteParams = { params: Promise<{ orgId: string }> };
 
@@ -59,6 +60,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         completedAt: true,
         columnEnteredAt: true,
         createdAt: true,
+        archivedAt: true,
       },
     });
     const itemsByInterval = new Map<string, typeof allItems>();
@@ -70,7 +72,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     }
 
     const sprints = intervals.map((interval) => {
-        const items = itemsByInterval.get(interval.id) ?? [];
+        const items = (itemsByInterval.get(interval.id) ?? []).filter((i) => countsInSprint(i, interval));
 
         const completed = items.filter((i) => i.completedAt);
         const totalPoints = items.reduce((s, i) => s + (i.storyPoints ?? 0), 0);

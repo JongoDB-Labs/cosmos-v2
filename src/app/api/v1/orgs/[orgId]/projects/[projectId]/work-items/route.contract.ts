@@ -15,7 +15,8 @@ export const listProjectWorkItems = defineRoute({
   description:
     "Every work item in the project, in board order (the board, backlog and timeline read this). " +
     "Archived items are left out unless `archived` asks for them. The filters combine with AND. " +
-    "For search across projects, paging and sorting, use the org-wide work-item search.",
+    "For search across projects, paging and sorting, use the org-wide work-item search. " +
+    "A project whose tickets moved to another project answers 409 `project_moved`.",
   tags: ["Work items"],
   stability: "stable",
   scopes: ["read"],
@@ -38,7 +39,7 @@ export const listProjectWorkItems = defineRoute({
     }),
   },
   responses: { 200: z.array(WorkItemListRow) },
-  errors: [400, 401, 403, 404],
+  errors: [400, 401, 403, 404, 409],
 });
 
 export const createWorkItem = defineRoute({
@@ -49,11 +50,11 @@ export const createWorkItem = defineRoute({
   description:
     "Creates an item in the project. It gets the next ticket number. Assignees must be members of the org: " +
     "an unknown id and someone from another org get the same 422 `assignee_not_in_org`. A project-scoped key " +
-    "creates only in its projects.",
+    "creates only in its projects. A project whose tickets moved to another project takes no new ones: 409 `project_moved`.",
   tags: ["Work items"],
   stability: "stable",
   scopes: ["items:write"],
   request: { params, body: WorkItemCreate },
   responses: { 201: WorkItemCreated },
-  errors: [400, 401, 403, 404, 422],
+  errors: [400, 401, 403, 404, 409, 422],
 });

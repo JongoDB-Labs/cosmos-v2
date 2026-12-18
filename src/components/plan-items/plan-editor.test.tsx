@@ -340,3 +340,26 @@ describe("PlanEditor saves", () => {
     expect(screen.queryByRole("button", { name: "2. Items" })).toBeNull();
   });
 });
+
+describe("PlanEditor create in a moved project", () => {
+  it("a 409 project_moved says the project moved, not that the plan changed, and does not reload", async () => {
+    const moved = "This project moved to another project. Its old ticket ids still work.";
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const commit = String(url).endsWith("/commit");
+      const status = commit ? 409 : 200;
+      const body = commit ? { type: "/developers/guides/errors#project_moved", status: 409, detail: moved } : detail();
+      expect(init?.method ?? "GET").toBe(commit ? "POST" : "GET");
+      return { ok: status < 400, status, statusText: "", headers: new Headers({ "content-type": "application/json" }), text: async () => JSON.stringify(body) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    wrap(editor());
+
+    fireEvent.click(await screen.findByRole("button", { name: "3. Review" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create 1 item" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(moved));
+    expect(toast.error).not.toHaveBeenCalledWith("This plan changed. Review it again.");
+    // No reload after the refusal: only the first load was a GET.
+    expect(fetchMock.mock.calls.filter(([, init]) => (init?.method ?? "GET") === "GET")).toHaveLength(1);
+  });
+});

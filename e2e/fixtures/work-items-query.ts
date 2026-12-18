@@ -4,9 +4,10 @@ import { expect, type APIRequestContext, type Browser, type Page } from "@playwr
  * Shared helpers for the Issues query language (CQL) specs.
  *
  * The beta is a per-org switch (Settings → Organization → "Query language
- * (beta)"), off by default, so every spec that needs it turns it on through
- * the same API the switch uses, and turns it back off when done: the other
- * Issues specs were written against the legacy filter bar.
+ * (beta)"). It is on unless an org turns it off (src/lib/query/flag.ts), so
+ * every spec that needs it turns it on through the same API the switch uses,
+ * and turns it back off when done: the other Issues specs were written against
+ * the legacy filter bar.
  *
  * The seeded "Falcon Program" (FAL) project has exactly three items, all
  * MEDIUM and unassigned: "Falcon radar upgrade", "Falcon telemetry pipeline"

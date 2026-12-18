@@ -13,5 +13,5 @@ export default async function ThemesRedirect({
   params: Promise<{ orgSlug: string }>;
 }) {
   const { orgSlug } = await params;
-  redirect(`/${orgSlug}/settings/organization`);
+  redirect(`/${encodeURIComponent(orgSlug)}/settings/organization`);
 }
