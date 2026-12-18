@@ -83,7 +83,7 @@ describe("runChatBot — @assistant saves what it streamed", () => {
 // summoned through an API key that is the key's narrowed context, so the tools
 // cannot act with the full authority of the user behind it.
 describe("runChatBot — tools run under the invoker's AuthContext", () => {
-  for (const bot of ["assistant", "notetaker", "answerer"] as const) {
+  for (const bot of ["assistant", "answerer"] as const) {
     it(`${bot}: forwards invokerAuth to the agent loop by identity`, async () => {
       runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
       const invokerAuth = { ...stubAuth("o1", "u1"), isApiKey: true, projectScope: ["p-only"] };
@@ -92,6 +92,39 @@ describe("runChatBot — tools run under the invoker's AuthContext", () => {
       expect(runAgentLoop.mock.calls[0][0].auth).toBe(invokerAuth);
     });
   }
+
+  // The Note-taker posts to every reader of the channel, so its tools also run
+  // under the channel's project ceiling: the invoker's context, narrowed.
+  const notetakerAuth = async (projectId: string | null, projectScope: string[]) => {
+    prisma.chatChannel.findUnique.mockResolvedValue({
+      id: "ch1", kind: "CHANNEL", name: "general", orgId: "o1", projectId, topic: null,
+    });
+    runAgentLoop.mockResolvedValue({ text: "ok", transcript: "ok", toolCalls: [] });
+    const invokerAuth = { ...stubAuth("o1", "u1"), isApiKey: true, projectScope };
+    await runChatBot({ bot: "notetaker", orgId: "o1", orgSlug: "acme", channelId: "ch1", invokerUserId: "u1", invokerAuth });
+    expect(runAgentLoop).toHaveBeenCalledTimes(1);
+    const auth = runAgentLoop.mock.calls[0][0].auth as typeof invokerAuth;
+    expect(auth).toMatchObject({
+      orgId: invokerAuth.orgId,
+      userId: invokerAuth.userId,
+      isApiKey: true,
+      permissions: invokerAuth.permissions,
+    });
+    expect(invokerAuth.projectScope).toEqual(projectScope);
+    return auth.projectScope;
+  };
+
+  it("notetaker, unlinked channel: the invoker's context with no project", async () => {
+    expect(await notetakerAuth(null, ["p-only"])).toEqual([]);
+  });
+
+  it("notetaker, linked channel outside the key's scope: no project", async () => {
+    expect(await notetakerAuth("p1", ["p-only"])).toEqual([]);
+  });
+
+  it("notetaker, linked channel inside the key's scope: only the channel's project", async () => {
+    expect(await notetakerAuth("p1", ["p1", "x"])).toEqual(["p1"]);
+  });
 });
 
 describe("runChatBot — a failed run posts a SYSTEM notice", () => {

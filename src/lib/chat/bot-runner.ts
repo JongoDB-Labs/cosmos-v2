@@ -20,6 +20,7 @@ import { DRAFT_CHUNK_MAX } from "@/lib/openapi/schemas/work-item-batch";
 import { closeOpenFence, draftLinkLines, stripDraftLinkLines } from "@/lib/chat/notetaker-drafts.server";
 import { personMentionIds, personMentionsAsText } from "@/lib/mentions/plain-text";
 import { isUuid } from "@/lib/ids";
+import { narrowAuthToPolicyProjects } from "@/lib/ai/policy/project-scope";
 
 /**
  * In-channel AI bots — config-driven by the `chat_bots` table, run through v2's
@@ -36,7 +37,9 @@ import { isUuid } from "@/lib/ids";
  *     against the invoker's OWN AuthContext (`runAgentLoop({ auth:
  *     invokerAuth })` → `executeTool(..., { auth })`), so a bot can NEVER exceed
  *     the permissions of whoever summoned it — and when that was an API key,
- *     the key's scope mask and project ceiling still bind. On top of that, the bot's
+ *     the key's scope mask and project ceiling still bind. The Note-taker also
+ *     runs under a project ceiling: the channel's project, or none
+ *     (`channelScopedAuth`). On top of that, the bot's
  *     `toolScope` (NONE/READONLY/FULL, from its chat_bots row) is a hard CEILING
  *     applied via `filterToolsByScope` (over core AND plugin-contributed tools,
  *     since a plugin tool matches no read prefix and so counts as a mutation);
@@ -74,7 +77,12 @@ const STREAM_THROTTLE_MS = 200;
 // up to 3 work items for action items and draft the rest (draft only in a
 // project-linked channel; see the filter below). Everything else (mutations, finance, CRM, email,
 // web fetch) is withheld so an injected chat message can't redirect it.
-const NOTETAKER_TOOLS = new Set([
+// Its reads and writes are bound to the channel's project (`channelScopedAuth`).
+// No `semantic_search`: it also returns notes, which belong to no project (the
+// invoker's private notes among them), and contracts and meetings filed under
+// no project, so the channel's project does not limit them; and the Note-taker's
+// posts go to every reader of the channel.
+export const NOTETAKER_TOOLS: ReadonlySet<string> = new Set([
   "create_work_item",
   "draft_work_item_batch",
   "query_work_items",
@@ -83,8 +91,19 @@ const NOTETAKER_TOOLS = new Set([
   "list_intervals",
   "query_intervals",
   "generate_interval_brief",
-  "semantic_search",
 ]);
+
+/**
+ * The AuthContext the Note-taker's tools run under. Its notes are posted to every
+ * reader of the channel, and the channel's project is the only project they are
+ * all sure to see (a linked channel is readable only by people who can see its
+ * project). So the run gets a project ceiling: the channel's project, or no
+ * project at all in an unlinked channel or DM. This only narrows: it intersects
+ * with any API-key or policy scope already on `auth`, and never widens it.
+ */
+export function channelScopedAuth(auth: AuthContext, channelProjectId: string | null): AuthContext {
+  return narrowAuthToPolicyProjects(auth, channelProjectId ? [channelProjectId] : []);
+}
 
 /**
  * Sentinel the @answerer emits when it has no grounded answer. The runner
@@ -318,10 +337,12 @@ export async function runChatBot(args: {
       // Decisions/Action-items summary (and it creates work items), so a
       // mid-stream partial would be noise. One final ASSISTANT message.
       // userId stays the INVOKER (tool perm-scoping); authorId is the BOT user.
+      // Tools run under the channel's project ceiling (see `channelScopedAuth`).
+      const runAuth = channelScopedAuth(args.invokerAuth, channel.projectId);
       const result = await runAgentLoop({
         orgId: args.orgId,
         userId: args.invokerUserId,
-        auth: args.invokerAuth,
+        auth: runAuth,
         tenantClass,
         conversationId: channel.id,
         systemPrompt,
