@@ -50,7 +50,7 @@ export interface Release {
 const RELEASES: Release[] = [
   {
     version: "2.586.0",
-    date: "2026-12-17",
+    date: "2026-12-18",
     title: "Current sprint tab shows only the sprint",
     highlights: [
       {
@@ -60,6 +60,25 @@ const RELEASES: Release[] = [
       {
         kind: "improvement",
         text: "When you change the query, the Current sprint tab shows a loading placeholder until the new numbers are ready.",
+      },
+    ],
+  },
+  {
+    version: "2.585.2",
+    date: "2026-12-18",
+    title: "Sprint board and Backlog fixes",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Clicking to another page right after a Sprint board opens no longer sends you back to the board.",
+      },
+      {
+        kind: "fix",
+        text: "Boards filtered by blocked or linked items now update right away when a link is added or removed, without a reload.",
+      },
+      {
+        kind: "fix",
+        text: "Dragging an item on the Backlog while a filter is on no longer changes the place of the items you can't see.",
       },
     ],
   },

@@ -36,6 +36,7 @@ import { allocateTicketNumber, allocateSortOrder } from "@/lib/work-items/alloca
 import { intervalRequirementError } from "@/lib/work-items/interval-required.server";
 import { foreignRef, refsError } from "@/lib/rbac/foreign-refs";
 import { escapeLike } from "@/lib/query/like";
+import { publishToOrg } from "@/lib/realtime/broker";
 
 // ─── Schemas ─────────────────────────────────────────────────────────────
 
@@ -707,6 +708,17 @@ export async function deleteWorkItem(
   if (outOfScope) return { error: "Work item not found" };
 
   await prisma.workItem.delete({ where: { id: existing.id } });
+  // Tell open boards, as the app's route does. The delete is done: a
+  // live-update error never fails the tool.
+  try {
+    publishToOrg(ctx.orgId, "work-item.deleted", {
+      id: existing.id,
+      projectId: existing.projectId,
+      ticketNumber: existing.ticketNumber,
+    });
+  } catch {
+    /* boards catch up on their next refresh */
+  }
   return { deleted: true, id: existing.id, ticketNumber: existing.ticketNumber, title: existing.title };
 }
 
@@ -966,7 +978,7 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
   // BOTH ends must be work items in THIS org+project (no cross-project edges).
   const ends = await prisma.workItem.findMany({
     where: { id: { in: [fromId, toId] }, orgId: ctx.orgId, projectId },
-    select: { id: true },
+    select: { id: true, projectId: true },
   });
   if (ends.length !== 2) return { error: "Both items must be in this project" };
 
@@ -1001,6 +1013,12 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
     data: { orgId: ctx.orgId, sourceItemId: fromId, targetItemId: toId, type },
     select: { id: true, type: true, sourceItemId: true, targetItemId: true, createdAt: true },
   });
+  // The row's project id, not the input's: listeners compare it as exact text.
+  try {
+    publishToOrg(ctx.orgId, "work-item-link.created", { projectId: ends[0].projectId, link });
+  } catch {
+    /* the link is made; boards catch up on their next refresh */
+  }
   return { created: true, id: link.id, link };
 }
 
@@ -1026,10 +1044,15 @@ export async function unlinkItems(input: Record<string, unknown>, ctx: ToolConte
   // Scope the link to this org + project (via its source item's project).
   const existing = await prisma.workItemLink.findFirst({
     where: { id: linkId, orgId: ctx.orgId, sourceItem: { projectId } },
-    select: { id: true },
+    select: { id: true, sourceItem: { select: { projectId: true } } },
   });
   if (!existing) return { error: "Link not found" };
 
   await prisma.workItemLink.delete({ where: { id: existing.id } });
+  try {
+    publishToOrg(ctx.orgId, "work-item-link.deleted", { projectId: existing.sourceItem.projectId, linkId: existing.id });
+  } catch {
+    /* the link is gone; boards catch up on their next refresh */
+  }
   return { deleted: true, id: existing.id };
 }

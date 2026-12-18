@@ -297,9 +297,8 @@ describe("BacklogView — reorder with a team picked", () => {
     expect(Object.fromEntries(await sortPuts())).toEqual({ w2: 0, w1: 1, w3: 2 });
   });
 
-  it("CONTROL: inactive with a hidden row keeps today's plain 0..n of the shown rows", async () => {
-    // Switch off: no change. Hide done hides w4; the reorder still numbers only
-    // the shown rows 0..n, as before this phase.
+  it("inactive: Hide done on keeps the hidden row in place", async () => {
+    // Full order: w1 0, w4 (done, hidden) 1, w2 2.
     h.items = [
       row("w1", "Alpha own item", { teamId: "tA", sortOrder: 0 }),
       row("w4", "Alpha done item", { teamId: "tA", columnKey: "done", sortOrder: 1 }),
@@ -311,6 +310,6 @@ describe("BacklogView — reorder with a team picked", () => {
     await waitFor(() => expect(screen.queryByText("Alpha done item")).toBeNull());
     act(() => h.onDragEnd?.({ active: { id: "w2" }, over: { id: "w1" } }));
     await waitFor(async () => expect((await sortPuts()).length).toBeGreaterThan(0));
-    expect(Object.fromEntries(await sortPuts())).toEqual({ w2: 0, w1: 1 });
+    expect(Object.fromEntries(await sortPuts())).toEqual({ w2: 0, w1: 2 });
   });
 });

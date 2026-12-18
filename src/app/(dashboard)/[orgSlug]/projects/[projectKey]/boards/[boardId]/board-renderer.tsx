@@ -15,6 +15,7 @@ import { BacklogView } from "@/components/boards/backlog/backlog-view";
 import { RaidView } from "@/components/boards/raid/raid-view";
 import { OkrBoard } from "@/components/okrs/okr-board";
 import { CeremonyBoard } from "@/components/boards/ceremony/ceremony-board";
+import { BoardIdsLiveRefresh } from "@/components/boards/shared/board-ids-live-refresh";
 import { LayoutBoardProvider } from "@/components/projects/team-layout-context";
 
 export interface BoardViewProps {
@@ -108,6 +109,8 @@ export function BoardRenderer({ boardType, ...viewProps }: BoardRendererProps) {
   // (`useEffectiveTeam`). Inert while a project's Team layout is off.
   return (
     <LayoutBoardProvider boardType={boardType} boardTeamId={viewProps.boardTeamId ?? null}>
+      {/* Before the view: it marks old filter answers before the view reads them. */}
+      <BoardIdsLiveRefresh orgId={viewProps.orgId} projectId={viewProps.projectId} />
       {BOARD_VIEWS[boardType](viewProps)}
     </LayoutBoardProvider>
   );
