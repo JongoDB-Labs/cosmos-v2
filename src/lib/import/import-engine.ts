@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db/client";
+import { findMovedKeys } from "@/lib/projects/moved.server";
+import { movedNumber, sameProjectId } from "@/lib/projects/moved";
 import { allocateTicketNumber } from "@/lib/work-items/allocate";
 import { createWorkItemRow, updateWorkItems, updateWorkItemsUnchecked } from "@/lib/work-items/write.server";
 import { IntervalKind, SprintStatus } from "@prisma/client";
@@ -552,9 +554,25 @@ export async function runImport(
       new Set(linkRows.map((n) => n.parentKey!).filter((k) => !keyToId.has(k))),
     );
     if (stillUnresolved.length > 0) {
+      // The key is read from the end of the cell, where the number is, so
+      // `Epic ACME-45` and a pasted link work too. The key of a project that
+      // moved INTO this one (src/lib/projects/moved.ts) gives the moved number;
+      // one that moved elsewhere, or a number that did not move, no match by
+      // number at all.
+      const keyOf = (k: string) => /([A-Za-z][A-Za-z0-9_]*)-\d+\s*$/.exec(k.trim())?.[1] ?? null;
+      const movedKeys = await findMovedKeys(
+        prisma,
+        ctx.orgId,
+        stillUnresolved.map(keyOf).filter((x): x is string => x !== null),
+      );
       const numOf = (k: string): number | null => {
         const m = /-(\d+)\s*$/.exec(k.trim());
-        return m ? parseInt(m[1], 10) : null;
+        if (!m) return null;
+        const n = parseInt(m[1], 10);
+        const key = keyOf(k);
+        const moved = key ? movedKeys.get(key.toLowerCase()) : undefined;
+        if (!moved) return n;
+        return sameProjectId(moved.marker.projectId, ctx.projectId) ? movedNumber(moved.marker, n) : null;
       };
       const ticketNums = [
         ...new Set(stillUnresolved.map(numOf).filter((x): x is number => x !== null)),

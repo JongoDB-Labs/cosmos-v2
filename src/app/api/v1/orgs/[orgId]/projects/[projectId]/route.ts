@@ -15,6 +15,7 @@ import { Prisma } from "@prisma/client";
 import { isToggleableFeature } from "@/lib/project-features";
 import { parseRequest, respond } from "@/lib/openapi/respond";
 import { problem } from "@/lib/openapi/problem";
+import { movedToOf, withoutMovedTo, PROJECT_MOVED_DELETE_TEXT } from "@/lib/projects/moved";
 import { orgContext } from "@/lib/openapi/org-context";
 import { getProject, updateProject } from "./route.contract";
 import { boardForReader } from "@/lib/boards/board-dto";
@@ -149,7 +150,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     // dropped, never refused and never written. So a non-manager's PUT can
     // never write the key, and a non-manager's stale echo can never flip it
     // back. A manager's stale value is not an echo: it is written.
-    const settingsIn = data.settings ? { ...data.settings } : undefined;
+    // `movedTo` is written only by the move script (src/lib/projects/moved.ts):
+    // dropped here, silently, so a save can't add, change or clear it. The
+    // merge below keeps the stored value, as it keeps every key not sent.
+    const settingsIn = data.settings ? withoutMovedTo({ ...data.settings }) : undefined;
     if (settingsIn && Object.hasOwn(settingsIn, "teamLayout")) {
       const next = settingsIn.teamLayout;
       const storedRaw = isPlainObject(existing.settings) ? existing.settings.teamLayout : undefined;
@@ -258,10 +262,32 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     // A project-scoped key can't delete a project outside its scope.
     if (!inKeyProjectScope(ctx, projectId)) return problem(403, "forbidden", "Access denied by policy", { request });
 
-    const existing = await prisma.project.findFirst({ where: { id: projectId, orgId } });
-    if (!existing) return problem(404, "not_found", undefined, { request });
+    const found = await prisma.project.findFirst({ where: { id: projectId, orgId }, select: { id: true } });
+    if (!found) return problem(404, "not_found", undefined, { request });
 
-    await prisma.project.delete({ where: { id: projectId } });
+    // Read and delete in one transaction, the row locked, so the move script
+    // can't write the marker in between: if it is writing it right now, the
+    // read waits and then sees it. A moved project can't be deleted, because
+    // its old ticket ids point into another project.
+    // Limits: 10 s to start, as the settings save; 120 s in all, because a
+    // large project's delete cascades (Prisma's defaults are 2 s / 5 s).
+    const outcome = await prisma.$transaction(
+      async (tx) => {
+        const rows = await tx.$queryRaw<{ settings: unknown; name: string; key: string }[]>(Prisma.sql`
+          SELECT settings, name, key FROM projects
+           WHERE id = ${projectId}::uuid AND org_id = ${orgId}::uuid
+             FOR UPDATE`);
+        const row = rows[0];
+        if (!row) return { gone: true as const };
+        if (movedToOf(row.settings)) return { moved: true as const };
+        await tx.project.delete({ where: { id: projectId } });
+        return { deleted: row };
+      },
+      { maxWait: 10_000, timeout: 120_000 },
+    );
+    if ("gone" in outcome) return problem(404, "not_found", undefined, { request });
+    if ("moved" in outcome) return problem(409, "project_moved", PROJECT_MOVED_DELETE_TEXT, { request });
+    const existing = outcome.deleted;
 
     await logAudit({
       orgId,

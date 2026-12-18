@@ -23,7 +23,9 @@ import {
 } from "@/lib/work-items/allocate";
 import { Prisma } from "@prisma/client";
 import { parseRequest, respond } from "@/lib/openapi/respond";
-import { problem } from "@/lib/openapi/problem";
+import { problem, ProblemError } from "@/lib/openapi/problem";
+import { movedToOf, PROJECT_MOVED_TEXT } from "@/lib/projects/moved";
+import { assertNotMoved } from "@/lib/projects/moved.server";
 import { orgContext } from "@/lib/openapi/org-context";
 import { escapeLike } from "@/lib/query/like";
 import { createWorkItem, listProjectWorkItems } from "./route.contract";
@@ -100,6 +102,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
     });
+    // A moved project says so instead of showing an empty list. The marker is
+    // read AFTER the tickets: the move script moves the tickets and writes the
+    // marker in one commit, so a list that came back empty because of the move
+    // always sees the marker here. Read before, a move landing in between would
+    // answer an empty 200.
+    await assertNotMoved(prisma, { orgId, projectId });
 
     // Avatars are stored as `data:` URIs. Inlined on every assignee of every
     // row, a few users' images were most of a 16 MB board payload, and base64
@@ -136,6 +144,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // of them. On create the actor is the creator, so ownership binds
     // trivially. Identical to requirePermission until a policy exists.
     await requireAccessForEach(ctx, "ITEM_CREATE", itemCreateRows(ctx.userId, projectId, assigneeIds));
+
+    // A project whose tickets moved takes no new ones. Answered here, after the
+    // permission checks, so the request gets "moved" rather than an error about
+    // its parent, team or sprint. The allocator still refuses it if the move
+    // lands between here and the create (src/lib/work-items/allocate.ts).
+    if (movedToOf(project.settings)) throw new ProblemError(409, "project_moved", PROJECT_MOVED_TEXT);
 
     // Every row the body names must be this project's (a type: this org's or
     // built in). The foreign keys alone accept another tenant's ids, and the

@@ -13,6 +13,8 @@ import { ProblemError } from "@/lib/openapi/problem";
 import { scopedWhereCql } from "@/lib/query/execute.server";
 import { escapeLike } from "@/lib/query/like";
 import { parseTicketQuery } from "@/lib/mentions/ticket-query";
+import { findMovedKeys } from "@/lib/projects/moved.server";
+import { movedNumber, sameProjectId } from "@/lib/projects/moved";
 import { BATCH_PARENT_QUERY_MAX, BATCH_PARENT_RESULTS_MAX } from "@/lib/openapi/schemas/work-item-batch";
 import { batchGate, loadOwnBatch, type BatchKey } from "./access.server";
 
@@ -40,10 +42,22 @@ export async function searchParents(ctx: AuthContext, key: BatchKey, rawQ: strin
 
   const project = await prisma.project.findFirstOrThrow({ where: { id: key.projectId, orgId: key.orgId }, select: { key: true } });
   const ticket = parseTicketQuery(q);
+  // The number to look for in this project: the typed one for this project's
+  // own key (or none), the moved one for the key of a project that moved INTO
+  // this one (src/lib/projects/moved.ts), nothing otherwise.
+  let number: number | null = null;
+  if (ticket.ticketNumber !== undefined) {
+    if (!ticket.projectKey || ticket.projectKey === project.key.toUpperCase()) {
+      number = ticket.ticketNumber;
+    } else {
+      const moved = (await findMovedKeys(prisma, key.orgId, [ticket.projectKey])).get(ticket.projectKey.toLowerCase());
+      if (moved && sameProjectId(moved.marker.projectId, key.projectId)) number = movedNumber(moved.marker, ticket.ticketNumber);
+    }
+  }
   const byNumber =
-    ticket.ticketNumber !== undefined && (!ticket.projectKey || ticket.projectKey === project.key.toUpperCase())
+    number !== null
       ? await prisma.workItem.findFirst({
-          where: { AND: [scope, { projectId: key.projectId }, { ticketNumber: ticket.ticketNumber }] },
+          where: { AND: [scope, { projectId: key.projectId }, { ticketNumber: number }] },
           select,
         })
       : null;
