@@ -43,6 +43,7 @@ import { GET as getStatuses } from "@/app/api/v1/orgs/[orgId]/projects/[projectI
 import { GET as getMembers } from "@/app/api/v1/orgs/[orgId]/members/route";
 import { projectStatusColumns, type StatusColumn } from "@/lib/boards/project-statuses";
 import { deriveBoardWidgetData } from "../dashboard-derive";
+import { defaultCeremonyInterval } from "@/lib/intervals/ceremony-intervals";
 import { WidgetGrid } from "../widget-grid";
 import { IMPLEMENTED_WIDGET_TYPES } from "./board-widgets";
 import { addDays, localDayKey } from "./widget-parts";
@@ -150,12 +151,14 @@ beforeAll(async () => {
   const members = await call(getMembers as never, `/api/v1/orgs/${A}/members`, { orgId: A });
   expect(members.status).toBe(200);
   const columns = projectStatusColumns(unwrap<Array<{ columns?: BoardColumn[] }>>(p1.boards.body) as never) as BoardColumn[];
+  const intervals = unwrap<Interval[]>(p1.intervals.body);
   data = deriveBoardWidgetData({
     items: unwrap<WorkItem[]>(p1.items.body),
     columns,
     statuses: unwrap<StatusColumn[]>(p1.statuses.body),
     members: unwrap<OrgMember[]>(members.body),
-    intervals: unwrap<Interval[]>(p1.intervals.body),
+    intervals,
+    burndownInterval: defaultCeremonyInterval(intervals),
     projectKey: w.P1.key,
     now: new Date(),
   });

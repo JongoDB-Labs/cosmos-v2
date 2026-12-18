@@ -49,13 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.585.3",
+    version: "2.586.0",
     date: "2026-12-18",
-    title: "Safer page redirects",
+    title: "Current sprint tab shows only the sprint",
     highlights: [
       {
         kind: "fix",
-        text: "Pages that send you on to another page now encode the organization and project in the address. Nothing looks different.",
+        text: "Dashboard, Portfolio and Program boards: the Current sprint tab now shows only the current sprint, not the whole project. Pick one sprint in the filter to see that sprint instead. A line at the top says what the tab shows. Burndown and Across time are unchanged.",
+      },
+      {
+        kind: "improvement",
+        text: "When you change the query, the Current sprint tab shows a loading placeholder until the new numbers are ready.",
       },
     ],
   },
