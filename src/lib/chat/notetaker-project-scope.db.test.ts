@@ -40,6 +40,7 @@ const users: string[] = [];
 let orgId = "", orgSlug = "", typeId = "";
 let aId = "", aKey = "", aName = "", bId = "", bKey = "", bName = "";
 let aTitle = "", bTitle = "";
+let aSprintId = "", aSprintName = "", bSprintId = "", bSprintName = "";
 let chanA = "", chanFree = "";
 let owner: ToolContext, ana: ToolContext;
 
@@ -101,12 +102,15 @@ const readsOfB = (): Call[] => [
   { name: "query_work_items", input: { query: "SECRET" } },
   { name: "list_work_items", input: { projectId: bId } },
   { name: "list_projects", input: {} },
+  { name: "list_intervals", input: { projectId: bId } },
   { name: "query_intervals", input: { projectId: bId } },
   { name: "generate_interval_brief", input: { projectId: bId } },
   // No projectId: the executor picks the newest ACTIVE sprint in the org, which is B's.
   { name: "generate_interval_brief", input: {} },
 ];
-const bMarks = () => [bId, bName, bKey, bTitle];
+// The sprint name and id too: the brief reports a sprint, not its project.
+const bMarks = () => [bId, bName, bKey, bTitle, bSprintId, bSprintName];
+const aMarks = () => [aId, aName, aKey, aTitle, aSprintId, aSprintName];
 const expectNoB = (text: string) => {
   for (const m of bMarks()) expect(text).not.toContain(m);
 };
@@ -133,9 +137,11 @@ beforeAll(async () => {
   await createFixtureWorkItem({ orgId, projectId: bId, workItemTypeId: typeId, createdById: ownerId, title: bTitle, columnKey: "todo" });
   const start = new Date("2031-01-01T00:00:00Z");
   const end = new Date("2031-12-31T00:00:00Z");
-  await prisma.interval.create({ data: { orgId, projectId: aId, number: 1, name: `A sprint ${stamp}`, startDate: start, endDate: end, status: "ACTIVE" } });
+  aSprintName = `A sprint ${stamp}`;
+  bSprintName = `B sprint ${stamp}`;
+  aSprintId = (await prisma.interval.create({ data: { orgId, projectId: aId, number: 1, name: aSprintName, startDate: start, endDate: end, status: "ACTIVE" } })).id;
   // A higher number than any sprint of A, so an unqualified brief picks B's.
-  await prisma.interval.create({ data: { orgId, projectId: bId, number: 99, name: `B sprint ${stamp}`, startDate: start, endDate: end, status: "ACTIVE" } });
+  bSprintId = (await prisma.interval.create({ data: { orgId, projectId: bId, number: 99, name: bSprintName, startDate: start, endDate: end, status: "ACTIVE" } })).id;
   chanA = (await prisma.chatChannel.create({ data: { orgId, kind: "CHANNEL", name: "alpha", projectId: aId, createdById: ownerId } })).id;
   chanFree = (await prisma.chatChannel.create({ data: { orgId, kind: "CHANNEL", name: "free", createdById: ownerId } })).id;
   const bots = await ensureOrgBots(orgId);
@@ -163,7 +169,7 @@ describe("the audience of a Note-taker post", () => {
 describe("Note-taker in a channel linked to project A", () => {
   it("reads nothing of project B, by any tool or the roster", async () => {
     const { reqs, posted, results } = await run(readsOfB());
-    expect(results).toHaveLength(6);
+    expect(results).toHaveLength(7);
     expectNoB(posted);
     expectNoB(JSON.stringify(results));
     expectNoB(reqs[0].system);
@@ -177,7 +183,9 @@ describe("Note-taker in a channel linked to project A", () => {
       { name: "create_work_item", input: { projectId: bId, title: "leak", workItemTypeId: typeId } },
       { name: "draft_work_item_batch", input: { projectId: bId, rows: [{ tempId: "a1", title: "leak", typeName: "Task" }] } },
     ]);
+    // Refused by the project check, not because the tool is withheld or rate limited.
     expect(results[0].error).toBeDefined();
+    expect(results[0].error).not.toMatch(/not available in this conversation/);
     expect(results[1].error).toBeDefined();
     expect(results[1].error).not.toMatch(/Too many draft calls|not available in this conversation/);
     expect(await prisma.workItem.count({ where: { projectId: bId } })).toBe(itemsBefore);
@@ -206,7 +214,7 @@ describe("Note-taker in a channel linked to project A", () => {
     const { reqs, posted, results } = await run([...readsOfB(), { name: "query_work_items", input: {} }], { actor: keyCtx });
     expectNoB(posted);
     expectNoB(reqs[0].system);
-    expect(JSON.stringify(results[6])).toContain(aTitle);
+    expect(JSON.stringify(results[7])).toContain(aTitle);
   });
 
   it("GOV tenant: writes in project B are still refused", async () => {
@@ -222,18 +230,26 @@ describe("Note-taker in a channel linked to project A", () => {
 });
 
 describe("Note-taker in an unlinked channel", () => {
+  /** The reads of B, and the same reads of A. */
+  const readsOfAAndB = (): Call[] => [
+    ...readsOfB(),
+    { name: "list_work_items", input: { projectId: aId } },
+    { name: "list_intervals", input: { projectId: aId } },
+    { name: "query_intervals", input: { projectId: aId } },
+    { name: "generate_interval_brief", input: { projectId: aId } },
+  ];
+
+  it("control: in channel A the same calls do return A's items and sprint", async () => {
+    // So the case below cannot pass because the calls return nothing anyway.
+    const { posted } = await run(readsOfAAndB());
+    for (const m of aMarks()) expect(posted).toContain(m);
+  });
+
   it("reads no project at all, and gets no roster", async () => {
-    const { reqs, posted, results } = await run(
-      [
-        ...readsOfB(),
-        { name: "list_work_items", input: { projectId: aId } },
-        { name: "query_intervals", input: { projectId: aId } },
-      ],
-      { channel: chanFree },
-    );
-    expect(results).toHaveLength(8);
+    const { reqs, posted, results } = await run(readsOfAAndB(), { channel: chanFree });
+    expect(results).toHaveLength(11);
     expectNoB(posted);
-    for (const m of [aName, aKey, aTitle]) expect(posted).not.toContain(m);
+    for (const m of aMarks()) expect(posted).not.toContain(m);
     expect(reqs[0].system).not.toContain("The person you are helping works in");
   });
 });

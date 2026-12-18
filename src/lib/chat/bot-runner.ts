@@ -77,9 +77,11 @@ const STREAM_THROTTLE_MS = 200;
 // up to 3 work items for action items and draft the rest (draft only in a
 // project-linked channel; see the filter below). Everything else (mutations, finance, CRM, email,
 // web fetch) is withheld so an injected chat message can't redirect it.
-// Its reads are bound to the channel's project (`channelScopedAuth`). No search
-// over notes, contracts or meetings: those are not bound to a project, and the
-// notes go to every reader of the channel.
+// Its reads and writes are bound to the channel's project (`channelScopedAuth`).
+// No `semantic_search`: it also returns notes, which belong to no project (the
+// invoker's private notes among them), and contracts and meetings filed under
+// no project, so the channel's project does not limit them; and the Note-taker's
+// posts go to every reader of the channel.
 export const NOTETAKER_TOOLS: ReadonlySet<string> = new Set([
   "create_work_item",
   "draft_work_item_batch",

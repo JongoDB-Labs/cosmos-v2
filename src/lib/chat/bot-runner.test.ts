@@ -83,7 +83,7 @@ describe("channelScopedAuth", () => {
 });
 
 describe("NOTETAKER_TOOLS", () => {
-  it("has no semantic_search (notes, contracts and meetings are not bound to a project)", () => {
+  it("has no semantic_search (it returns notes, and contracts and meetings with no project, which no project limit binds)", () => {
     expect(NOTETAKER_TOOLS.has("semantic_search")).toBe(false);
   });
 
