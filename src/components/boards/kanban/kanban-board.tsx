@@ -77,6 +77,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useOrgSlug } from "@/lib/query/keys";
 import { jsonFetch, fetchErrorOf } from "@/lib/query/json-fetcher";
 import { notifyError } from "@/lib/errors/notify";
+import { isLeavingPage } from "@/lib/nav/pending-navigation";
 import { sendItemChange, TransitionBackedOut, useTransitionPrompt } from "@/components/work-items/use-transition-prompt";
 import { useWorkflowMoves } from "@/hooks/use-workflow-moves";
 import { announceBulkChange, sendBulkChange } from "@/components/work-items/bulk-change";
@@ -649,13 +650,20 @@ function KanbanBoardInner({
   // client component, so this client-side searchParams write is fine and adds
   // no server-side dynamic read.
   useEffect(() => {
-    const handle = setTimeout(() => {
+    let handle: ReturnType<typeof setTimeout>;
+    const write = () => {
       // Avoid a redundant replace (e.g. on mount when URL already matches).
       if (serializeFilters(parseFilters(searchParams)) === serializeFilters(filters)) return;
+      // A replace now would undo a click to another page: wait for it to land.
+      if (isLeavingPage(pathname)) {
+        handle = setTimeout(write, 200);
+        return;
+      }
       // Only the filter params: the query language's `?cql=` / `&mode=` stay.
       const qs = withFilterParams(new URLSearchParams(searchParams.toString()), filters);
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-    }, 200);
+    };
+    handle = setTimeout(write, 200);
     return () => clearTimeout(handle);
   }, [filters, pathname, router, searchParams]);
 
