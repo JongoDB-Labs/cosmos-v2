@@ -277,14 +277,17 @@ describe("WorkItemsView — ?item= strip while the user is moving away", () => {
   it("does not rewrite the page the user moved to, and can open the same link again", async () => {
     const release = deferredRow();
     const { again } = renderView();
-    setAddress("/acme/inbox"); // the move landed before the row did
+    // The move landed before the row did (this mock's params follow the address).
+    setAddress("/acme/inbox");
+    itemParam = null;
     release();
     await screen.findByTestId("sheet");
     await sleep(700);
     expect(replaceSpy).not.toHaveBeenCalled();
 
     // Back on this page (kept alive by Next), the same link opens again.
-    setAddress("/");
+    setAddress("/?item=w1");
+    itemParam = "w1";
     resetNavigation();
     again();
     await waitFor(() => expect(rowCalls("w1")).toBe(2));

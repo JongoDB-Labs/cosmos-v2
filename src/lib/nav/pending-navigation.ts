@@ -24,3 +24,30 @@ export function isLeavingPage(pathname: string): boolean {
   // the navigation pending. A Next <Link href="#x"> writes a new state instead.
   return window.history.state === null || window.history.state === started.historyState;
 }
+
+/**
+ * Run `act` now, or once the page at `pathname` is no longer being left. If
+ * the user has moved away by then, drop it and call `onGone`. Returns a cancel
+ * function, for effect cleanup.
+ *
+ * "Moved away" does not mean unmounted: Next keeps recent pages alive but
+ * hidden (cacheComponents), and the Feedback drawer stays mounted across moves.
+ */
+export function runWhenStaying(pathname: string, act: () => void, onGone?: () => void): () => void {
+  let handle: ReturnType<typeof setTimeout> | undefined;
+  const attempt = () => {
+    // First: isLeavingPage is also true once the page is gone, so without this
+    // the retry would never end.
+    if (window.location.pathname !== pathname) {
+      onGone?.();
+      return;
+    }
+    if (isLeavingPage(pathname)) {
+      handle = setTimeout(attempt, 200);
+      return;
+    }
+    act();
+  };
+  attempt();
+  return () => clearTimeout(handle);
+}

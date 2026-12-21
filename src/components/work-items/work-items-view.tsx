@@ -85,6 +85,7 @@ import { rememberFilter, useSavedFilter, useSavedFilters, type SavedFilter } fro
 import { toWorkItemFilter as cqlToWorkItemFilter } from "@/lib/query/adapters";
 import { ARCHIVED_ONLY, WATCHING, hasClause, legacyText, toggleClause } from "@/lib/query/chip-ops";
 import { parseCql } from "@/lib/query/parser";
+import { runWhenStaying } from "@/lib/nav/pending-navigation";
 
 /** Best-effort human reason from a rejected bulk request — the server message
  *  carried by a jsonFetch FetchError, or a network error's own message. */
@@ -280,24 +281,31 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
 
   // Deep-link: `/work-items?watching=1` pre-applies the Watching filter (the "My
   // watched items" widget's "View all"). One-time init, then strip the param.
-  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!searchParams.get("watching") || cqlSchema.isLoading) return;
-    if (cqlOn) {
-      // `?watching=1` (the "My watched items" widget) is `watcher = me`.
-      cqlUrl.update({
-        watching: null,
-        cql: withClause(cqlUrl.cql, (q) => (hasClause(q, WATCHING) ? q : toggleClause(q, WATCHING))),
-      });
-      return;
-    }
-    setFilters((prev) => (prev.watchedByMe ? prev : { ...prev, watchedByMe: true }));
-    const url = new URL(window.location.href);
-    url.searchParams.delete("watching");
-    router.replace(url.pathname + url.search);
+    // Writing the address while a click to another page is still loading would
+    // undo that click (USMCPO-85), so wait for it. If the address changes while
+    // we wait (the user edited the query), their edit wins: this closure holds
+    // the query as it was.
+    const here = window.location.pathname;
+    const search = window.location.search;
+    return runWhenStaying(here, () => {
+      if (window.location.search !== search) return;
+      if (cqlOn) {
+        // `?watching=1` (the "My watched items" widget) is `watcher = me`.
+        cqlUrl.update({
+          watching: null,
+          cql: withClause(cqlUrl.cql, (q) => (hasClause(q, WATCHING) ? q : toggleClause(q, WATCHING))),
+        });
+        return;
+      }
+      setFilters((prev) => (prev.watchedByMe ? prev : { ...prev, watchedByMe: true }));
+      const url = new URL(window.location.href);
+      url.searchParams.delete("watching");
+      router.replace(url.pathname + url.search);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cqlSchema.isLoading]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   // Deep-link: `/work-items?item=<id>` opens that work item's detail sheet even when
   // it isn't on the current page (mention chips / "Mentioned in" backlinks link
@@ -314,6 +322,7 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
     // the sheet never opened, for items that existed perfectly well. It only
     // ever worked if the fetch beat the router, which it usually didn't.
     handledDeepLinkRef.current = itemId;
+    const here = window.location.pathname;
 
     jsonFetch<IssueRow>(`/api/v1/orgs/${orgId}/work-items/${itemId}/row`)
       .then((row) => {
@@ -331,18 +340,31 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
         );
       })
       .finally(() => {
-        // Strip AFTER the round trip, so closing the sheet doesn't re-open it
-        // and the URL stays clean — but the fetch is never cut short.
-        const url = new URL(window.location.href);
-        url.searchParams.delete("item");
-        router.replace(url.pathname + url.search);
-        // Then release the guard, so navigating to the SAME id again actually
+        // Release the guard, so navigating to the SAME id again actually
         // retries. Leaving it set made a second visit to one ticket — two
         // mention chips pointing at it, or acting on the error dialog's "try the
         // link again" — return early: no sheet, no dialog, and the param never
-        // stripped. Safe to clear here: the strip above has already emptied
-        // `item`, so the re-run this triggers exits at the guard above.
-        handledDeepLinkRef.current = null;
+        // stripped. Only our own: never a newer link's.
+        const release = () => {
+          if (handledDeepLinkRef.current === itemId) handledDeepLinkRef.current = null;
+        };
+        // Strip AFTER the round trip, so closing the sheet doesn't re-open it
+        // and the URL stays clean — but the fetch is never cut short. Not while
+        // a click to another page is still loading: the replace would undo it
+        // (USMCPO-85). If that page has landed, there is nothing here to strip.
+        runWhenStaying(
+          here,
+          () => {
+            const url = new URL(window.location.href);
+            // Leave a newer item that arrived while we waited alone.
+            if (url.searchParams.get("item") === itemId) url.searchParams.delete("item");
+            router.replace(url.pathname + url.search);
+            // Safe to clear now: the strip has emptied `item`, so the re-run it
+            // triggers exits at the guard above.
+            release();
+          },
+          release,
+        );
       });
   }, [searchParams, orgId, router]);
 
@@ -516,20 +538,23 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
    * exactly as the dropdown action seeds it, then strips the param so closing
    * the dialog does not immediately reopen it.
    */
-  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!searchParams.get("saveBoard") || !canCreateBoard) return;
     const name = loadedFilter.data?.name;
     // Still resolving the filter — come back when it lands rather than opening
     // the dialog with an empty name.
     if (cqlUrl.filterId && !name) return;
-    setSaveBoardSeed(name ?? "");
-    setSaveBoardOpen(true);
-    const url = new URL(window.location.href);
-    url.searchParams.delete("saveBoard");
-    router.replace(url.pathname + url.search);
+    // Not while a click to another page is still loading: the strip would undo
+    // it (USMCPO-85), and the dialog would open over a page that is going.
+    const here = window.location.pathname;
+    return runWhenStaying(here, () => {
+      setSaveBoardSeed(name ?? "");
+      setSaveBoardOpen(true);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("saveBoard");
+      router.replace(url.pathname + url.search);
+    });
   }, [searchParams, canCreateBoard, loadedFilter.data, cqlUrl.filterId, router]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   const rows = results?.data ?? [];
 

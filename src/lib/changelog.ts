@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.590.1",
+    date: "2026-12-21",
+    title: "Quick clicks on Work Items and Feedback",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Clicking to another page right after opening a work item or feedback link no longer sends you back.",
+      },
+    ],
+  },
+  {
     version: "2.590.0",
     date: "2026-12-21",
     title: "Program Management is now Portfolio",
