@@ -823,7 +823,7 @@ test.describe("1c: Dashboard By team", () => {
   test("Bob: a long team name wraps in its panel, its drill title and the caption", async () => {
     test.setTimeout(180_000);
     const LONG = "W".repeat(80);
-    await api(alice, "POST", `${P}/teams`, { name: LONG });
+    const longTeam = await api<{ id: string }>(alice, "POST", `${P}/teams`, { name: LONG });
     const size = bob.viewportSize()!;
     const inside = (a: { x: number; width: number }, b: { x: number; width: number }) => {
       expect(a.x).toBeGreaterThanOrEqual(b.x - 1);
@@ -865,8 +865,17 @@ test.describe("1c: Dashboard By team", () => {
       }
 
       // The caption under the panels names the header's team.
+      // The pick is saved before the reloads below read it back.
       await bob.setViewportSize({ width: 1280, height: 800 });
+      const longSaved = bob.waitForResponse(
+        (r) =>
+          r.url().endsWith("/tab-prefs") &&
+          r.request().method() === "PUT" &&
+          (r.request().postData() ?? "").includes(longTeam.id) &&
+          r.ok(),
+      );
       await pickTeam(bob, LONG);
+      await longSaved;
       for (const width of [1280, 390]) {
         await bob.setViewportSize({ width, height: width === 390 ? 844 : 800 });
         await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });

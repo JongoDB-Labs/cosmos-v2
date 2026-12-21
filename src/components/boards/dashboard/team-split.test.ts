@@ -333,9 +333,9 @@ describe("cost stays linear", () => {
 
     expect(byUser.gets).toBeLessThanOrEqual(items.length);
     expect(entries).toBeLessThanOrEqual(items.length * maxTeamsPerUser);
-    // overviewRows twice (rows + metrics) and the sprint signature: ≤ 3 per entry.
-    expect(categories.gets).toBeLessThanOrEqual(entries * 3);
-    expect(lookup.gets).toBeLessThanOrEqual(entries * 2);
+    // overviewRows once per panel and the sprint signature: ≤ 2 per entry.
+    expect(categories.gets).toBeLessThanOrEqual(entries * 2);
+    expect(lookup.gets).toBeLessThanOrEqual(entries);
     expect(members.gets).toBeLessThanOrEqual(entries);
   });
 });

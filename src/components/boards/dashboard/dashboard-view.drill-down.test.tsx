@@ -174,11 +174,13 @@ describe("Sprint Health — the Overview cards", () => {
     renderBoard();
     await waitFor(() => expect(screen.getAllByTestId("metric-total-items")[0]).toHaveTextContent("4"));
 
-    for (const [label, testId, title] of [
-      ["Total Items", "metric-total-items", "All items"],
-      ["Completed", "metric-completed", "Completed"],
-      ["In Progress", "metric-in-progress", "In Progress"],
-      ["Schedule Slippage", "metric-schedule-slippage", "Schedule Slippage"],
+    // Each list names its own tickets, so two lists of one item each cannot
+    // stand in for each other.
+    for (const [label, testId, title, tickets] of [
+      ["Total Items", "metric-total-items", "All items", ["ACME-1", "ACME-2", "ACME-3", "ACME-4"]],
+      ["Completed", "metric-completed", "Completed", ["ACME-4"]],
+      ["In Progress", "metric-in-progress", "In Progress", ["ACME-3"]],
+      ["Schedule Slippage", "metric-schedule-slippage", "Schedule Slippage", ["ACME-1"]],
     ] as const) {
       const shown = Number(screen.getAllByTestId(testId)[0].textContent);
       expect(shown, label).toBeGreaterThan(0);
@@ -187,7 +189,11 @@ describe("Sprint Health — the Overview cards", () => {
       expect(within(dialog).getByRole("heading", { level: 2 })).toHaveTextContent(
         `${title} · ${shown} item${shown === 1 ? "" : "s"}`,
       );
-      expect(within(dialog).getAllByRole("button", { name: /^ACME-\d/ }), label).toHaveLength(shown);
+      const rows = within(dialog).getAllByRole("button", { name: /^ACME-\d/ });
+      expect(rows, label).toHaveLength(shown);
+      expect(rows.map((r) => /^ACME-\d+/.exec(r.getAttribute("aria-label") ?? r.textContent ?? "")?.[0]).sort(), label).toEqual(
+        [...tickets],
+      );
       fireEvent.keyDown(dialog, { key: "Escape" });
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     }

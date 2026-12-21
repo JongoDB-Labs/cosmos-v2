@@ -3,7 +3,7 @@
  * "No team", and each bucket's panel numbers.
  *
  * Pure, client-safe. Every number comes from the functions Combined uses
- * (`overviewRows`, `dashboardMetrics`, `workloadBuckets`), and an item lands in
+ * (`overviewRows`, `metricsOf`, `workloadBuckets`), and an item lands in
  * team T's bucket exactly when `itemMatchesTeam(item, T.id)` is true — the rule
  * Combined's team step uses — so T's panel equals Combined with T picked.
  *

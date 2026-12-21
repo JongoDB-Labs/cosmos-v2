@@ -141,9 +141,9 @@ function PanelBurndown({
     // `sprintSig` captures every input that changes the series (each sprint
     // item's id, category and completedAt); `day` is the only part of `now`
     // that matters. Keying on the arrays themselves would rebuild on every pass.
-    // `categories` changes nothing on its own: each sprint item's category is
-    // in `sprintSig`, so a category change that moves the series changes
-    // `sprintSig` too (no test can tell it apart; USMCPO-76).
+    // `categories` stays as a dep though it adds nothing: each sprint item's
+    // category is in `sprintSig`, so a category change that moves the series
+    // changes `sprintSig` too.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [panel.sprintSig, active, categories, day],
   );
