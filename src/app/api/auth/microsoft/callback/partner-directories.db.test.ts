@@ -452,6 +452,19 @@ describe("partner sign-in: create only, with a current invitation", () => {
     expect(await prisma.invitation.count({ where: { email } })).toBe(0);
   });
 
+  it("a bound partner whose account's address is now a platform admin's → ms_partner_admin, no session", async () => {
+    const email = addr("bound-admin");
+    await invite(email, await mkOrg());
+    const oid = newOid();
+    const first = await signIn({ tid: T_PARTNER, oid, upn: email, acct: 0 });
+    expect(first.error).toBeNull();
+    vi.stubEnv("INTERNAL_ADMINS", email);
+    const r = await signIn({ tid: T_PARTNER, oid, upn: email, acct: 0 });
+    expect(r.error).toBe("ms_partner_admin");
+    expect(r.userId).toBeNull();
+    expect(r.res.cookies.get(SESSION_COOKIE)?.value).toBeUndefined();
+  });
+
   it("a bound partner whose invite was used and whose sign-in name changed still signs in", async () => {
     const email = addr("renamed");
     await invite(email, await mkOrg());
@@ -499,6 +512,26 @@ describe("partner re-checks against the settings saved mid-sign-in", () => {
     expect(r.error).toBe("ms_wrong_tenant");
     expect(r.userId).toBeNull();
     expect(await isMember(org2, first.userId!)).toBe(false);
+  });
+
+  it("partner email domain removed during the exchange → no account made; a bound partner still signs in", async () => {
+    const boundEmail = addr("domain-bound");
+    await invite(boundEmail, await mkOrg());
+    const boundOid = newOid();
+    expect((await signIn({ tid: T_PARTNER, oid: boundOid, upn: boundEmail, acct: 0 })).error).toBeNull();
+
+    const email = addr("domain-removed");
+    await invite(email, await mkOrg());
+    const oid = newOid();
+    h.duringExchange = async () => configure({ partnerDomains: [`other-${stamp}.test`] });
+    const r = await signIn({ tid: T_PARTNER, oid, upn: email, acct: 0 });
+    expect(r.error).toBe("ms_wrong_tenant");
+    expect(await accountsAt(email)).toBe(0);
+    expect(await bindingsOf(oid)).toBe(0);
+
+    h.duringExchange = null;
+    const again = await signIn({ tid: T_PARTNER, oid: boundOid, upn: boundEmail, acct: 0 });
+    expect(again.error).toBeNull();
   });
 
   it("partner removed during a Connect → refused, no binding", async () => {
@@ -596,6 +629,29 @@ describe("races", () => {
     expect(await accountsAt(email)).toBe(1);
   });
 
+  it("a Connect binds the identity to a non-allowlisted account while the partner create starts → refused, no session", async () => {
+    const email = addr("race-conn");
+    await invite(email, await mkOrg());
+    const other = await mkUser(addr("race-conn-other")); // not allowlisted
+    const oid = newOid();
+    // The Connect lands after the sign-in's first binding lookup and before
+    // the create transaction looks again: the race path, not the bound path.
+    const realTx = prisma.$transaction.bind(prisma);
+    const spy = vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (...args: Parameters<typeof prisma.$transaction>) => {
+      await prisma.microsoftIdentity.create({ data: { userId: other, tenantId: T_PARTNER, objectId: oid } });
+      return (realTx as (...a: unknown[]) => unknown)(...args);
+    }) as typeof prisma.$transaction);
+    try {
+      const r = await signIn({ tid: T_PARTNER, oid, upn: email, acct: 0 });
+      expect(spy).toHaveBeenCalled();
+      expect(r.error).toBe("not_allowed");
+      expect(r.userId).toBeNull();
+      expect(await accountsAt(email)).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("a partner create racing a password invite for the same address → one account", async () => {
     const email = addr("vs-password");
     await invite(email, await mkOrg());
@@ -668,6 +724,25 @@ describe("Microsoft's own error answers", () => {
     const other = await callbackFor({ tid: T_HOME, oid: newOid(), upn: "x@y.z" }, `${MS_STATE_COOKIE}=st4te`, "state=st4te&error=server_error");
     expect(other.error).toBe("ms_refused");
     expect(h.tokenUrls).toEqual([]);
+  });
+
+  it("logs only our code and the AADSTS number, never the raw query values", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const forged = encodeURIComponent("x\n[auth:microsoft] forged line");
+      const desc = encodeURIComponent("AADSTS50194: Application is not configured as a multi-tenant application.\nforged");
+      const r = await callbackFor(
+        { tid: T_HOME, oid: newOid(), upn: "x@y.z" },
+        `${MS_STATE_COOKIE}=st4te`,
+        `state=st4te&error=${forged}&error_description=${desc}`,
+      );
+      expect(r.error).toBe("ms_refused");
+      const lines = warn.mock.calls.map((c) => c.map(String).join(" "));
+      expect(lines).toContain("[auth:microsoft] Microsoft returned an error: ms_refused (AADSTS50194)");
+      expect(lines.join("\n")).not.toContain("forged");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("a Connect error returns to Profile", async () => {

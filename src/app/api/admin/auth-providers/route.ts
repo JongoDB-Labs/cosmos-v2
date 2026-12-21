@@ -58,10 +58,10 @@ const putSchema = z
   })
   // Microsoft REQUIRES a tenant. A blank one falls back to the /common endpoint
   // (see microsoftTenant in lib/auth/microsoft), which single-tenant app
-  // registrations reject at the authorize step with AADSTS50194 — and because the
-  // callback discards Entra's error params, that surfaces to the user as the
-  // misleading "Sign-in expired". Google has no tenant concept, so this is
-  // conditional rather than a plain required field.
+  // registrations reject at the authorize step with AADSTS50194; the callback
+  // shows that as "Microsoft refused the sign-in" and logs the AADSTS number.
+  // Google has no tenant concept, so this is conditional rather than a plain
+  // required field.
   .refine((v) => v.provider !== "microsoft" || (v.tenant?.trim().length ?? 0) > 0, {
     path: ["tenant"],
     message:

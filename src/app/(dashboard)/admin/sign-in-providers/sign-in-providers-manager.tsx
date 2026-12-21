@@ -313,7 +313,11 @@ export function SignInProvidersManager() {
             <p id="ms-partner-tenants-help" className="text-[11px] text-[var(--text-muted)]">
               Directories, besides this tenant, whose accounts may sign up with an invite.
               Their people can only create a new account for an invited address; someone who
-              already has an account here connects Microsoft from their profile.
+              already has an account here connects Microsoft from their profile. Listing one
+              moves all Microsoft sign-in to the multi-organization endpoint, so the app
+              registration must accept accounts in any organizational directory (multi-tenant);
+              a single-tenant one stops every Microsoft sign-in. Guests of this tenant whose home
+              directory isn&apos;t listed are refused.
             </p>
           </div>
 

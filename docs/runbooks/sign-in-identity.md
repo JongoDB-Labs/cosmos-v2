@@ -100,11 +100,18 @@ Add a partner:
 3. Ask the partner's IT whether this app needs their admin approval (Entra often
    blocks user consent for apps from unverified publishers), and whether app
    assignment is required (then they assign the people who should use it).
-4. With a partner listed, sign-in starts at Microsoft's `organizations`
-   endpoint, so everyone signs in at their HOME directory. A guest object in
-   your own directory is no longer the normal way in, but it still allows a
-   sign-in under your directory's rules if the person picks your directory
-   ("Sign in to an organization"). Remove guest objects this app doesn't need.
+4. BEFORE the first save with a partner listed: in Entra, set the app
+   registration's "Supported account types" to accounts in any organizational
+   directory (multi-tenant). With any partner listed, EVERY Microsoft sign-in,
+   your own people's too, starts at Microsoft's `organizations` endpoint. A
+   single-tenant registration refuses that endpoint (AADSTS50194), so all
+   Microsoft sign-in stops until you change it or clear the partner list. The
+   pinned tenant and the partner list still decide who gets in.
+5. With a partner listed, everyone signs in at their HOME directory. A guest in
+   your own directory whose home directory is not on the partner list is
+   refused on a normal sign-in (the token comes from their home directory).
+   They get in only by picking your directory ("Sign in to an organization"),
+   under your directory's rules. Remove guest objects this app doesn't need.
 
 Invite partner users:
 - Before inviting, check they don't already have an account under another

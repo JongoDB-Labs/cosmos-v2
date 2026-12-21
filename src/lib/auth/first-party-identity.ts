@@ -176,8 +176,9 @@ async function allowlistedLocked(tx: Prisma.TransactionClient, email: string): P
 
 export interface PartnerMode {
   /** Re-check, inside the create transaction, that the token's directory is
-   *  still a partner (the caller reads the settings row FOR SHARE). */
-  recheck: (tx: Prisma.TransactionClient) => Promise<boolean>;
+   *  still a partner and `email` is still on a partner email domain (the
+   *  caller reads the settings row FOR SHARE). */
+  recheck: (tx: Prisma.TransactionClient, email: string) => Promise<boolean>;
 }
 
 export async function resolveFirstPartyUser(input: {
@@ -189,7 +190,7 @@ export async function resolveFirstPartyUser(input: {
   noVerifiedEmail?: Extract<FirstPartyRefusal, "email_unverified" | "ms_setup_incomplete">;
   /** Microsoft token from a partner directory: create-only (see above). The
    *  caller passes only addresses on the partner email domains. */
-  partner?: PartnerMode & { domains?: readonly string[] };
+  partner?: PartnerMode;
 }): Promise<FirstPartyResult> {
   const { identity, profile } = input;
   const now = new Date();
@@ -366,7 +367,7 @@ async function resolvePartner(
   try {
     step = await prisma.$transaction(async (tx): Promise<Step> => {
       await withAddressLock(tx, email);
-      if (!(await partner.recheck(tx))) return { kind: "refused", reason: "ms_wrong_tenant" };
+      if (!(await partner.recheck(tx, email))) return { kind: "refused", reason: "ms_wrong_tenant" };
       if (await findBound(identity, tx)) return { kind: "bound" };
       if ((await holdersOf(tx, email)).length > 0) return { kind: "refused", reason: "link_from_profile" };
       if (!(await allowlistedLocked(tx, email))) return { kind: "refused", reason: "not_allowed" };

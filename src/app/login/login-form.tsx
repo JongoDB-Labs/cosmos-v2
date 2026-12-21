@@ -32,6 +32,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   account_ambiguous: "More than one account uses this email address. Ask an admin to sort it out.",
   sso_account: "This account signs in through your organization's single sign-on.",
   ms_wrong_tenant: "This Microsoft account isn't from an organization this site accepts.",
+  ms_partner_admin: "Platform admin accounts can't sign in with a partner company's Microsoft account.",
   ms_cancelled: "Sign-in was cancelled.",
   ms_admin_approval:
     "Your organization's IT must approve this app before you can sign in with Microsoft. Ask them, or sign in another way.",

@@ -32,6 +32,7 @@ import { rateLimit, getRateLimitKey } from "@/lib/rate-limit/bucket";
 import { consumePendingInvitations } from "@/lib/auth/consume-invitations";
 import { forgetReturnTo, landingUrl, loginUrl, rememberedReturnTo } from "@/lib/auth/return-to";
 import { isInternalAdmin } from "@/lib/internal/access";
+import { emailDomainListed } from "@/lib/auth/allowed-domains";
 
 /** Back to the sign-in page with the error, keeping where the sign-in was headed. */
 function redirectToLogin(origin: string, error: string, returnTo: string) {
@@ -62,11 +63,17 @@ function exchangeAuthority(cfg: ProviderConfig, recorded: { authority: string } 
   return a === "organizations" || a === tenant.toLowerCase() ? recorded.authority : tenant;
 }
 
-/** Microsoft sent back an `error` (cancelled, consent refused, …): its code. */
-function microsoftErrorCode(url: URL): string | null {
+/** Microsoft sent back an `error` (cancelled, consent refused, …): our code
+ *  for it, and the AADSTS number from its description, if any. The raw values
+ *  are never logged: they come from the query string. */
+function microsoftError(url: URL): { code: string; aadsts: string | null } | null {
   const error = url.searchParams.get("error");
   if (!error) return null;
   const description = url.searchParams.get("error_description") ?? "";
+  return { code: microsoftErrorCode(error, description), aadsts: /\bAADSTS\d{1,9}\b/.exec(description)?.[0] ?? null };
+}
+
+function microsoftErrorCode(error: string, description: string): string {
   // Consent and assignment refusals: the person's IT has to act.
   if (/AADSTS(65001|65004|90094|90095|50105|500011)\b/.test(description) || error === "consent_required") {
     return "ms_admin_approval";
@@ -79,10 +86,18 @@ function microsoftErrorCode(url: URL): string | null {
  * The partner re-check: Microsoft still enabled, the same client id the code
  * was exchanged with, and the token's tenant still admitted as a partner. Run
  * on a settings value read again (plain, or locked FOR SHARE inside the create
- * transaction).
+ * transaction). With `email` (the create), the address must also still be on a
+ * partner email domain; a bound partner is not re-checked by address, so
+ * clearing the partner domains stops new accounts only.
  */
-async function partnerStillAdmitted(cfg: ProviderConfig | null, clientId: string, tid: string): Promise<boolean> {
+async function partnerStillAdmitted(
+  cfg: ProviderConfig | null,
+  clientId: string,
+  tid: string,
+  email?: string,
+): Promise<boolean> {
   if (!cfg || !cfg.enabled || cfg.clientId !== clientId) return false;
+  if (email !== undefined && !emailDomainListed(email, cfg.partnerDomains)) return false;
   let policy: MicrosoftTenantPolicy;
   try {
     policy = await resolveMicrosoftTenantPolicy(cfg.tenant, cfg.partnerTenants);
@@ -140,8 +155,10 @@ async function signInWithMicrosoft(request: NextRequest): Promise<NextResponse> 
   };
 
   // A round trip started as a Connect whose Connect request is gone (e.g. a
-  // Google Connect in another tab replaced it) never falls through to a
-  // sign-in, which could create an account or replace the session.
+  // Google Connect in another tab replaced it) does not fall through to a
+  // sign-in, which could create an account or replace the session. This
+  // relies on the authority cookie: if it is gone too (both last 5 minutes),
+  // the round trip is an ordinary sign-in.
   if (recorded?.mode === "connect" && !connect) {
     const res = NextResponse.redirect(connectOutcomeUrl(origin, "/", { error: "session_changed" }));
     res.cookies.delete(MS_STATE_COOKIE);
@@ -150,10 +167,10 @@ async function signInWithMicrosoft(request: NextRequest): Promise<NextResponse> 
 
   // Microsoft refused or the person cancelled. Read only once the state
   // matched, so nobody can plant a message.
-  const msError = microsoftErrorCode(url);
+  const msError = microsoftError(url);
   if (msError) {
-    console.warn(`[auth:microsoft] Microsoft returned an error: ${url.searchParams.get("error")}`);
-    return leave(msError);
+    console.warn(`[auth:microsoft] Microsoft returned an error: ${msError.code}${msError.aadsts ? ` (${msError.aadsts})` : ""}`);
+    return leave(msError.code);
   }
   if (!code) {
     const res = redirectToLogin(origin, "invalid_state", back);
@@ -245,9 +262,8 @@ async function signInWithMicrosoft(request: NextRequest): Promise<NextResponse> 
     },
     ...(partner && {
       partner: {
-        domains: cfg.partnerDomains,
-        recheck: async (tx: Prisma.TransactionClient) =>
-          partnerStillAdmitted(await lockedMicrosoftConfig(tx), clientId, claims.tenantId),
+        recheck: async (tx: Prisma.TransactionClient, address: string) =>
+          partnerStillAdmitted(await lockedMicrosoftConfig(tx), clientId, claims.tenantId, address),
       },
     }),
   });
@@ -259,8 +275,13 @@ async function signInWithMicrosoft(request: NextRequest): Promise<NextResponse> 
 
   // A partner sign-in that ends on an already-bound account (the bound path, or
   // another tab's bind) passes the bound-account checks again, then the plain
-  // partner re-check, right before invites and the session.
+  // partner re-check, right before invites and the session. A partner's
+  // Microsoft account never reaches a platform admin, however it was bound.
   if (partner) {
+    if (isInternalAdmin(user.email, process.env.INTERNAL_ADMINS)) {
+      console.warn("[auth:microsoft] sign-in refused: ms_partner_admin (partner, bound)");
+      return leave("ms_partner_admin");
+    }
     if (resolved.outcome === "bound" && (user.deactivatedAt || !(await isEmailAllowlisted(user.email)))) {
       console.warn("[auth:microsoft] sign-in refused: not_allowed (partner, bound)");
       return leave("not_allowed");
