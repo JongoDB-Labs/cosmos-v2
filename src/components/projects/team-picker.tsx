@@ -16,6 +16,11 @@ import {
   type SlotKey,
 } from "@/lib/projects/team-layout";
 
+/** The picker's help, shown when pointing at it (and under the team name in its tooltip). */
+const PICKER_HELP = "Filters the five board tabs. It does not change who can see what.";
+/** List labels may wrap anywhere, so a long name with no spaces still fits (USMCPO-88). */
+const ITEM_TEXT = "min-w-0 whitespace-normal [overflow-wrap:anywhere]";
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface TeamPickerProps {
@@ -106,11 +111,13 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
     // Long team names must not push the tabs and the settings button out of
     // the header (#1511 review): the root is capped and every text truncates.
     // The layout's identity group is shrink-0 and shared with switch-off
-    // projects, so the cap lives here, not there.
+    // projects, so the cap lives here, not there. A cut-off name can still be
+    // read in full (USMCPO-88): the picked team's tooltip holds it, and the
+    // list wraps it.
     <div
       data-testid="team-picker"
       className="flex min-w-0 max-w-sm items-center gap-2"
-      title="Filters the five board tabs. It does not change who can see what."
+      title={PICKER_HELP}
     >
       <Select
         items={labels}
@@ -124,14 +131,30 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
           className={cn("h-7 min-w-0 max-w-40 text-xs", unused && "opacity-60")}
         >
           <SelectValue className="min-w-0">
-            {(v: string | null) => <span className="truncate">{labels[v ?? ALL_TEAMS] ?? ""}</span>}
+            {(v: string | null) => {
+              const label = labels[v ?? ALL_TEAMS] ?? "";
+              return (
+                <span className="truncate" title={`${label}\n${PICKER_HELP}`}>
+                  {label}
+                </span>
+              );
+            }}
           </SelectValue>
         </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL_TEAMS}>All teams</SelectItem>
+        {/* As wide as the longest name, up to a cap that fits a phone, and
+            below the picker for every input: the shared default lays the
+            picked item over the trigger, which base-ui already turns off for
+            touch, and a wrapped name is taller than the trigger. */}
+        <SelectContent
+          alignItemWithTrigger={false}
+          className="w-max min-w-(--anchor-width) max-w-[min(20rem,calc(100vw-2rem))]"
+        >
+          <SelectItem value={ALL_TEAMS}>
+            <span className={ITEM_TEXT}>All teams</span>
+          </SelectItem>
           {teams.map((t) => (
             <SelectItem key={t.id} value={t.id}>
-              {t.name}
+              <span className={ITEM_TEXT}>{t.name}</span>
             </SelectItem>
           ))}
         </SelectContent>
