@@ -38,9 +38,11 @@ export const LEGACY_ORG_PATH_REDIRECTS: Readonly<Record<string, string>> = {
   // anyone has pasted into a chat since the page existed.
   "/issues": "/work-items",
   "/issues/labels": "/work-items/labels",
-  // PM Dashboard -> Program Management. Same page, renamed and given a project
-  // picker; the old path is in bookmarks and in at least one shared report.
-  "/pm-dashboard": "/program-management",
+  // PM Dashboard -> Program Management -> Portfolio (USMCPO-60). Same page,
+  // renamed twice; both old paths are in bookmarks and shared reports. One hop
+  // each, so neither chains through the other.
+  "/pm-dashboard": "/portfolio",
+  "/program-management": "/portfolio",
   "/finance": ACCOUNTING_SECTION_DEFAULT,
   "/finance/accounting": ACCOUNTING_SECTION_DEFAULT,
   "/finance/banking": "/accounting/banking",

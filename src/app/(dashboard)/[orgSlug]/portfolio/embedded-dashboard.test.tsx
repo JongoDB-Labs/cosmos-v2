@@ -19,7 +19,7 @@ const SRC = "https://pm.example.com/";
 const SIGN_IN = "https://pm.example.com/auth/start?next=/home";
 
 function frame(): HTMLIFrameElement | null {
-  return document.querySelector('iframe[title="Program management dashboard"]');
+  return document.querySelector('iframe[title="Portfolio overview dashboard"]');
 }
 
 function violation(directive: string) {

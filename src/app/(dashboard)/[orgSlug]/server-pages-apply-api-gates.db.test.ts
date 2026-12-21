@@ -65,6 +65,8 @@ vi.mock("@/app/(dashboard)/[orgSlug]/settings/templates/[templateId]/template-ed
 }));
 
 vi.mock("@/components/program-calendar/program-calendar", () => ({ ProgramCalendar: () => null }));
+vi.mock("@/components/portfolio/project-cards", () => ({ ProjectCards: () => null }));
+vi.mock("@/components/portfolio/people-view", () => ({ PeopleView: () => null }));
 vi.mock("@/components/pm-dashboard/schedule-tracker", () => ({ ScheduleTracker: () => null }));
 vi.mock("@/components/pm-dashboard/deliverable-tracker", () => ({ DeliverableTracker: () => null }));
 vi.mock("@/components/pm-dashboard/vendor-tracker", () => ({ VendorTracker: () => null }));
@@ -81,7 +83,7 @@ import ImportPage from "@/app/(dashboard)/[orgSlug]/projects/[projectKey]/import
 import TeamPage from "@/app/(dashboard)/[orgSlug]/team/page";
 import ReportsPage from "@/app/(dashboard)/[orgSlug]/analytics/reports/page";
 import TemplateEditorPage from "@/app/(dashboard)/[orgSlug]/settings/templates/[templateId]/page";
-import { ProgramManagementContent } from "@/app/(dashboard)/[orgSlug]/program-management/page";
+import { PortfolioContent } from "@/app/(dashboard)/[orgSlug]/portfolio/page";
 
 const stamp = Math.random().toString(36).slice(2, 8);
 const S = {
@@ -345,11 +347,11 @@ describe("the PM calendar asks what the deliverables API asks, for every project
   });
 });
 
-describe("Program Management's calendar sends only what each record's API would", () => {
+describe("Portfolio's calendar sends only what each record's API would", () => {
   const denyOn = (action: string, projectId: string): AbacRule[] =>
     [{ effect: "deny", actions: [action], conditions: [{ attr: "projectId", op: "eq", value: projectId }] }] as AbacRule[];
   const calendar = (project?: string) =>
-    ProgramManagementContent({
+    PortfolioContent({
       params: Promise.resolve({ orgSlug }),
       searchParams: Promise.resolve({ view: "calendar", ...(project ? { project } : {}) }),
     });
@@ -434,3 +436,96 @@ describe("the schedule, deliverables and vendors tabs send only what their APIs 
     expect(sent(await render(VendorsPage(project("OPN"))))).toContain(S.partner);
   });
 });
+
+// USMCPO-60: the Portfolio's Projects and People views. A project the viewer
+// may not name never reaches the browser by name, key, id, card, team or its
+// own %: its % only adds to "Other".
+describe("Portfolio's Projects and People send nothing of a project the viewer may not name", () => {
+  const H = {
+    hidProject: `Hidden two ${stamp}`,
+    hidTeam: `hid-team-${stamp}`,
+    person: `pp-${stamp}`,
+  };
+  let hid = "", ppMember = "", ppUser = "";
+  const view = (v: "projects" | "people", project?: string) =>
+    PortfolioContent({
+      params: Promise.resolve({ orgSlug }),
+      searchParams: Promise.resolve({ view: v, ...(project ? { project } : {}) }),
+    });
+
+  beforeAll(async () => {
+    delete process.env.PROGRAM_MANAGEMENT_EMBED_URL;
+    // P: 60% on the open project, 17% on SEC and 33% on HID, both limited to
+    // their members and neither visible to the outsider.
+    hid = (await prisma.project.create({ data: { orgId, name: H.hidProject, key: "HID", teamScopedAccess: true } })).id;
+    ppUser = (await prisma.user.create({ data: { email: `${H.person}@pg.test`, displayName: H.person } })).id;
+    user.pp = ppUser;
+    ppMember = (await prisma.orgMember.create({ data: { orgId, userId: ppUser, role: "MEMBER", permissions: "0" } })).id;
+    await prisma.projectMember.create({ data: { projectId: opn, orgMemberId: ppMember, role: "MEMBER", allocationPercent: 60 } });
+    const onSec = await prisma.projectMember.create({
+      data: { projectId: sec, orgMemberId: ppMember, role: "MEMBER", allocationPercent: 17 },
+    });
+    const onHid = await prisma.projectMember.create({
+      data: { projectId: hid, orgMemberId: ppMember, role: "MEMBER", allocationPercent: 33 },
+    });
+    const secTeam = await prisma.team.findFirstOrThrow({ where: { projectId: sec, name: S.secTeam } });
+    await prisma.teamMember.create({ data: { teamId: secTeam.id, projectMemberId: onSec.id } });
+    const hidTeam = await prisma.team.create({ data: { orgId, projectId: hid, name: H.hidTeam } });
+    await prisma.teamMember.create({ data: { teamId: hidTeam.id, projectMemberId: onHid.id } });
+  });
+
+  const hiddenMarks = () => [S.secProject, H.hidProject, S.secTeam, H.hidTeam, sec, hid, '"SEC"', '"HID"'];
+
+  for (const v of ["projects", "people"] as const) {
+    it(`${v}: none of the hidden projects' names, keys, ids or teams are sent`, async () => {
+      as("outsider");
+      const out = sent(await render(view(v)));
+      // Positive control: the page loaded, with the open project and P.
+      expect(out).toContain(`Open ${stamp}`);
+      if (v === "people") expect(out).toContain(H.person);
+      for (const mark of hiddenMarks()) expect(out, mark).not.toContain(mark);
+    });
+
+    it(`${v}: ?project= naming a hidden project does not open it`, async () => {
+      as("outsider");
+      const out = sent(await render(view(v, "SEC")));
+      for (const mark of hiddenMarks()) expect(out, mark).not.toContain(mark);
+    });
+  }
+
+  it("control: a member of SEC sees it named, with its team", async () => {
+    as("insider");
+    const out = sent(await render(view("people")));
+    expect(out).toContain(S.secProject);
+    expect(out).toContain(S.secTeam);
+    expect(out).not.toContain(H.hidProject);
+  });
+
+  it("P's People row is exactly: open project 60%, Other 50%, total 110 -- neither 17 nor 33 is sent", async () => {
+    as("outsider");
+    const out = JSON.parse(sent(await render(view("people")))) as unknown;
+    const people = findKey(out, "people") as { orgMemberId: string }[];
+    const row = people.find((r) => r.orgMemberId === ppMember);
+    expect(row).toEqual({
+      orgMemberId: ppMember,
+      userId: ppUser,
+      name: H.person,
+      total: 110,
+      anySet: true,
+      projects: [{ projectId: opn, key: "OPN", name: `Open ${stamp}`, percent: 60 }],
+      other: 50,
+      teamIds: [],
+    });
+  });
+});
+
+/** The first value under `key`, at any depth. */
+function findKey(node: unknown, key: string): unknown {
+  if (node === null || typeof node !== "object") return undefined;
+  if (!Array.isArray(node) && key in (node as Record<string, unknown>)) return (node as Record<string, unknown>)[key];
+  for (const v of Object.values(node as Record<string, unknown>)) {
+    const hit = findKey(v, key);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}

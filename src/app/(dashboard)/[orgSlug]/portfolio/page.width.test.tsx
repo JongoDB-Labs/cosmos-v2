@@ -1,4 +1,4 @@
-// Program Management loads in a skeleton, then the page replaces it. The two
+// Portfolio (was Program Management) loads in a skeleton, then the page replaces it. The two
 // must sit in the same box or the page jumps when it arrives. The box depends
 // on the instance: a framed outside dashboard (PROGRAM_MANAGEMENT_EMBED_URL)
 // spans the window, and the built-in page uses the default column. With one
@@ -72,6 +72,23 @@ vi.mock("./embedded-dashboard", () => ({
   EmbeddedDashboard: () => <div data-testid="embedded-dashboard" />,
 }));
 vi.mock("./project-picker", () => ({ ProjectPicker: () => null }));
+vi.mock("@/lib/pm/portfolio.server", () => ({
+  portfolioScope: async () => ({
+    nameable: [{ id: "p1", key: "ONE", name: "One" }],
+    nameableIds: new Set(["p1"]),
+    sprintReadable: new Set(["p1"]),
+    selected: null,
+    scopeIds: ["p1"],
+  }),
+  loadPortfolioPeople: async () => ({ people: [], teams: [] }),
+  loadProjectCards: async () => [],
+}));
+vi.mock("@/components/portfolio/project-cards", () => ({
+  ProjectCards: () => <div data-testid="project-cards" />,
+}));
+vi.mock("@/components/portfolio/people-view", () => ({
+  PeopleView: () => <div data-testid="people-view" />,
+}));
 vi.mock("@/components/program-calendar/program-calendar", () => ({
   ProgramCalendar: () => <div data-testid="program-calendar" />,
 }));
@@ -79,12 +96,14 @@ vi.mock("@/components/ui/no-page-access", () => ({
   NoPageAccess: () => <div data-testid="no-page-access" />,
 }));
 
-import ProgramManagementPage from "./page";
+import PortfolioPage from "./page";
 
 const DASHBOARD = "https://dashboard.example.com/";
 const PROGRAM_ONLY = Permission.ANALYTICS_READ | Permission.PROJECT_READ;
 const params = Promise.resolve({ orgSlug: "acme" });
-const searchParams = Promise.resolve({});
+// Overview, named: a bare /portfolio opens Projects (USMCPO-60), which has
+// its own cases below.
+const searchParams = Promise.resolve({ view: "overview" });
 
 type Boundary = ReactElement<{ fallback: ReactElement | null; children: ReactElement<object> }>;
 
@@ -93,7 +112,7 @@ type Boundary = ReactElement<{ fallback: ReactElement | null; children: ReactEle
  *  boundary holding the skeleton and the content. If the shape changes, say so
  *  here rather than failing obscurely below. */
 async function skeletonBoundary(sp: Promise<object> = searchParams): Promise<Boundary> {
-  const outer = ProgramManagementPage({ params, searchParams: sp }) as Boundary;
+  const outer = PortfolioPage({ params, searchParams: sp }) as Boundary;
   expect(outer.type).toBe(Suspense);
   const child = outer.props.children;
   const inner = await (child.type as (props: object) => Promise<Boundary>)(child.props);
@@ -135,13 +154,13 @@ afterEach(() => {
   delete process.env.PROGRAM_MANAGEMENT_EMBED_URL;
 });
 
-describe("Program Management loads in the box it arrives in", () => {
+describe("Portfolio loads in the box it arrives in", () => {
   it("with a framed dashboard: full width, skeleton and page alike", async () => {
     process.env.PROGRAM_MANAGEMENT_EMBED_URL = DASHBOARD;
     const { skeleton, page } = await boxes();
 
     // Positive controls: this box is the page, and the frame is in it.
-    expect(within(page).getByRole("heading", { level: 1, name: "Program Management" })).toBeTruthy();
+    expect(within(page).getByRole("heading", { level: 1, name: "Portfolio" })).toBeTruthy();
     expect(within(page).getByTestId("embedded-dashboard")).toBeTruthy();
 
     expect(page.classList.contains("max-w-full")).toBe(true);
@@ -151,7 +170,7 @@ describe("Program Management loads in the box it arrives in", () => {
   it("with the built-in page: the default column, skeleton and page alike", async () => {
     const { skeleton, page } = await boxes();
 
-    expect(within(page).getByRole("heading", { level: 1, name: "Program Management" })).toBeTruthy();
+    expect(within(page).getByRole("heading", { level: 1, name: "Portfolio" })).toBeTruthy();
     expect(within(page).getByTestId("pm-dashboard")).toBeTruthy();
 
     expect(page.classList.contains("max-w-7xl")).toBe(true);
@@ -204,6 +223,39 @@ describe("Program Management loads in the box it arrives in", () => {
         '[data-slot="skeleton"]',
       ).length,
     );
+  });
+
+  // Projects and People are built in on both kinds of instance, and keep the
+  // instance's width too.
+  for (const view of ["projects", "people"] as const) {
+    const sp = Promise.resolve({ view });
+    const testId = view === "projects" ? "project-cards" : "people-view";
+
+    it(`${view}, on a built-in instance: the default column, skeleton and page alike`, async () => {
+      const { skeleton, page } = await boxes(sp);
+      expect(within(page).getByRole("heading", { level: 1, name: "Portfolio" })).toBeTruthy();
+      expect(within(page).getByTestId(testId)).toBeTruthy();
+      expect(page.classList.contains("max-w-7xl")).toBe(true);
+      expect(classesOf(skeleton)).toEqual(classesOf(page));
+    });
+
+    it(`${view}, on an instance with a framed dashboard: full width, skeleton and page alike`, async () => {
+      process.env.PROGRAM_MANAGEMENT_EMBED_URL = DASHBOARD;
+      const { skeleton, page } = await boxes(sp);
+      expect(within(page).getByTestId(testId)).toBeTruthy();
+      expect(within(page).queryByTestId("embedded-dashboard")).toBeNull();
+      expect(page.classList.contains("max-w-full")).toBe(true);
+      expect(classesOf(skeleton)).toEqual(classesOf(page));
+    });
+  }
+
+  it("a bare /portfolio loads Projects, in a Projects skeleton", async () => {
+    const { skeleton, page } = await boxes(Promise.resolve({}));
+    expect(within(page).getByTestId("project-cards")).toBeTruthy();
+    // The Projects skeleton is a grid of card blocks; People's is a list of rows.
+    expect(skeleton.querySelectorAll('[data-slot="skeleton"].h-48')).toHaveLength(6);
+    expect(skeleton.querySelectorAll('[data-slot="skeleton"].h-12')).toHaveLength(0);
+    expect(classesOf(skeleton)).toEqual(classesOf(page));
   });
 
   it("a viewer without access gets the notice in the skeleton's box", async () => {

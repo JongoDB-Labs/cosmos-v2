@@ -24,6 +24,7 @@ const SAFE_CALLS = new Map([
   ["ssoReturnTo", "encodes the slug, and checks the rest with safeReturnTo"],
   ["oidc.buildAuthorizationUrl", "the identity provider's address; ours is only a query parameter in it"],
   ["slotBoard", "finds a board; the param only selects it"],
+  ["portfolioHref", "encodes the slug, and builds the query with URLSearchParams (portfolio/program-views.tsx)"],
 ]);
 /** What the database returns is not what the address held. */
 const isDatabaseCall = (callee: string) => /^(prisma|tx|db)\./.test(callee);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The overlays on Program Management's calendar: each one switched on and off
+// The overlays on Portfolio's calendar: each one switched on and off
 // on its own, remembered per viewer, operable from the keyboard, and never
 // silent when it fails. And the project tab, which passes no overlays, must
 // render the calendar it always did.
@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/acme/program-management",
+  usePathname: () => "/acme/portfolio",
   useParams: () => ({ orgSlug: "acme" }),
   useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }),
 }));

@@ -75,12 +75,12 @@ export const FEATURE_OPTIONS = [
   { key: "roadmap", label: "Roadmap", description: "Navigable program roadmap (phases, LOEs, risks, decisions) that work items link to as source-of-truth." },
   { key: "files", label: "Files", description: "Upload & navigate project documents (docx/pdf/pptx/xlsx); convert them to items." },
   // ── RETIRED: the PM Dashboard suite ───────────────────────────────────
-  // Superseded by the org-level Program Management page (/program-management),
+  // Superseded by the org-level Portfolio page (/portfolio),
   // which answers the same questions across the portfolio with a project
   // picker instead of one tab per project. These stay honoured for projects
   // that already have them -- see `retired` above for why they are not simply
   // deleted -- and are offered to nobody new.
-  { key: "pm-dashboard", label: "PM Dashboard", retired: true, description: "Retired — superseded by the Program Management page. Projects that already use it keep it." },
+  { key: "pm-dashboard", label: "PM Dashboard", retired: true, description: "Retired — superseded by the Portfolio page. Projects that already use it keep it." },
   { key: "risk-register", label: "PM · Risk Register", retired: true, description: "Risk register sub-tab (likelihood × impact, mitigation, owner)." },
   { key: "change-log", label: "PM · Change Log", retired: true, description: "Change-request register sub-tab (cost/schedule impact, approvals)." },
   { key: "blocked-items", label: "PM · Blocked Items", retired: true, description: "Blocker register sub-tab (what unblocks, owner, escalation)." },
@@ -117,7 +117,7 @@ export const PICKABLE_FEATURE_OPTIONS: readonly FeatureOption[] =
  * one only to a project that held it when the screen loaded, so it can be
  * switched off and back on after a misclick, or that runs the PM Dashboard:
  * every retired key is part of that suite, and a project still on it keeps the
- * whole suite until the Program Management page replaces it.
+ * whole suite until the Portfolio page replaces it.
  */
 export function isOfferedTo(key: string, heldAtLoad: readonly string[]): boolean {
   return !isRetiredFeature(key) || heldAtLoad.includes(key) || heldAtLoad.includes("pm-dashboard");

@@ -280,11 +280,12 @@ export const SIDEBAR_NAV: NavEntry[] = [
     anyOf: [Permission.ANALYTICS_READ],
   },
   {
-    // Program Management: schedule, risk and delivery across the portfolio,
-    // scoped by a project picker on the page rather than by a URL segment.
+    // Portfolio (was Program Management, USMCPO-60): projects, people's
+    // allocation, and schedule, risk and delivery across the org, scoped by a
+    // project picker on the page rather than by a URL segment.
     //
     // This replaces the org-wide PM Dashboard roll-up that lived at
-    // /pm-dashboard, and is where the per-project PM Dashboard tab is headed
+    // /pm-dashboard (and the page's old address /program-management), and is where the per-project PM Dashboard tab is headed
     // -- that tab is no longer offered on new projects (see
     // lib/project-features.ts) but still renders for projects that already
     // have it, so nothing disappears mid-migration.
@@ -301,8 +302,8 @@ export const SIDEBAR_NAV: NavEntry[] = [
     type: "leaf",
     id: "pm-dashboard",
     icon: Gauge,
-    label: "Program Management",
-    href: "/program-management",
+    label: "Portfolio",
+    href: "/portfolio",
     anyOf: [Permission.ANALYTICS_READ],
   },
   {

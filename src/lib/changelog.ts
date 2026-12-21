@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.590.0",
+    date: "2026-12-21",
+    title: "Program Management is now Portfolio",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Program Management is now called Portfolio. Old links still work. A link with no view now opens the new Projects view; Overview and Calendar are one click away and work as before.",
+      },
+      {
+        kind: "feature",
+        text: "Portfolio: a new Projects view shows one card per project you can see, with its PI, the current sprint (day, items done, on track or behind), item counts, and how many people are on it and how many are over 100%.",
+      },
+      {
+        kind: "feature",
+        text: "Portfolio: a new People view shows each person's allocation as a bar split by project. Over 100% shows in red. Filter by project, team, name, or only people over 100%. Projects you can't see are added up as Other.",
+      },
+    ],
+  },
+  {
     version: "2.589.0",
     date: "2026-12-21",
     title: "Sign in with Microsoft for partner companies",

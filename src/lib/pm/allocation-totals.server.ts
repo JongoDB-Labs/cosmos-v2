@@ -33,15 +33,38 @@ export async function loadAllocationTotals(
   orgMemberIds: string[],
   opts: { totalOnly?: boolean } = {},
 ): Promise<Map<string, AllocationTotal>> {
-  const out = new Map<string, AllocationTotal>();
   const ids = [...new Set(orgMemberIds)];
-  if (ids.length === 0) return out;
+  if (ids.length === 0) return new Map();
 
-  const [valid, memberships] = await prisma.$transaction(
+  const { valid, membershipRows } = await readAllocations(ctx, ids, [projectId]);
+
+  // Which other projects may be named. Total-only callers name nothing, so they
+  // skip the per-project checks entirely. THIS project is always named: the
+  // route already checked the caller reads it.
+  const nameable = new Set<string>([projectId]);
+  if (!opts.totalOnly) {
+    const others = [...new Set(membershipRows.map((m) => m.projectId))].filter((id) => id !== projectId);
+    for (const id of await nameableProjectIds(ctx, others)) nameable.add(id);
+  }
+
+  return sumAllocations(valid, membershipRows, nameable, { thisProjectId: projectId, totalOnly: opts.totalOnly });
+}
+
+/** One membership row as `readAllocations` returns it. */
+export type AllocationMembershipRow = Awaited<ReturnType<typeof readAllocations>>["membershipRows"][number];
+
+/**
+ * The two allocation reads, in one REPEATABLE READ snapshot: the people still
+ * in the org, and their memberships in the org's non-archived projects. Team
+ * rows are read only for teams of `teamProjectIds`.
+ */
+export async function readAllocations(ctx: AuthContext, orgMemberIds: string[], teamProjectIds: string[]) {
+  const ids = [...new Set(orgMemberIds)];
+  const [valid, membershipRows] = await prisma.$transaction(
     [
       prisma.orgMember.findMany({
         where: { id: { in: ids }, orgId: ctx.orgId, removedAt: null },
-        select: { id: true },
+        select: { id: true, userId: true, user: { select: { displayName: true } } },
       }),
       prisma.projectMember.findMany({
         where: {
@@ -56,15 +79,60 @@ export async function loadAllocationTotals(
           allocationPercent: true,
           project: { select: { name: true, key: true } },
           teamMembers: {
-            where: { team: { projectId } },
-            select: { allocationPercent: true, team: { select: { id: true, name: true } } },
+            where: { team: { projectId: { in: teamProjectIds } } },
+            select: {
+              allocationPercent: true,
+              team: { select: { id: true, name: true, projectId: true } },
+            },
           },
         },
       }),
     ],
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
+  return { valid, membershipRows };
+}
 
+/**
+ * Of `projectIds`, the ones this caller may see by name: visible to them AND
+ * passing the policy-aware PROJECT_READ and ANALYTICS_READ checks, the same
+ * checks the project's own detail API and staffing screen make.
+ */
+export async function nameableProjectIds(ctx: AuthContext, projectIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const ids = [...new Set(projectIds)];
+  if (ids.length === 0) return out;
+  const visible = await getVisibleProjectIds(ctx, ids);
+  const ok = await Promise.all(
+    ids.map(
+      async (id) =>
+        visible.has(id) &&
+        (await canReadInProject(ctx, id, "PROJECT_READ")) &&
+        (await canReadInProject(ctx, id, "ANALYTICS_READ")),
+    ),
+  );
+  ids.forEach((id, i) => {
+    if (ok[i]) out.add(id);
+  });
+  return out;
+}
+
+/**
+ * Sum the rows into one total per person. Pure. Projects in `nameable` are
+ * listed by name; the rest go into "Other", which counts toward `anySet` only
+ * above 0, so a hidden project with an empty or 0% row reveals nothing.
+ *
+ * `thisProjectId`: the project the staffing screen asks from. It is always
+ * named, its membership row id is kept, and its teams are listed.
+ */
+export function sumAllocations(
+  valid: { id: string }[],
+  membershipRows: AllocationMembershipRow[],
+  nameable: ReadonlySet<string>,
+  opts: { thisProjectId?: string | null; totalOnly?: boolean } = {},
+): Map<string, AllocationTotal> {
+  const out = new Map<string, AllocationTotal>();
+  const projectId = opts.thisProjectId ?? null;
   for (const m of valid) {
     out.set(m.id, {
       orgMemberId: m.id,
@@ -78,25 +146,11 @@ export async function loadAllocationTotals(
     });
   }
 
-  // Which other projects may be named. Total-only callers name nothing, so they
-  // skip the per-project checks entirely.
-  const nameable = new Set<string>([projectId]);
-  if (!opts.totalOnly) {
-    const others = [...new Set(memberships.map((m) => m.projectId))].filter((id) => id !== projectId);
-    const visible = await getVisibleProjectIds(ctx, others);
-    for (const id of others) {
-      if (!visible.has(id)) continue;
-      if (!(await canReadInProject(ctx, id, "PROJECT_READ"))) continue;
-      if (!(await canReadInProject(ctx, id, "ANALYTICS_READ"))) continue;
-      nameable.add(id);
-    }
-  }
-
-  for (const m of memberships) {
+  for (const m of membershipRows) {
     const t = out.get(m.orgMemberId);
     if (!t) continue; // not a current member of this org
     const pct = m.allocationPercent;
-    const isThis = m.projectId === projectId;
+    const isThis = projectId !== null && m.projectId === projectId;
     if (isThis) t.projectMemberId = m.id;
     t.total += pct ?? 0;
 
@@ -124,11 +178,15 @@ export async function loadAllocationTotals(
     }
 
     if (isThis) {
-      const teams: AllocationTeam[] = m.teamMembers.map((tm) => ({
-        teamId: tm.team.id,
-        name: tm.team.name,
-        percent: tm.allocationPercent,
-      }));
+      // Only this project's own teams, so a hand-made team row that crosses
+      // projects can neither leak a team name nor inflate the split.
+      const teams: AllocationTeam[] = m.teamMembers
+        .filter((tm) => tm.team.projectId === m.projectId)
+        .map((tm) => ({
+          teamId: tm.team.id,
+          name: tm.team.name,
+          percent: tm.allocationPercent,
+        }));
       teams.sort((a, b) => a.name.localeCompare(b.name));
       t.teams = teams;
       t.teamSum = teams.reduce((s, x) => s + (x.percent ?? 0), 0);

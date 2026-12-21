@@ -72,7 +72,7 @@ const PAGES: Array<{ name: string; path: string; redirects?: true }> = [
   { name: "assistant (redirects to overview)", path: "/assistant", redirects: true },
   // Scheduled assistant checks (duplicates, stale items).
   { name: "assistant/routines", path: "/assistant/routines" },
-  { name: "program-management", path: "/program-management" },
+  { name: "portfolio", path: "/portfolio" },
   // Settings.
   // /settings is now a redirect to the viewer's first accessible page (profile
   // for the e2e admin). Kept as a surface to guard that the redirect lands on

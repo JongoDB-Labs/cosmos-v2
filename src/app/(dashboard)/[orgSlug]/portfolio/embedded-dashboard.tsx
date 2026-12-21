@@ -200,7 +200,7 @@ export function EmbeddedDashboard({ src, signInSrc = src }: { src: string; signI
         <iframe
           key={generation}
           src={src}
-          title="Program management dashboard"
+          title="Portfolio overview dashboard"
           className={cn(frameClass, "bg-[var(--surface)]")}
           // Everything the dashboard needs to work as a page, and nothing that
           // lets it act on Cosmos: no top navigation, so it cannot send the
