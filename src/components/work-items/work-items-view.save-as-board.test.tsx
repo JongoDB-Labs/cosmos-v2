@@ -31,8 +31,9 @@ if (!window.matchMedia) {
 }
 
 let params = new URLSearchParams();
+const routerReplace = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: routerReplace, refresh: vi.fn() }),
   useSearchParams: () => params,
   usePathname: () => "/acme/work-items",
 }));
@@ -69,6 +70,11 @@ import { jsonFetch } from "@/lib/query/json-fetcher";
 import { FIELDS } from "@/lib/query/fields";
 import { FUNCTIONS } from "@/lib/query/functions";
 import { Permission } from "@/lib/rbac/permissions";
+import { noteNavigationStart } from "@/lib/nav/pending-navigation";
+
+/** Forget any navigation a test started: one to the current page never counts as leaving. */
+const resetNavigation = () => noteNavigationStart(window.location.href);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const SCHEMA = { version: 1, fields: FIELDS.map((f) => ({ ...f, sortable: !!f.sortable, groupable: !!f.groupable })), customFields: [], functions: FUNCTIONS };
 const FACETS = {
@@ -103,6 +109,7 @@ const boardButton = () => screen.queryByRole("button", { name: /Save as board/i 
 
 beforeEach(() => {
   params = new URLSearchParams();
+  resetNavigation();
   seen.props = null;
   can.mockImplementation(() => true);
   serve();
@@ -110,6 +117,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  resetNavigation();
 });
 
 describe("Issues — Save as board placement", () => {
@@ -373,6 +381,26 @@ describe("Issues — the ?saveBoard=1 deep link", () => {
     renderView();
     await screen.findByRole("button", { name: "Save filter" });
     expect(screen.queryByTestId("board-dialog")).toBeNull();
+  });
+
+  // USMCPO-85: while a click to another page waits for the server, the strip's
+  // router.replace would throw that click away. So the link waits.
+  it("waits while a move to another page is pending: no dialog, no address write", async () => {
+    params = new URLSearchParams("filter=f1&saveBoard=1");
+    serveWithFilter();
+    noteNavigationStart("/acme/inbox");
+    renderView();
+    await screen.findByRole("button", { name: "Save filter" });
+    await waitFor(() =>
+      expect(vi.mocked(jsonFetch).mock.calls.some((c) => String(c[0]).endsWith("/saved-views/f1"))).toBe(true),
+    );
+    await sleep(700);
+    expect(screen.queryByTestId("board-dialog")).toBeNull();
+    expect(routerReplace).not.toHaveBeenCalled();
+
+    resetNavigation(); // the move is cancelled
+    expect(await screen.findByTestId("board-dialog")).toBeTruthy();
+    expect(routerReplace).toHaveBeenCalled();
   });
 
   it("control: no board-create permission → the deep link opens nothing", async () => {
