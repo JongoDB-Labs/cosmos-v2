@@ -62,11 +62,11 @@ import { isProgramIncrement } from "@/lib/intervals/pi-lifecycle";
 import {
   activeBurndown,
   categoryMapOf,
-  dashboardMetrics,
   deriveBoardWidgetData,
   groupSlipped,
   inSprint,
   memberNamesOf,
+  metricsOf,
   OVERVIEW_LIST_LABEL,
   overviewRows,
   prioritySeries,
@@ -433,8 +433,6 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   ]);
   useRefreshFailedNotice(load.refreshFailed, load.noticeKey);
 
-  // One instant for the whole pass, so a due-date filter cannot classify two
-  // items differently because the clock ticked between them.
   // With the query language on, the bar and the board's scope are one CQL query (boards/shared/use-board-query).
   const boardQuery = useBoardQuery({
     orgId,
@@ -479,6 +477,8 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // Every filter except the team step (1c builds its Combined/By team views on
   // this list).
   const preTeamItems = useMemo(() => {
+    // One instant for the whole pass, so a due-date filter cannot classify two
+    // items differently because the clock ticked between them.
     const now = new Date();
     return items.filter((i) =>
       boardQuery.enabled
@@ -538,17 +538,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
 
   const memberMap = useMemo(() => memberNamesOf(members), [members]);
 
-  const metrics = useMemo(
-    () => dashboardMetrics(sprintItems, columnCategoryMap, slippageLookup, new Date()),
-    [sprintItems, columnCategoryMap, slippageLookup],
-  );
-
   // The rows behind the four Overview cards; each card's list shows its rows,
   // so a count and its list cannot disagree (the rule By team's panels use).
   const overview = useMemo(
     () => overviewRows(sprintItems, columnCategoryMap, slippageLookup, new Date()),
     [sprintItems, columnCategoryMap, slippageLookup],
   );
+  const metrics = useMemo(() => metricsOf(overview), [overview]);
   const slipped = overview.overdue;
 
   const statusData = useMemo(
@@ -706,7 +702,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             now,
           })
         : [];
-    return { now, panels };
+    return { now, panels, max: sharedMax(panels) };
   }, [split, columnCategoryMap, slippageLookup, scope, memberMap]);
   const panels = pass.panels;
   const byTeam = splitWanted && split !== null && !split.unknownTeam;
@@ -1134,7 +1130,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         <div className="p-3 md:p-4">
           <TeamPanels
             panels={panels}
-            max={sharedMax(panels)}
+            max={pass.max}
             onDrill={onDrill}
             active={scope.burndown}
             categories={columnCategoryMap}

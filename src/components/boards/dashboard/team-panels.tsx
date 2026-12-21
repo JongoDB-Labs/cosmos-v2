@@ -6,7 +6,8 @@
  * burn-down, on one shared scale.
  *
  * Cost control, because a project can have many teams:
- * - the data per panel is computed once per pass in `team-split.ts`;
+ * - the data per panel is built in `team-split.ts`, each panel's Overview rows
+ *   once, and the shared scale in the same step;
  * - each panel is memoised and compares its inputs by value;
  * - the two charts of a panel mount only near the screen (`MountWhenVisible`),
  *   and a mounted panel builds its burn-down series only when its sprint items

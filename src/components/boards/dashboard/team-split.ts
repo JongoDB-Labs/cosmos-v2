@@ -18,7 +18,7 @@
 import type { Interval, WorkItem } from "@/types/models";
 import type { TeamLike } from "@/lib/teams/item-teams";
 import type { WidgetMetricKey } from "@/lib/boards/widget-data";
-import { dashboardMetrics, overviewRows, type OverviewRows, type SlippageStatus } from "./dashboard-derive";
+import { metricsOf, overviewRows, type OverviewRows, type SlippageStatus } from "./dashboard-derive";
 import { workloadBuckets } from "./workload";
 
 const NO_TEAM_KEY = "none";
@@ -105,7 +105,7 @@ export interface TeamPanelData extends TeamBucket {
 export interface TeamPanelsInput {
   categories: Map<string, string>;
   lookup: ReadonlyMap<string, SlippageStatus>;
-  /** The burn-down interval, picked once per pass (`defaultCeremonyInterval`). */
+  /** The tab's burn-down interval (`scope.burndown`). */
   active: Interval | null;
   memberMap: Map<string, string>;
   now: Date;
@@ -115,10 +115,11 @@ export function teamPanels(buckets: TeamBucket[], input: TeamPanelsInput): TeamP
   const { categories, lookup, active, memberMap, now } = input;
   return buckets.map((b) => {
     const sprintItems = active ? b.items.filter((i) => i.intervalId === active.id) : [];
+    const rows = overviewRows(b.items, categories, lookup, now);
     return {
       ...b,
-      rows: overviewRows(b.items, categories, lookup, now),
-      metrics: dashboardMetrics(b.items, categories, lookup, now),
+      rows,
+      metrics: metricsOf(rows),
       sprintItems,
       sprintSig: sprintItems
         .map((i) => `${i.id}:${categories.get(i.columnKey) ?? ""}:${i.completedAt ?? ""}`)

@@ -256,7 +256,11 @@ export function dashboardMetrics(
   lookup: ReadonlyMap<string, SlippageStatus>,
   now: Date,
 ): Record<WidgetMetricKey, number> {
-  const rows = overviewRows(items, categories, lookup, now);
+  return metricsOf(overviewRows(items, categories, lookup, now));
+}
+
+/** The four headline counts of rows already built: each count is its list's length. */
+export function metricsOf(rows: OverviewRows): Record<WidgetMetricKey, number> {
   return {
     total: rows.all.length,
     completed: rows.completed.length,
