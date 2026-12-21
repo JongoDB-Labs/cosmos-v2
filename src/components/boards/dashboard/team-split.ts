@@ -3,7 +3,7 @@
  * "No team", and each bucket's panel numbers.
  *
  * Pure, client-safe. Every number comes from the functions Combined uses
- * (`overviewRows`, `dashboardMetrics`, `workloadBuckets`), and an item lands in
+ * (`overviewRows`, `metricsOf`, `workloadBuckets`), and an item lands in
  * team T's bucket exactly when `itemMatchesTeam(item, T.id)` is true — the rule
  * Combined's team step uses — so T's panel equals Combined with T picked.
  *
@@ -18,11 +18,11 @@
 import type { Interval, WorkItem } from "@/types/models";
 import type { TeamLike } from "@/lib/teams/item-teams";
 import type { WidgetMetricKey } from "@/lib/boards/widget-data";
-import { dashboardMetrics, overviewRows, type OverviewRows, type SlippageStatus } from "./dashboard-derive";
+import { metricsOf, overviewRows, type OverviewRows, type SlippageStatus } from "./dashboard-derive";
 import { workloadBuckets } from "./workload";
 
-export const NO_TEAM_KEY = "none";
-export const NO_TEAM_NAME = "No team";
+const NO_TEAM_KEY = "none";
+const NO_TEAM_NAME = "No team";
 
 export interface TeamBucket {
   /** "none" = No team, else "team:<id>". */
@@ -35,7 +35,6 @@ export interface TeamSplit {
   buckets: TeamBucket[];
   /** True when an item names a team that is not in the list (By team is then not shown). */
   unknownTeam: boolean;
-  unknownIds: string[];
 }
 
 /**
@@ -66,14 +65,14 @@ export function splitByTeam(
   const buckets: TeamBucket[] = teams.map((t, i) => ({ key: `team:${t.id}`, name: names[i], items: [] }));
   const byId = new Map(teams.map((t, i) => [t.id, buckets[i]]));
   const none: TeamBucket = { key: NO_TEAM_KEY, name: NO_TEAM_NAME, items: [] };
-  const unknown = new Set<string>();
+  let unknownTeam = false;
 
   for (const item of items) {
     if (item.teamId) {
       const own = byId.get(item.teamId);
       if (own) own.items.push(item);
       else {
-        unknown.add(item.teamId);
+        unknownTeam = true;
         none.items.push(item);
       }
       continue;
@@ -90,7 +89,7 @@ export function splitByTeam(
     if (!placed) none.items.push(item);
   }
 
-  return { buckets: [...buckets, none], unknownTeam: unknown.size > 0, unknownIds: [...unknown] };
+  return { buckets: [...buckets, none], unknownTeam };
 }
 
 export interface TeamPanelData extends TeamBucket {
@@ -106,7 +105,7 @@ export interface TeamPanelData extends TeamBucket {
 export interface TeamPanelsInput {
   categories: Map<string, string>;
   lookup: ReadonlyMap<string, SlippageStatus>;
-  /** The burn-down interval, picked once per pass (`defaultCeremonyInterval`). */
+  /** The tab's burn-down interval (`scope.burndown`). */
   active: Interval | null;
   memberMap: Map<string, string>;
   now: Date;
@@ -116,10 +115,11 @@ export function teamPanels(buckets: TeamBucket[], input: TeamPanelsInput): TeamP
   const { categories, lookup, active, memberMap, now } = input;
   return buckets.map((b) => {
     const sprintItems = active ? b.items.filter((i) => i.intervalId === active.id) : [];
+    const rows = overviewRows(b.items, categories, lookup, now);
     return {
       ...b,
-      rows: overviewRows(b.items, categories, lookup, now),
-      metrics: dashboardMetrics(b.items, categories, lookup, now),
+      rows,
+      metrics: metricsOf(rows),
       sprintItems,
       sprintSig: sprintItems
         .map((i) => `${i.id}:${categories.get(i.columnKey) ?? ""}:${i.completedAt ?? ""}`)

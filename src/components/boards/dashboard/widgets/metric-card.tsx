@@ -41,7 +41,10 @@ export function MetricCard({ label, value, trend, trendValue, color, onClick, na
       </span>
       <div className="flex items-end gap-2">
         {/* Addressable so a test can assert THIS metric moved, rather than
-            matching a bare number that also appears in three other cards. */}
+            matching a bare number that also appears in three other cards.
+            Unique within one card group. The page repeats it (mobile and
+            desktop copies, each By team panel), so scope the query to a
+            container first. */}
         <span
           data-testid={`metric-${label.toLowerCase().replace(/\s+/g, "-")}`}
           className={cn("text-2xl font-bold", color)}

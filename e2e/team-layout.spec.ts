@@ -571,13 +571,18 @@ test("switch off: Bob's old strip, hidden tab and landing page are back exactly"
  * Its own project, seeded like 1b's (teams A, B, C; Bob and Carol plain
  * members on A and B; Alice on A), with Team layout switched on through the
  * API, a shared DASHBOARD board and an ACTIVE sprint (created, then started
- * through the API) holding an A item, a B item, a no-team item assigned to
- * Alice, and a no-team item assigned to Bob (on A and B, so it counts in both). The viewer is Bob, at desktop width.
+ * through the API) holding an A item assigned to Alice, a B item (done), a
+ * no-team item assigned to Alice, and a no-team item assigned to Bob (on A and
+ * B, so it counts in both). Nothing has a due date. So Alpha has 3 items
+ * (workload peak 2: Alice; burn-down scope 3), Bravo 2 (1 done; peak 1, scope
+ * 2), Charlie and No team none. The viewer is Bob, at desktop width.
  */
 test.describe("1c: Dashboard By team", () => {
   const KEY_1C = `TD${STAMP}`;
   const BASE_1C = `/${ORG}/projects/${KEY_1C}`;
   let dashSlug = "";
+  /** The project's v1 API path, for tests that add to the seed. */
+  let P = "";
 
   async function seedDashboardProject() {
     const orgs = await api<{ id: string; slug: string }[]>(alice, "GET", "/api/v1/orgs");
@@ -586,7 +591,7 @@ test.describe("1c: Dashboard By team", () => {
       name: `Team dashboard ${STAMP}`,
       key: KEY_1C,
     });
-    const P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
+    P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
     const members = await api<{ id: string; user: { id: string; email: string } }[]>(alice, "GET", `/api/v1/orgs/${orgId}/members`);
     const om = (email: string) => members.find((m) => m.user.email === email)!;
     for (const email of ["bob@test.local", "carol@test.local"]) {
@@ -626,7 +631,7 @@ test.describe("1c: Dashboard By team", () => {
     const started = await api<{ status: string }>(alice, "PUT", `${P}/intervals/${sprint.id}`, { status: "ACTIVE" });
     if (started.status !== "ACTIVE") throw new Error(`sprint did not start: ${started.status}`);
     const items: [string, Record<string, unknown>][] = [
-      [`TD ${STAMP} Alpha item`, { teamId: team.A }],
+      [`TD ${STAMP} Alpha item`, { teamId: team.A, assigneeId: om("alice@test.local").user.id }],
       [`TD ${STAMP} Bravo item`, { teamId: team.B, columnKey: "done" }],
       [`TD ${STAMP} Alice item`, { assigneeId: om("alice@test.local").user.id }],
       [`TD ${STAMP} Bob item`, { assigneeId: om("bob@test.local").user.id }],
@@ -645,20 +650,27 @@ test.describe("1c: Dashboard By team", () => {
   });
 
   const grid = (page: Page) => page.locator(".react-grid-layout").first();
-  /** Waits until the grid's width stops changing (FitWidth measures after paint). */
-  async function gridSettled(page: Page) {
-    let last = -1;
+  type Boxes = Record<string, { x: number; y: number; w: number; h: number }>;
+  /**
+   * The cell boxes once two spaced reads agree. Not just the grid's width
+   * (FitWidth measures after paint): rows and cells can still move after it.
+   */
+  async function boxesSettled(page: Page): Promise<Boxes> {
+    let last = "";
+    let boxes: Boxes = {};
     await expect(async () => {
-      const w = (await grid(page).boundingBox())?.width ?? 0;
-      const same = w > 0 && w === last;
-      last = w;
+      boxes = await cellBoxes(page);
+      const now = JSON.stringify(boxes);
+      const same = Object.keys(boxes).length > 0 && now === last;
+      last = now;
       expect(same).toBe(true);
     }).toPass({ timeout: 30_000, intervals: [250, 250, 500] });
+    return boxes;
   }
   /** Each grid cell's box relative to the grid, by its title. */
-  async function cellBoxes(page: Page): Promise<Record<string, { x: number; y: number; w: number; h: number }>> {
+  async function cellBoxes(page: Page): Promise<Boxes> {
     const g = (await grid(page).boundingBox())!;
-    const out: Record<string, { x: number; y: number; w: number; h: number }> = {};
+    const out: Boxes = {};
     for (const cell of await grid(page).locator(".react-grid-item").all()) {
       const title = (await cell.locator("h3").first().textContent())?.trim() ?? "";
       const b = (await cell.boundingBox())!;
@@ -676,8 +688,7 @@ test.describe("1c: Dashboard By team", () => {
     await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
     const group = bob.getByRole("group", { name: "Team view" });
     await expect(group).toBeVisible({ timeout: 30_000 });
-    await gridSettled(bob);
-    const before = await cellBoxes(bob);
+    const before = await boxesSettled(bob);
     expect(Object.keys(before).sort()).toEqual([...COMBINED_CELLS].sort());
 
     await group.getByRole("button", { name: "By team" }).click();
@@ -690,8 +701,41 @@ test.describe("1c: Dashboard By team", () => {
     await alpha.scrollIntoViewIfNeeded();
     await expect(alpha.locator(".recharts-surface")).toHaveCount(2, { timeout: 30_000 });
 
-    await gridSettled(bob);
-    const byTeam = await cellBoxes(bob);
+    // Each panel's four counts (seed comment above).
+    const COUNTS: Record<string, string[]> = {
+      Alpha: ["3", "0", "0", "0"],
+      Bravo: ["2", "1", "0", "0"],
+      Charlie: ["0", "0", "0", "0"],
+      "No team": ["0", "0", "0", "0"],
+    };
+    for (const [name, want] of Object.entries(COUNTS)) {
+      const r = bob.getByRole("region", { name, exact: true });
+      const got = ["total-items", "completed", "in-progress", "schedule-slippage"].map((k) =>
+        r.getByTestId(`metric-${k}`).textContent(),
+      );
+      expect(await Promise.all(got), name).toEqual(want);
+    }
+
+    // One scale per chart kind, as a person sees it: the top tick of Alpha's
+    // and Bravo's workload (X) and burn-down (Y) axes. Shared maxima are 2 and
+    // 3; with no fixed domain recharts would put 4 on top for either panel.
+    const topTick = async (r: Locator, chartIndex: number, axis: "x" | "y") => {
+      const ticks = r
+        .locator(".recharts-wrapper")
+        .nth(chartIndex)
+        .locator(`.recharts-${axis}Axis-tick-labels .recharts-cartesian-axis-tick-value`);
+      await expect(ticks.first()).toBeVisible({ timeout: 30_000 });
+      return (await ticks.allTextContents()).at(-1);
+    };
+    for (const name of ["Alpha", "Bravo"]) {
+      const r = bob.getByRole("region", { name, exact: true });
+      await r.scrollIntoViewIfNeeded();
+      await expect(r.locator(".recharts-surface")).toHaveCount(2, { timeout: 30_000 });
+      expect(await topTick(r, 0, "x"), `${name} workload`).toBe("2");
+      expect(await topTick(r, 1, "y"), `${name} burn-down`).toBe("3");
+    }
+
+    const byTeam = await boxesSettled(bob);
     expect(Object.keys(byTeam).sort()).toEqual(
       ["Status Distribution", "Priority Distribution", "Work Type Mix", "Recent Activity", "Blocked Work"].sort(),
     );
@@ -712,8 +756,7 @@ test.describe("1c: Dashboard By team", () => {
 
     await group.getByRole("button", { name: "Combined" }).click();
     await expect(group.getByRole("button", { name: "Combined" })).toHaveAttribute("aria-pressed", "true");
-    await gridSettled(bob);
-    const after = await cellBoxes(bob);
+    const after = await boxesSettled(bob);
     expect(after).toEqual(before);
   });
 
@@ -729,6 +772,8 @@ test.describe("1c: Dashboard By team", () => {
     await skip.focus();
     await bob.keyboard.press("Enter");
     await expect(bob.getByText(/^Item charts below show/)).toBeFocused();
+    // Focus moved in place: the browser did not also follow `#<id>`.
+    await expect(bob).not.toHaveURL(/#/);
 
     const bravo = bob.getByRole("region", { name: "Bravo", exact: true });
     await bravo.getByRole("button", { name: /^Bravo: Total Items/ }).focus();
@@ -758,7 +803,95 @@ test.describe("1c: Dashboard By team", () => {
     await bob.getByRole("tab", { name: "By increment" }).click();
     await expect(bob.getByRole("heading", { name: `PI ${STAMP} objectives` })).toBeVisible({ timeout: 30_000 });
     await expect(bob.getByText("Reading objectives…")).toHaveCount(0, { timeout: 30_000 });
-    await expect(bob.getByTestId("scope-tag").filter({ hasText: /whole project/i })).toHaveCount(2);
+    // One tag per section, beside its heading: the PI's rollup (one per PI)
+    // and its objectives panel.
+    for (const heading of [`PI ${STAMP}`, `PI ${STAMP} objectives`]) {
+      const row = bob.getByRole("heading", { name: heading, exact: true }).locator("xpath=..");
+      await expect(row.getByTestId("scope-tag"), heading).toHaveCount(1);
+      await expect(row.getByTestId("scope-tag"), heading).toHaveText(/whole project/i);
+    }
     expect(blocking(await runAxe(bob))).toEqual([]);
+  });
+
+  /**
+   * USMCPO-77: a team name with no spaces, at the 80-character limit, wraps
+   * inside its panel heading, the drill title and the caption. Last in the
+   * block, so the extra team does not change the other tests' counts. The
+   * shell clips sideways overflow, so the page never scrolls: the checks
+   * compare boxes, not page scroll.
+   */
+  test("Bob: a long team name wraps in its panel, its drill title and the caption", async () => {
+    test.setTimeout(180_000);
+    const LONG = "W".repeat(80);
+    const longTeam = await api<{ id: string }>(alice, "POST", `${P}/teams`, { name: LONG });
+    const size = bob.viewportSize()!;
+    const inside = (a: { x: number; width: number }, b: { x: number; width: number }) => {
+      expect(a.x).toBeGreaterThanOrEqual(b.x - 1);
+      expect(a.x + a.width).toBeLessThanOrEqual(b.x + b.width + 1);
+    };
+    const noOverflow = async (el: Locator) => {
+      const { sw, cw } = await el.evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));
+      expect(sw).toBeLessThanOrEqual(cw);
+    };
+    try {
+      for (const width of [1280, 390]) {
+        await bob.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+        await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+        const group = bob.getByRole("group", { name: "Team view" });
+        await expect(group).toBeVisible({ timeout: 30_000 });
+        await group.getByRole("button", { name: "By team" }).click();
+        const region = bob.getByRole("region", { name: LONG, exact: true });
+        await expect(region).toBeVisible({ timeout: 30_000 });
+        await region.scrollIntoViewIfNeeded();
+        const heading = region.getByRole("heading", { name: LONG, exact: true });
+        await noOverflow(heading);
+        const r = (await region.boundingBox())!;
+        inside((await heading.boundingBox())!, r);
+        inside(r, (await region.locator("xpath=..").boundingBox())!);
+        expect(r.x + r.width).toBeLessThanOrEqual(width);
+
+        // The drill title holds the name too. The heading grows with an
+        // unbroken word (its scroll and client widths stay equal), so the
+        // check is its box against the dialog's.
+        await region.getByRole("button", { name: new RegExp(`^${LONG}: Completed`) }).click();
+        const dialog = bob.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        const title = dialog.getByRole("heading").first();
+        await expect(title).toContainText(`${LONG}: Completed`);
+        await noOverflow(title);
+        inside((await title.boundingBox())!, (await dialog.boundingBox())!);
+        await bob.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+
+      // The caption under the panels names the header's team.
+      // The pick is saved before the reloads below read it back.
+      await bob.setViewportSize({ width: 1280, height: 800 });
+      const longSaved = bob.waitForResponse(
+        (r) =>
+          r.url().endsWith("/tab-prefs") &&
+          r.request().method() === "PUT" &&
+          (r.request().postData() ?? "").includes(longTeam.id) &&
+          r.ok(),
+      );
+      await pickTeam(bob, LONG);
+      await longSaved;
+      for (const width of [1280, 390]) {
+        await bob.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+        await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+        const group = bob.getByRole("group", { name: "Team view" });
+        await expect(group).toBeVisible({ timeout: 30_000 });
+        await group.getByRole("button", { name: "By team" }).click();
+        const caption = bob.getByText(`Item charts below show ${LONG} only.`);
+        await expect(caption).toBeVisible({ timeout: 30_000 });
+        await caption.scrollIntoViewIfNeeded();
+        await noOverflow(caption);
+        const c = (await caption.boundingBox())!;
+        expect(c.x + c.width).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      await bob.setViewportSize(size);
+    }
+    await pickTeam(bob, "All teams");
   });
 });

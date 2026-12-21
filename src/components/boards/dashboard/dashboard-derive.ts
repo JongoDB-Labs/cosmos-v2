@@ -20,13 +20,14 @@ import { workTypeMix } from "@/lib/dashboard/delivery-metrics";
 import type { StatusColumn } from "@/lib/boards/project-statuses";
 import type { IntervalPick } from "@/lib/query/interval-pick";
 import { isWorkItemResolved } from "@/lib/work-items/done-state";
-import type {
-  BoardWidgetData,
-  WidgetIntervalSpan,
-  WidgetMetricKey,
-  WidgetSeriesPoint,
-  WidgetTimePoint,
-  WidgetVelocityPoint,
+import {
+  widgetMetricLabel,
+  type BoardWidgetData,
+  type WidgetIntervalSpan,
+  type WidgetMetricKey,
+  type WidgetSeriesPoint,
+  type WidgetTimePoint,
+  type WidgetVelocityPoint,
 } from "@/lib/boards/widget-data";
 import { assigneeLabel, workloadBuckets } from "./workload";
 import { toDeliveryItems } from "./delivery-panels";
@@ -221,6 +222,17 @@ export interface OverviewRows {
   overdue: WorkItem[];
 }
 
+/** The `overdue` card's label. */
+export const SLIPPAGE_LABEL = widgetMetricLabel("overdue");
+
+/** A drill-down's title per list: its card's words, in Combined and By team. */
+export const OVERVIEW_LIST_LABEL: Record<keyof OverviewRows, string> = {
+  all: "All items",
+  completed: "Completed",
+  inProgress: "In Progress",
+  overdue: SLIPPAGE_LABEL,
+};
+
 export function overviewRows(
   items: WorkItem[],
   categories: Map<string, string>,
@@ -244,7 +256,11 @@ export function dashboardMetrics(
   lookup: ReadonlyMap<string, SlippageStatus>,
   now: Date,
 ): Record<WidgetMetricKey, number> {
-  const rows = overviewRows(items, categories, lookup, now);
+  return metricsOf(overviewRows(items, categories, lookup, now));
+}
+
+/** The four headline counts of rows already built: each count is its list's length. */
+export function metricsOf(rows: OverviewRows): Record<WidgetMetricKey, number> {
   return {
     total: rows.all.length,
     completed: rows.completed.length,
