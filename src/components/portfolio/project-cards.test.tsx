@@ -11,7 +11,7 @@ afterEach(cleanup);
 const base: PortfolioCard = {
   key: "A",
   name: "Alpha",
-  counts: { open: 5, inProgress: 2, done: 3, cancelled: 1, overdue: 1 },
+  counts: { open: 5, inProgress: 2, done: 3, cancelled: 1, overdue: 4 },
   load: { people: 3, fte: 1.2, notSet: 1, over: 1 },
   sprintAccess: true,
   pi: { name: "PI 26.1", startDate: "2026-01-05T00:00:00.000Z", endDate: "2026-03-27T00:00:00.000Z", moreActive: 1 },
@@ -42,6 +42,12 @@ describe("ProjectCards (USMCPO-60)", () => {
     expect(card.textContent).toContain("3 people · 1.2 FTE");
     expect(card.textContent).toContain("1 not set");
     expect(card.textContent).toContain("1 over 100%");
+    // Each count sits under its own label; distinct values, so a swap fails.
+    const count = (label: string) => within(card).getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
+    expect(count("Open")).toBe("5");
+    expect(count("In progress")).toBe("2");
+    expect(count("Done")).toBe("3");
+    expect(count("Overdue")).toBe("4");
   });
 
   it("an ended sprint with inverted dates shows no Day label", () => {

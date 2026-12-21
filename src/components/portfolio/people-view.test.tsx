@@ -83,6 +83,10 @@ describe("PeopleView (USMCPO-60)", () => {
     expect(within(row("u100")).queryByRole("img", { name: "Over 100%" })).toBeNull();
     expect(within(row("u0")).getByText("not set")).toBeTruthy();
     expect(within(row("u100")).getByText("100%")).toBeTruthy();
+    // Red text: the over rows' totals use the danger colour; 100% does not.
+    expect(within(row("u230")).getByText("230%").style.color).toBe("var(--danger, #dc2626)");
+    expect(within(row("u101")).getByText("101%").style.color).toBe("var(--danger, #dc2626)");
+    expect(within(row("u100")).getByText("100%").style.color).toBe("");
   });
 
   it("one shared scale: 0 to max(150%, the highest total), with the part past 100% outlined", () => {

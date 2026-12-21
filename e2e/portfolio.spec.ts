@@ -7,7 +7,7 @@ import type { Browser, Page } from "@playwright/test";
  * Seeded through the v1 API as Alice (org ADMIN). Bob (MEMBER) is the viewer,
  * MANAGER of project A only.
  *  - A has an active PI and an active sprint with two items.
- *  - Carol: 60% on A, 50% on B. B is team-scoped and Bob is not on it, so to
+ *  - Carol: 60% on A, 50% on B. Bob has no % on A, so he is not over 100%. B is team-scoped and Bob is not on it, so to
  *    him it is "Other", never named.
  *
  * Other specs give the same seeded people %s on their own projects, and may
@@ -45,6 +45,7 @@ let alice: Page;
 let bob: Page;
 let orgId = "";
 let carolUserId = "";
+let bobUserId = "";
 const P: Record<string, string> = {};
 const om: Record<string, string> = {};
 
@@ -61,6 +62,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
     om[k] = members.find((m) => m.user.email === email)!.id;
   }
   carolUserId = members.find((m) => m.user.email === "carol@test.local")!.user.id;
+  bobUserId = members.find((m) => m.user.email === "bob@test.local")!.user.id;
   for (const k of ["A", "B"] as const) {
     P[k] = (await api<{ id: string }>(alice, "POST", `/api/v1/orgs/${orgId}/projects`, { name: NAMES[k], key: KEYS[k] })).id;
   }
@@ -124,7 +126,12 @@ test("Projects (the default view): A's card shows its PI, sprint day, counts and
   await expect(card).toContainText(/Day \d+ of \d+/);
   await expect(card).toContainText("0 of 2 items");
   await expect(card).toContainText(/On track|Behind/);
-  await expect(card).toContainText("Open");
+  // Both seeded items are To do and not overdue.
+  const count = (label: string) => card.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd");
+  await expect(count("Open")).toHaveText("2");
+  await expect(count("In progress")).toHaveText("0");
+  await expect(count("Done")).toHaveText("0");
+  await expect(count("Overdue")).toHaveText("0");
   // B is hidden from Bob: no card, no name.
   await expect(bob.getByTestId(`portfolio-card-${KEYS.B}`)).toHaveCount(0);
   await expect(bob.locator("body")).not.toContainText(NAMES.B);
@@ -139,7 +146,11 @@ test("People: Carol is over 100%, A named, B only as Other; her A link opens A's
   await expect(row.getByRole("img", { name: "Over 100%" })).toBeVisible();
   await expect(bob.locator("body")).not.toContainText(NAMES.B);
 
+  // Bob is on A with no % set, so not over: the filter must hide him.
+  const bobRow = bob.getByTestId(`portfolio-person-${bobUserId}`);
+  await expect(bobRow).toBeVisible();
   await bob.getByRole("checkbox", { name: "Over 100% only" }).check();
+  await expect(bobRow).toBeHidden();
   await expect(row).toBeVisible();
   await bob.getByRole("checkbox", { name: "Over 100% only" }).uncheck();
 

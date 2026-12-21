@@ -250,8 +250,12 @@ describe("Portfolio loads in the box it arrives in", () => {
   }
 
   it("a bare /portfolio loads Projects, in a Projects skeleton", async () => {
-    const { page } = await boxes(Promise.resolve({}));
+    const { skeleton, page } = await boxes(Promise.resolve({}));
     expect(within(page).getByTestId("project-cards")).toBeTruthy();
+    // The Projects skeleton is a grid of card blocks; People's is a list of rows.
+    expect(skeleton.querySelectorAll('[data-slot="skeleton"].h-48')).toHaveLength(6);
+    expect(skeleton.querySelectorAll('[data-slot="skeleton"].h-12')).toHaveLength(0);
+    expect(classesOf(skeleton)).toEqual(classesOf(page));
   });
 
   it("a viewer without access gets the notice in the skeleton's box", async () => {
