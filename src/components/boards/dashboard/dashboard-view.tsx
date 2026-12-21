@@ -67,9 +67,11 @@ import {
   groupSlipped,
   inSprint,
   memberNamesOf,
+  OVERVIEW_LIST_LABEL,
+  overviewRows,
   prioritySeries,
+  SLIPPAGE_LABEL,
   slippageStatuses,
-  slippedItems,
   statusSeries,
   tabScope,
   type OverviewRows,
@@ -77,7 +79,6 @@ import {
 } from "./dashboard-derive";
 import {
   readBuilderWidgets,
-  widgetMetricLabel,
   EMPTY_WIDGET_DATA,
   type BoardWidgetData,
 } from "@/lib/boards/widget-data";
@@ -86,8 +87,6 @@ import type { PersonalLayoutResponse } from "@/lib/boards/personal-layout";
 
 import "react-grid-layout/css/styles.css";
 import { intervalChildrenById } from "@/lib/intervals/interval-tree";
-
-const SLIPPAGE_LABEL = widgetMetricLabel("overdue");
 
 /** Stable while loading, so memos keyed on the list do not re-run every render. */
 const NO_STATUSES: StatusColumn[] = [];
@@ -103,15 +102,12 @@ const NO_SCOPE: TabScope = { kind: "none", sprint: null, burndown: null };
  * An assignee bar keeps the user ids behind its label at the click.
  */
 type DrillMatch =
-  | { by: "all" }
   | { by: "category"; key: string }
   | { by: "priority"; key: string }
   | { by: "assignees"; userIds: string[] };
 
 function drillMatches(i: WorkItem, match: DrillMatch, catOf: (i: WorkItem) => string): boolean {
   switch (match.by) {
-    case "all":
-      return true;
     case "category":
       return catOf(i) === match.key;
     case "priority":
@@ -136,24 +132,16 @@ function scopeLine(scope: TabScope, stale: boolean): string {
 }
 
 /**
- * The list a clicked card or chart opens. Most are resolved live from a
- * match; slippage reads the board's live rows, so the list and the card it was
- * opened from always show the same number.
+ * The list a clicked card or chart opens. A chart's is resolved live from a
+ * match. An Overview card's reads the live rows behind its count
+ * (`overviewRows`), so the list and the card always show the same number.
  */
 type Drill =
   | { kind: "rows"; title: string; match: DrillMatch }
-  | { kind: "slippage" }
+  | { kind: "overview"; list: keyof OverviewRows }
   // By team (USMCPO-58 1c): which panel and which count, never rows, so the
   // open list always shows the panel's current rows.
   | { kind: "split"; key: string; list: keyof OverviewRows };
-
-/** A split drill's title per count: the same words as Combined's drills. */
-const SPLIT_LIST_LABEL: Record<keyof OverviewRows, string> = {
-  all: "All items",
-  completed: "Completed",
-  inProgress: "In Progress",
-  overdue: SLIPPAGE_LABEL,
-};
 
 interface DashboardViewProps {
   orgId: string;
@@ -208,7 +196,7 @@ const DEFAULT_LAYOUTS = {
 };
 
 /** The three widgets By team replaces with its per-team panels. */
-const SPLIT_WIDGETS = new Set(["metrics", "workload", "burndown"]);
+export const SPLIT_WIDGETS = new Set(["metrics", "workload", "burndown"]);
 
 /**
  * The desktop grid in By team (USMCPO-58 1c): the five widgets that are not
@@ -555,12 +543,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     [sprintItems, columnCategoryMap, slippageLookup],
   );
 
-  // The card shows this array's length and its list shows these rows, so the
-  // two cannot disagree.
-  const slipped = useMemo(
-    () => slippedItems(sprintItems, slippageLookup, new Date()),
-    [sprintItems, slippageLookup],
+  // The rows behind the four Overview cards; each card's list shows its rows,
+  // so a count and its list cannot disagree (the rule By team's panels use).
+  const overview = useMemo(
+    () => overviewRows(sprintItems, columnCategoryMap, slippageLookup, new Date()),
+    [sprintItems, columnCategoryMap, slippageLookup],
   );
+  const slipped = overview.overdue;
 
   const statusData = useMemo(
     () => statusSeries(sprintItems, columnCategoryMap),
@@ -579,8 +568,8 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   // `work-items` cache entry this board's numbers are computed from.
   const [drill, setDrill] = useState<Drill | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
-  // A change of the effective team closes an open drill-down (rows and
-  // slippage). A By team drill reads its rows from the panels, which ignore
+  // A change of the effective team closes an open drill-down (a chart's or an
+  // Overview card's). A By team drill reads its rows from the panels, which ignore
   // the header, so it stays (1c).
   const effTeamKey = eff.active ? (eff.teamId ?? "__all__") : "__off__";
   const lastEffTeamKey = useRef(effTeamKey);
@@ -777,7 +766,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
           <MetricCard
             label="Total Items"
             value={metrics.total}
-            onClick={() => openDrill("All items", { by: "all" })}
+            onClick={() => setDrill({ kind: "overview", list: "all" })}
           />
           <MetricCard
             label="Completed"
@@ -786,13 +775,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             // relaxed 3:1 that large bold text is allowed. The red and blue
             // values beside it clear 3:1 at this size and are left alone.
             color="text-[var(--status-done-text)]"
-            onClick={() => openDrill("Completed", { by: "category", key: "DONE" })}
+            onClick={() => setDrill({ kind: "overview", list: "completed" })}
           />
           <MetricCard
             label="In Progress"
             value={metrics.inProgress}
             color="text-blue-500"
-            onClick={() => openDrill("In Progress", { by: "category", key: "IN_PROGRESS" })}
+            onClick={() => setDrill({ kind: "overview", list: "inProgress" })}
           />
           <MetricCard
             label={SLIPPAGE_LABEL}
@@ -800,7 +789,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             color="text-red-500"
             trend={slipped.length > 0 ? "down" : "flat"}
             trendValue={slipped.length > 0 ? "Action needed" : "On track"}
-            onClick={() => setDrill({ kind: "slippage" })}
+            onClick={() => setDrill({ kind: "overview", list: "overdue" })}
           />
         </div>
       ),
@@ -887,23 +876,23 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   ];
 
   const drillRows =
-    drill?.kind === "slippage"
-      ? slipped
+    drill?.kind === "overview"
+      ? overview[drill.list]
       : drill?.kind === "split"
         ? (splitBucket?.rows[drill.list] ?? [])
         : drill?.kind === "rows"
           ? sprintItems.filter((i) => drillMatches(i, drill.match, catOf))
           : [];
   const drillTitle =
-    drill?.kind === "slippage"
-      ? SLIPPAGE_LABEL
+    drill?.kind === "overview"
+      ? OVERVIEW_LIST_LABEL[drill.list]
       : drill?.kind === "split"
-        ? `${splitBucket?.name ?? ""}: ${SPLIT_LIST_LABEL[drill.list]}`
+        ? `${splitBucket?.name ?? ""}: ${OVERVIEW_LIST_LABEL[drill.list]}`
         : drill?.title;
   // Combined's slippage list and a panel's Schedule Slippage list are grouped
   // by status, the same way.
   const drillGrouped =
-    drill?.kind === "slippage" || (drill?.kind === "split" && drill.list === "overdue");
+    (drill?.kind === "overview" || drill?.kind === "split") && drill.list === "overdue";
   const drillRow = (i: WorkItem, status: string) => (
     <DrillRow
       key={i.id}

@@ -136,7 +136,6 @@ describe("splitByTeam", () => {
     const split = splitByTeam([odd], TEAMS, BY_USER);
     expect(ids(split.buckets.at(-1)!.items)).toEqual(["odd"]);
     expect(split.unknownTeam).toBe(true);
-    expect(split.unknownIds).toEqual(["tZ"]);
   });
 
   it("matches itemMatchesTeam exactly, and leaves no item out", () => {

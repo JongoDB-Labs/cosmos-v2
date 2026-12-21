@@ -21,8 +21,8 @@ import type { WidgetMetricKey } from "@/lib/boards/widget-data";
 import { dashboardMetrics, overviewRows, type OverviewRows, type SlippageStatus } from "./dashboard-derive";
 import { workloadBuckets } from "./workload";
 
-export const NO_TEAM_KEY = "none";
-export const NO_TEAM_NAME = "No team";
+const NO_TEAM_KEY = "none";
+const NO_TEAM_NAME = "No team";
 
 export interface TeamBucket {
   /** "none" = No team, else "team:<id>". */
@@ -35,7 +35,6 @@ export interface TeamSplit {
   buckets: TeamBucket[];
   /** True when an item names a team that is not in the list (By team is then not shown). */
   unknownTeam: boolean;
-  unknownIds: string[];
 }
 
 /**
@@ -66,14 +65,14 @@ export function splitByTeam(
   const buckets: TeamBucket[] = teams.map((t, i) => ({ key: `team:${t.id}`, name: names[i], items: [] }));
   const byId = new Map(teams.map((t, i) => [t.id, buckets[i]]));
   const none: TeamBucket = { key: NO_TEAM_KEY, name: NO_TEAM_NAME, items: [] };
-  const unknown = new Set<string>();
+  let unknownTeam = false;
 
   for (const item of items) {
     if (item.teamId) {
       const own = byId.get(item.teamId);
       if (own) own.items.push(item);
       else {
-        unknown.add(item.teamId);
+        unknownTeam = true;
         none.items.push(item);
       }
       continue;
@@ -90,7 +89,7 @@ export function splitByTeam(
     if (!placed) none.items.push(item);
   }
 
-  return { buckets: [...buckets, none], unknownTeam: unknown.size > 0, unknownIds: [...unknown] };
+  return { buckets: [...buckets, none], unknownTeam };
 }
 
 export interface TeamPanelData extends TeamBucket {

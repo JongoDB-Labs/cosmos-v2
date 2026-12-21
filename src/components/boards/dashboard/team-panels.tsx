@@ -14,25 +14,23 @@
  */
 import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Interval } from "@/types/models";
-import { widgetMetricLabel } from "@/lib/boards/widget-data";
 import { MetricCard } from "./widgets/metric-card";
 import { WorkloadChart } from "./widgets/workload-chart";
 import { BurndownChart } from "./widgets/burndown-chart";
-import { activeBurndown, type OverviewRows } from "./dashboard-derive";
+import { activeBurndown, SLIPPAGE_LABEL, type OverviewRows } from "./dashboard-derive";
 import type { TeamPanelData } from "./team-split";
 
-export const OVERLAP_NOTE = "An item can count in more than one team.";
-const SLIPPAGE_LABEL = widgetMetricLabel("overdue");
+const OVERLAP_NOTE = "An item can count in more than one team.";
 
 /** The charts mount when a panel is this close to the visible box. */
-export const MOUNT_MARGIN_PX = 300;
+const MOUNT_MARGIN_PX = 300;
 
 /**
  * They unmount only once the panel is this far out: one screen of the
  * scrolling box, never less than the mount margin, so nothing flickers at an
  * edge. At most about three screens of charts are mounted at once.
  */
-export function keepMarginPx(root: Element | null): number {
+function keepMarginPx(root: Element | null): number {
   const screen = root ? root.clientHeight : typeof window === "undefined" ? 0 : window.innerHeight;
   return Math.max(MOUNT_MARGIN_PX, screen);
 }
