@@ -1152,7 +1152,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
             now={pass.now}
             skipTo={captionId}
           />
-          <p id={captionId} tabIndex={-1} className="mt-4 text-xs text-[var(--text-muted)]">
+          <p id={captionId} tabIndex={-1} className="mt-4 text-xs text-[var(--text-muted)] [overflow-wrap:anywhere]">
             {caption}
           </p>
         </div>
@@ -1235,7 +1235,8 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       <Dialog open={drill !== null} onOpenChange={(o) => !o && setDrill(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>
+            {/* A By team title holds the team's name, which may be one long word. */}
+            <DialogTitle className="[overflow-wrap:anywhere]">
               {drillTitle} · {drillRows.length} item{drillRows.length === 1 ? "" : "s"}
             </DialogTitle>
           </DialogHeader>

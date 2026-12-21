@@ -166,9 +166,12 @@ function TeamPanelInner({ panel, max, onDrill, active, categories, now }: TeamPa
     <section
       aria-labelledby={headingId}
       data-testid={`team-panel-${panel.key}`}
-      className="rounded-lg border bg-background p-4"
+      // `min-w-0` and `anywhere` (not `break-word`, which leaves the min-content
+      // width alone): a long name with no spaces wraps instead of widening the
+      // grid track past the screen (USMCPO-77).
+      className="min-w-0 rounded-lg border bg-background p-4"
     >
-      <h3 id={headingId} className="mb-3 text-sm font-medium">
+      <h3 id={headingId} className="mb-3 text-sm font-medium [overflow-wrap:anywhere]">
         {name}
       </h3>
       <div className="grid grid-cols-2 gap-3">

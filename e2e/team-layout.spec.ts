@@ -578,6 +578,8 @@ test.describe("1c: Dashboard By team", () => {
   const KEY_1C = `TD${STAMP}`;
   const BASE_1C = `/${ORG}/projects/${KEY_1C}`;
   let dashSlug = "";
+  /** The project's v1 API path, for tests that add to the seed. */
+  let P = "";
 
   async function seedDashboardProject() {
     const orgs = await api<{ id: string; slug: string }[]>(alice, "GET", "/api/v1/orgs");
@@ -586,7 +588,7 @@ test.describe("1c: Dashboard By team", () => {
       name: `Team dashboard ${STAMP}`,
       key: KEY_1C,
     });
-    const P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
+    P = `/api/v1/orgs/${orgId}/projects/${project.id}`;
     const members = await api<{ id: string; user: { id: string; email: string } }[]>(alice, "GET", `/api/v1/orgs/${orgId}/members`);
     const om = (email: string) => members.find((m) => m.user.email === email)!;
     for (const email of ["bob@test.local", "carol@test.local"]) {
@@ -760,5 +762,78 @@ test.describe("1c: Dashboard By team", () => {
     await expect(bob.getByText("Reading objectives…")).toHaveCount(0, { timeout: 30_000 });
     await expect(bob.getByTestId("scope-tag").filter({ hasText: /whole project/i })).toHaveCount(2);
     expect(blocking(await runAxe(bob))).toEqual([]);
+  });
+
+  /**
+   * USMCPO-77: a team name with no spaces, at the 80-character limit, wraps
+   * inside its panel heading, the drill title and the caption. Last in the
+   * block, so the extra team does not change the other tests' counts. The
+   * shell clips sideways overflow, so the page never scrolls: the checks
+   * compare boxes, not page scroll.
+   */
+  test("Bob: a long team name wraps in its panel, its drill title and the caption", async () => {
+    test.setTimeout(180_000);
+    const LONG = "W".repeat(80);
+    await api(alice, "POST", `${P}/teams`, { name: LONG });
+    const size = bob.viewportSize()!;
+    const inside = (a: { x: number; width: number }, b: { x: number; width: number }) => {
+      expect(a.x).toBeGreaterThanOrEqual(b.x - 1);
+      expect(a.x + a.width).toBeLessThanOrEqual(b.x + b.width + 1);
+    };
+    const noOverflow = async (el: Locator) => {
+      const { sw, cw } = await el.evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth }));
+      expect(sw).toBeLessThanOrEqual(cw);
+    };
+    try {
+      for (const width of [1280, 390]) {
+        await bob.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+        await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+        const group = bob.getByRole("group", { name: "Team view" });
+        await expect(group).toBeVisible({ timeout: 30_000 });
+        await group.getByRole("button", { name: "By team" }).click();
+        const region = bob.getByRole("region", { name: LONG, exact: true });
+        await expect(region).toBeVisible({ timeout: 30_000 });
+        await region.scrollIntoViewIfNeeded();
+        const heading = region.getByRole("heading", { name: LONG, exact: true });
+        await noOverflow(heading);
+        const r = (await region.boundingBox())!;
+        inside((await heading.boundingBox())!, r);
+        inside(r, (await region.locator("xpath=..").boundingBox())!);
+        expect(r.x + r.width).toBeLessThanOrEqual(width);
+
+        // The drill title holds the name too. The heading grows with an
+        // unbroken word (its scroll and client widths stay equal), so the
+        // check is its box against the dialog's.
+        await region.getByRole("button", { name: new RegExp(`^${LONG}: Completed`) }).click();
+        const dialog = bob.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        const title = dialog.getByRole("heading").first();
+        await expect(title).toContainText(`${LONG}: Completed`);
+        await noOverflow(title);
+        inside((await title.boundingBox())!, (await dialog.boundingBox())!);
+        await bob.keyboard.press("Escape");
+        await expect(dialog).toHaveCount(0);
+      }
+
+      // The caption under the panels names the header's team.
+      await bob.setViewportSize({ width: 1280, height: 800 });
+      await pickTeam(bob, LONG);
+      for (const width of [1280, 390]) {
+        await bob.setViewportSize({ width, height: width === 390 ? 844 : 800 });
+        await bob.goto(`${BASE_1C}/boards/${dashSlug}`, { waitUntil: "domcontentloaded" });
+        const group = bob.getByRole("group", { name: "Team view" });
+        await expect(group).toBeVisible({ timeout: 30_000 });
+        await group.getByRole("button", { name: "By team" }).click();
+        const caption = bob.getByText(`Item charts below show ${LONG} only.`);
+        await expect(caption).toBeVisible({ timeout: 30_000 });
+        await caption.scrollIntoViewIfNeeded();
+        await noOverflow(caption);
+        const c = (await caption.boundingBox())!;
+        expect(c.x + c.width).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      await bob.setViewportSize(size);
+    }
+    await pickTeam(bob, "All teams");
   });
 });
