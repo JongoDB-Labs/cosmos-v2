@@ -31,7 +31,15 @@ const ERROR_MESSAGES: Record<string, string> = {
     "This account is already linked to a different sign-in. Use the one you linked before, or ask an admin.",
   account_ambiguous: "More than one account uses this email address. Ask an admin to sort it out.",
   sso_account: "This account signs in through your organization's single sign-on.",
-  ms_wrong_tenant: "This Microsoft account isn't from the organization this site accepts.",
+  ms_wrong_tenant: "This Microsoft account isn't from an organization this site accepts.",
+  ms_partner_admin: "Platform admin accounts can't sign in with a partner company's Microsoft account.",
+  ms_cancelled: "Sign-in was cancelled.",
+  ms_admin_approval:
+    "Your organization's IT must approve this app before you can sign in with Microsoft. Ask them, or sign in another way.",
+  ms_refused: "Microsoft refused the sign-in. Try again, or ask your administrator.",
+  partner_no_invite:
+    "No invitation found for this Microsoft account. If you already have an account here, sign in your usual way and connect Microsoft from your profile; otherwise ask your admin for an invite.",
+  partner_ambiguous: "This Microsoft account matches more than one invitation. Ask your admin.",
   ms_setup_incomplete:
     "Your administrator needs to finish setting up Microsoft sign-in. If you can sign in another way, you can connect Microsoft from your profile.",
   link_from_profile:

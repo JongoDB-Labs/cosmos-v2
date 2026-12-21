@@ -10,15 +10,19 @@
 //     existing User via an invite — that would be a cross-tenant takeover vector.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { prisma } = vi.hoisted(() => ({
-  prisma: {
+const { prisma } = vi.hoisted(() => {
+  const prisma = {
     user: {
       findFirst: vi.fn(),
       update: vi.fn(),
       create: vi.fn(),
     },
-  },
-}));
+    // The address lock (withAddressLock) and the transaction it runs in.
+    $executeRaw: vi.fn(async () => 1),
+    $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
+  };
+  return { prisma };
+});
 vi.mock("@/lib/db/client", () => ({ prisma }));
 
 import {

@@ -1,5 +1,5 @@
 import { getProviderConfig } from "@/lib/auth/provider-config";
-import { microsoftTenant, microsoftTrustedDomains } from "@/lib/auth/microsoft";
+import { isPinnedDirectoryTenant, microsoftTenant, microsoftTrustedDomains } from "@/lib/auth/microsoft";
 import type { FirstPartyRefusal } from "@/lib/auth/first-party-identity";
 
 /** What the callback refuses a first sign-in with when nothing could vouch for
@@ -20,7 +20,12 @@ const SETUP_INCOMPLETE: FirstPartyRefusal = "ms_setup_incomplete";
  * says what that rests on and asks for a change only if sign-ins show it missing.
  */
 export function microsoftSetupWarnings(
-  cfg: { enabled: boolean; tenant?: string | null } | null,
+  cfg: {
+    enabled: boolean;
+    tenant?: string | null;
+    partnerTenants?: readonly string[];
+    partnerDomains?: readonly string[];
+  } | null,
   trustedDomains: string[],
 ): string[] {
   if (!cfg?.enabled) return [];
@@ -34,6 +39,24 @@ export function microsoftSetupWarnings(
   if (trustedDomains.length === 0) {
     out.push(
       `No trusted email domains are set (Admin → Sign-in providers, or MICROSOFT_TRUSTED_DOMAINS), so a first Microsoft sign-in can find or create an account only when Microsoft vouches for its email address through the xms_edov optional claim. This server can't see whether the app registration sends that claim. If sign-ins are refused with ${SETUP_INCOMPLETE}, add your organization's email domains in Admin → Sign-in providers, or the email and xms_edov optional claims to the app registration's ID token.`,
+    );
+  }
+  const partners = isPinnedDirectoryTenant(cfg.tenant) ? (cfg.partnerTenants ?? []) : [];
+  const partnerDomains = cfg.partnerDomains ?? [];
+  if (partners.length > 0) {
+    out.push(
+      `Microsoft sign-in also admits these partner directories: ${partners.join(", ")}. Their people can create an account only with a current invitation, and never reach an existing account by address.`,
+    );
+    if (partnerDomains.length === 0) {
+      out.push(
+        "Partner directories are set but no partner email domains are, so nobody from a partner directory can sign up. Add the domains they sign in with under Partner email domains.",
+      );
+    }
+  }
+  const overlap = partnerDomains.filter((d) => trustedDomains.includes(d));
+  if (overlap.length > 0) {
+    out.push(
+      `${overlap.join(", ")} is both a partner email domain and a trusted email domain (saved, or MICROSOFT_TRUSTED_DOMAINS). Remove it from the trusted domains: partner domains must count only for partner directories.`,
     );
   }
   return out;

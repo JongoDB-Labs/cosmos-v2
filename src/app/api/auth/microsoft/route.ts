@@ -3,7 +3,9 @@ import crypto from "node:crypto";
 import { rateLimit, getRateLimitKey } from "@/lib/rate-limit/bucket";
 import { getPublicOrigin } from "@/lib/auth/public-url";
 import {
+  MS_AUTHORITY_COOKIE,
   MS_STATE_COOKIE,
+  microsoftAuthority,
   microsoftAuthorizeUrl,
   microsoftRedirectUri,
 } from "@/lib/auth/microsoft";
@@ -32,21 +34,27 @@ export async function GET(request: NextRequest) {
   }
 
   const state = crypto.randomBytes(16).toString("hex");
+  // `organizations` when partner directories are listed (each person signs in
+  // at their home directory); otherwise the pinned tenant, as before.
+  const authority = microsoftAuthority(cfg);
   const authUrl = microsoftAuthorizeUrl({
     clientId: cfg.clientId,
-    tenant: cfg.tenant,
+    tenant: authority,
     state,
     redirectUri: microsoftRedirectUri(request),
   });
 
   const response = NextResponse.redirect(authUrl);
-  response.cookies.set(MS_STATE_COOKIE, state, {
+  const cookie = {
     httpOnly: true,
-    sameSite: "lax",
+    sameSite: "lax" as const,
     path: "/",
     maxAge: 5 * 60,
     secure: process.env.NODE_ENV === "production",
-  });
+  };
+  response.cookies.set(MS_STATE_COOKIE, state, cookie);
+  // The callback exchanges the code at the same authority.
+  response.cookies.set(MS_AUTHORITY_COOKIE, `${state}:${authority}:signin`, cookie);
   // A sign-in, not a connect: drop any connect request left from an abandoned
   // round trip (its state would not match anyway).
   response.cookies.delete(CONNECT_COOKIE);

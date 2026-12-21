@@ -18,7 +18,7 @@ import {
 import { safeReturnTo } from "@/lib/auth/return-to";
 import { connectFirstPartyIdentity, type FirstPartyIdentity } from "@/lib/auth/first-party-identity";
 
-const cookieOptions = (maxAge: number) => ({
+export const cookieOptions = (maxAge: number) => ({
   httpOnly: true,
   sameSite: "lax" as const,
   path: "/",
@@ -46,7 +46,13 @@ function sessionCookieOf(request: NextRequest): string | null {
 export async function startConnect(
   request: NextRequest,
   provider: ConnectProvider,
-  opts: { stateCookie: string; authorizeUrl: (state: string) => Promise<string> },
+  opts: {
+    stateCookie: string;
+    authorizeUrl: (state: string) => Promise<string>;
+    /** Microsoft only: set extra round-trip cookies (the authority cookie) on
+     *  the redirect, after authorizeUrl succeeded. Google leaves it out. */
+    decorate?: (res: NextResponse, state: string) => void;
+  },
 ): Promise<NextResponse> {
   const origin = getPublicOrigin(request);
   const form = await request.formData().catch(() => null);
@@ -72,6 +78,7 @@ export async function startConnect(
   }
   const res = NextResponse.redirect(authUrl, 303);
   res.cookies.set(opts.stateCookie, state, cookieOptions(5 * 60));
+  opts.decorate?.(res, state);
   res.cookies.set(
     CONNECT_COOKIE,
     connectCookieValue({ provider, state, sessionId, returnTo }),
@@ -94,7 +101,13 @@ export async function finishConnect(
   request: NextRequest,
   intent: { sessionHash: string; returnTo: string },
   identity: FirstPartyIdentity,
-  opts: { stateCookie: string; afterConnect?: (userId: string) => Promise<unknown> },
+  opts: {
+    stateCookie: string;
+    afterConnect?: (userId: string) => Promise<unknown>;
+    /** Microsoft only (partner tokens): checked right before the binding
+     *  write, with the account it would bind to. A refusal code stops it. */
+    recheck?: (user: { id: string; email: string }) => Promise<string | null>;
+  },
 ): Promise<NextResponse> {
   const origin = getPublicOrigin(request);
   const done = (outcome: { connected: ConnectProvider } | { error: string }) => {
@@ -111,6 +124,13 @@ export async function finishConnect(
   const refusal = connectSignInRefusal(user);
   if (refusal) return done({ error: refusal });
 
+  if (opts.recheck) {
+    const refused = await opts.recheck(user);
+    if (refused) {
+      console.warn(`[auth:${identity.provider}] connect refused: ${refused}`);
+      return done({ error: refused });
+    }
+  }
   const result = await connectFirstPartyIdentity(user.id, identity);
   if (!result.ok) {
     console.warn(`[auth:${identity.provider}] connect refused: ${result.reason}`);

@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.589.0",
+    date: "2026-12-21",
+    title: "Sign in with Microsoft for partner companies",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Admin → Sign-in providers: list partner companies' Microsoft directories and their email domains. Invited people from those companies can then create their account with \"Sign in with Microsoft\", without being added as guests. Someone who already has an account connects Microsoft from Profile → Sign-in methods.",
+      },
+      {
+        kind: "improvement",
+        text: "Microsoft sign-in now says when you cancelled, or when your organization's IT must approve the app, instead of \"Sign-in expired\".",
+      },
+      {
+        kind: "improvement",
+        text: "Admin → Sign-in providers shows setup warnings, and refuses a save if someone else changed the settings since you opened the page.",
+      },
+    ],
+  },
+  {
     version: "2.588.1",
     date: "2026-12-21",
     title: "Long team names wrap on the Dashboard",
