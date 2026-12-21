@@ -4,7 +4,7 @@
 // sprint reports ("Whole project"). Without `scope` they must render exactly
 // as before 1c; the snapshots were written against the 1c base.
 import { describe, it, expect, vi, afterAll } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { SprintTrendView, PiRollupView } from "./sprint-history";
 import type { TrendIntervalLike } from "@/lib/intervals/sprint-trend";
 
@@ -59,4 +59,22 @@ describe("sprint history views", () => {
       }
     });
   }
+});
+
+// USMCPO-76: each PI is its own section with its own figures, so each gets
+// its own tag, in the row of its own heading.
+describe("PI rollup with two PIs", () => {
+  it("one tag per PI, each beside its PI's heading", () => {
+    const two = [
+      ...INTERVALS,
+      iv({ id: "pi2", number: 3, name: "PI Two", intervalKind: "PROGRAM_INCREMENT", status: "PLANNED", startDate: "2026-05-01T00:00:00Z", endDate: "2026-07-31T00:00:00Z" }),
+      iv({ id: "w", number: 4, name: "Sprint W", status: "PLANNED", parentId: "pi2", startDate: "2026-05-04T00:00:00Z", endDate: "2026-05-15T00:00:00Z" }),
+    ];
+    render(<PiRollupView intervals={two} scope="Whole project" />);
+    expect(screen.getAllByTestId("scope-tag")).toHaveLength(2);
+    for (const name of ["PI One", "PI Two"]) {
+      const row = screen.getByRole("heading", { name }).parentElement!;
+      expect(within(row).getByTestId("scope-tag"), name).toHaveTextContent("Whole project");
+    }
+  });
 });

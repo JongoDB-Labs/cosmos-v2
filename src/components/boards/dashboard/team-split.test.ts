@@ -164,6 +164,33 @@ describe("splitByTeam", () => {
       "No team",
     ]);
   });
+
+  // USMCPO-76: the counter steps one at a time past every name taken.
+  it("steps past each taken name: No team (team) and (team 2) taken → (team 3)", () => {
+    const taken: TeamLike[] = [
+      { id: "t1", name: "No team", members: [] },
+      { id: "t2", name: "No team (team)", members: [] },
+      { id: "t3", name: "No team (team 2)", members: [] },
+    ];
+    expect(splitByTeam([], taken, new Map()).buckets.map((b) => b.name)).toEqual([
+      "No team (team 3)",
+      "No team (team)",
+      "No team (team 2)",
+      "No team",
+    ]);
+  });
+
+  it("two teams named No team get two different names", () => {
+    const twins: TeamLike[] = [
+      { id: "t1", name: "No team", members: [] },
+      { id: "t2", name: "No team", members: [] },
+    ];
+    expect(splitByTeam([], twins, new Map()).buckets.map((b) => b.name)).toEqual([
+      "No team (team)",
+      "No team (team 2)",
+      "No team",
+    ]);
+  });
 });
 
 describe("overviewRows and dashboardMetrics", () => {
