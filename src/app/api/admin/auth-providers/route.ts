@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  getProviderConfig,
   getProviderStatus,
   setProviderConfig,
+  StaleProviderConfigError,
   type AuthProvider,
 } from "@/lib/auth/provider-config";
+import { microsoftSetupWarnings } from "@/lib/auth/microsoft-setup-check";
 import { requireSystemAdmin } from "@/lib/internal/require-system-admin";
 import { readJsonBody } from "@/lib/api-helpers";
 import { microsoftTrustedDomains, normalizeTrustedDomain } from "@/lib/auth/microsoft";
@@ -19,13 +22,20 @@ export async function GET() {
   // requireSystemAdmin above.
   const providers: Record<
     string,
-    Awaited<ReturnType<typeof getProviderStatus>> & { envTrustedDomains?: string[] }
+    Awaited<ReturnType<typeof getProviderStatus>> & { envTrustedDomains?: string[]; warnings?: string[] }
   > = {};
   for (const p of PROVIDERS) providers[p] = await getProviderStatus(p);
   // The domains the server's environment adds (MICROSOFT_TRUSTED_DOMAINS), shown
   // apart because the form can't change them.
   providers.microsoft.envTrustedDomains = microsoftTrustedDomains();
+  providers.microsoft.warnings = await currentMicrosoftWarnings();
   return NextResponse.json({ providers });
+}
+
+/** The setup warnings for what is stored now (also logged at server start). */
+async function currentMicrosoftWarnings(): Promise<string[]> {
+  const cfg = await getProviderConfig("microsoft");
+  return microsoftSetupWarnings(cfg, microsoftTrustedDomains(cfg?.trustedDomains));
 }
 
 const putSchema = z
@@ -39,6 +49,12 @@ const putSchema = z
     enabled: z.boolean().optional(),
     // Microsoft only. Omitted keeps the stored list; [] clears it.
     trustedDomains: z.array(z.string().max(253)).max(50).optional(),
+    // Microsoft only. Omitted keeps the stored list; [] clears it. Checked in
+    // setProviderConfig (one rule for save and read).
+    partnerTenants: z.array(z.string().max(100)).max(50).optional(),
+    partnerDomains: z.array(z.string().max(253)).max(50).optional(),
+    // Microsoft only: the revision the form loaded; a stale one is refused.
+    revision: z.string().max(100).nullable().optional(),
   })
   // Microsoft REQUIRES a tenant. A blank one falls back to the /common endpoint
   // (see microsoftTenant in lib/auth/microsoft), which single-tenant app
@@ -81,17 +97,36 @@ export async function PUT(request: NextRequest) {
       if (!trustedDomains.includes(domain)) trustedDomains.push(domain);
     }
   }
+  const microsoftOnly =
+    provider === "microsoft"
+      ? {
+          ...(parsed.data.partnerTenants && { partnerTenants: parsed.data.partnerTenants }),
+          ...(parsed.data.partnerDomains && { partnerDomains: parsed.data.partnerDomains }),
+          revision: parsed.data.revision ?? null,
+        }
+      : {};
+  let saved: Awaited<ReturnType<typeof setProviderConfig>>;
   try {
-    await setProviderConfig(
+    saved = await setProviderConfig(
       provider,
-      { clientId, clientSecret, tenant, enabled, ...(trustedDomains && { trustedDomains }) },
+      { clientId, clientSecret, tenant, enabled, ...(trustedDomains && { trustedDomains }), ...microsoftOnly },
       me.id,
     );
   } catch (e) {
+    if (e instanceof StaleProviderConfigError) {
+      return NextResponse.json({ error: e.message }, { status: 409 });
+    }
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "Couldn't save provider." },
       { status: 400 },
     );
   }
-  return NextResponse.json({ ok: true });
+  if (provider !== "microsoft") return NextResponse.json({ ok: true });
+  // Who changed the sign-in boundary, and how: the partner lists decide which
+  // directories may sign in. A log line, not an audit_logs row: that table is
+  // per org and this setting is instance-wide. Non-secret values only.
+  if (saved) {
+    console.info("[audit:auth-provider]", JSON.stringify({ provider, actorUserId: me.id, before: saved.before, after: saved.after }));
+  }
+  return NextResponse.json({ ok: true, warnings: await currentMicrosoftWarnings() });
 }

@@ -60,6 +60,17 @@ beforeEach(() => {
   sendAppEmail.mockResolvedValue(undefined);
 });
 
+describe("sendInvitationEmail — wording", () => {
+  it("names both sign-in providers, not just Google (partner users sign in with Microsoft)", async () => {
+    isTransactionalEmailConfigured.mockReturnValue(true);
+    findUnique.mockResolvedValue({ email: "inviter@example.com" });
+    await sendInvitationEmail(BASE_OAUTH);
+    const call = sendAppEmail.mock.calls[0][0];
+    expect(call.text).toContain("Sign in with Google or Microsoft");
+    expect(call.text).not.toMatch(/your Google account/);
+  });
+});
+
 describe("sendInvitationEmail — sender selection", () => {
   it("sends via Resend (sendAppEmail) when transactional email is configured, with replyTo best-effort from the inviter", async () => {
     isTransactionalEmailConfigured.mockReturnValue(true);

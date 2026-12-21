@@ -34,7 +34,15 @@ function errorText(code: string): string {
     case "connect_password_untrusted":
       return "Your password was set during a single sign-on session, so it can't be used to connect a sign-in method. Reset your password from the sign-in page, or sign in with Google or Microsoft, then connect it here.";
     case "ms_wrong_tenant":
-      return "That Microsoft account isn't from the organization this site accepts.";
+      return "That Microsoft account isn't from an organization this site accepts.";
+    case "ms_partner_admin":
+      return "Platform admin accounts can't use a partner company's Microsoft sign-in.";
+    case "ms_cancelled":
+      return "Connecting was cancelled.";
+    case "ms_admin_approval":
+      return "Your organization's IT must approve COSMOS before you can connect Microsoft.";
+    case "ms_refused":
+      return "Microsoft refused the sign-in. Try again, or ask your administrator.";
     case "not_configured":
       return "That sign-in method isn't set up on this site.";
     case "rate_limited":

@@ -70,6 +70,78 @@ with it.
    Security → allowed domains. Without them the IdP can still sign people in,
    but it can't link to an existing account or give a new one a real address.
 
+## Partner companies (Microsoft)
+
+A pinned Microsoft tenant can admit other companies' directories ("partner
+directories"), so their people sign in with their own work accounts without
+being added as guests. Admin → Sign-in providers holds two lists: **Partner
+directories (tenant IDs)** and **Partner email domains**.
+
+What a partner sign-in can do:
+- Create a NEW account, only for an address on a partner email domain that has
+  a current invitation (unexpired, from an org whose allowed domains admit it).
+- Never link to an existing account by address. Someone who already has an
+  account signs in their usual way and connects Microsoft from Profile → Sign-in
+  methods. Never reach a platform admin's address, by sign-in or Connect.
+- Tokens from your own (pinned) directory follow the same rules as without
+  partners. Every directory on neither list is refused.
+- A partner Microsoft session counts as MFA for an org's Require-MFA, as every
+  Google and Microsoft session does. That rests on the partner's own MFA policy,
+  which this server can't see: ask the partner's IT to require MFA for everyone.
+
+Add a partner:
+1. Get the partner's directory (tenant) ID from its IT. Check it: the issuer at
+   `https://login.microsoftonline.com/<their-domain>/v2.0/.well-known/openid-configuration`
+   names that ID.
+2. Add the ID to Partner directories, and the domain(s) its people sign in with
+   to Partner email domains. NEVER add those domains to Trusted email domains or
+   `MICROSOFT_TRUSTED_DOMAINS`; the save refuses an overlap, and the page warns
+   if the env var gains one later.
+3. Ask the partner's IT whether COSMOS needs their admin approval (Entra often
+   blocks user consent for apps from unverified publishers), and whether app
+   assignment is required (then they assign the people who should use it).
+4. With a partner listed, sign-in starts at Microsoft's `organizations`
+   endpoint, so everyone signs in at their HOME directory. A guest object in
+   your own directory is no longer the normal way in, but it still allows a
+   sign-in under your directory's rules if the person picks your directory
+   ("Sign in to an organization"). Remove guest objects COSMOS doesn't need.
+
+Invite partner users:
+- Before inviting, check they don't already have an account under another
+  address (search by name). If they do, they connect Microsoft from Profile.
+- Invite with "Google / Microsoft / SSO". Existing partner password users
+  connect Microsoft from Profile.
+- A new Microsoft-only partner user should set a password (Account security)
+  within 10 minutes of the first sign-in, so removing the partner later doesn't
+  strand them. Missed it? Sign in with Microsoft again (while the partner is
+  listed) for a new 10 minutes.
+- If an invitation expired before the first sign-in, re-invite.
+- Someone whose Microsoft sign-in name isn't the invited address can't sign up
+  with Microsoft (they see "No COSMOS invite found" or an unverified-address
+  message). Invite them with "Email & password"; after their first sign-in they
+  connect Microsoft from Profile.
+- Never add a partner user's address to `INTERNAL_ADMINS`.
+
+Remove a partner:
+1. Clear its domains from Partner email domains (one save): no new partner
+   accounts; already-connected partner users can still sign in.
+2. List partner-bound accounts with no password (`microsoft_identities` rows with
+   that `tenant_id`, joined to `users.password_hash IS NULL`). Each signs in with
+   Microsoft and sets a password, if they should keep access.
+3. Remove the ID from Partner directories (one save). New sign-ins from that
+   directory are refused from then on; one already past its last check may
+   finish.
+4. This does not end existing sessions or remove passwords. To cut people off:
+   remove them from the org(s), revoke their pending invitations in every org,
+   and remove their addresses from the allowlist.
+
+Every Microsoft settings save writes one `[audit:auth-provider]` server log line
+with the admin's user id and the tenant and partner lists before and after.
+
+Older code ignores both lists (sign-in stays pinned to your directory), and drops
+them if an admin saves the settings while it runs: after a code rollback and
+redeploy, re-check the lists.
+
 ## Accounts made by single sign-on
 
 `User.ssoProvisioned` marks an account an org's SSO created. Such an account is
