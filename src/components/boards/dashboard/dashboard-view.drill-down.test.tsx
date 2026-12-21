@@ -15,7 +15,7 @@
 // itself is real, because the fetch-the-item step is the half that proves the
 // modal shows the right ticket rather than an empty shell.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { WorkItem } from "@/types/models";
 
@@ -80,8 +80,14 @@ const ITEMS = [
 // sheet must render the FETCHED ticket, not the summary row it was clicked from.
 const FULL_W1 = { ...ITEMS[0], title: "Expired certificate", description: "full record" };
 
+/** What the mocked API answers; a test may swap them before rendering. */
+let board: typeof BOARD = BOARD;
+let items: ReturnType<typeof mkItem>[] = ITEMS;
+
 beforeEach(() => {
   vi.restoreAllMocks();
+  board = BOARD;
+  items = ITEMS;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL | Request) => {
@@ -93,9 +99,9 @@ beforeEach(() => {
         : u.includes("/interval-changes")
         ? { changes: [], truncated: false }
         : u.includes("/boards/")
-        ? BOARD
+        ? board
         : u.includes("/work-items") && !u.includes("work-item-types")
-        ? ITEMS
+        ? items
         : [];
       return new Response(JSON.stringify(body), { status: 200 });
     }),
@@ -145,5 +151,51 @@ describe("Sprint Health — clicking a ticket in the slippage drill-down", () =>
 
     await waitFor(() => expect(screen.getByTestId("detail-sheet")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: /ACME-1/ })).toBeNull();
+  });
+});
+
+// USMCPO-75: each Overview card opens the rows behind its own count
+// (`overviewRows`), not a second copy of the rule, so the two cannot disagree.
+describe("Sprint Health — the Overview cards", () => {
+  it("each Overview card's number equals the rows its list shows", async () => {
+    board = {
+      ...BOARD,
+      columns: [
+        BOARD.columns[0],
+        { id: "c3", key: "doing", name: "Doing", category: "IN_PROGRESS", sortOrder: 1 },
+        { ...BOARD.columns[1], sortOrder: 2 },
+      ],
+    };
+    items = [
+      ...ITEMS,
+      mkItem({ id: "w3", ticketNumber: 3, title: "Half done", columnKey: "doing" }),
+      mkItem({ id: "w4", ticketNumber: 4, title: "Shipped", columnKey: "done" }),
+    ];
+    renderBoard();
+    await waitFor(() => expect(screen.getAllByTestId("metric-total-items")[0]).toHaveTextContent("4"));
+
+    // Each list names its own tickets, so two lists of one item each cannot
+    // stand in for each other.
+    for (const [label, testId, title, tickets] of [
+      ["Total Items", "metric-total-items", "All items", ["ACME-1", "ACME-2", "ACME-3", "ACME-4"]],
+      ["Completed", "metric-completed", "Completed", ["ACME-4"]],
+      ["In Progress", "metric-in-progress", "In Progress", ["ACME-3"]],
+      ["Schedule Slippage", "metric-schedule-slippage", "Schedule Slippage", ["ACME-1"]],
+    ] as const) {
+      const shown = Number(screen.getAllByTestId(testId)[0].textContent);
+      expect(shown, label).toBeGreaterThan(0);
+      fireEvent.click(screen.getAllByRole("button", { name: new RegExp(`^${label}`) })[0]);
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("heading", { level: 2 })).toHaveTextContent(
+        `${title} · ${shown} item${shown === 1 ? "" : "s"}`,
+      );
+      const rows = within(dialog).getAllByRole("button", { name: /^ACME-\d/ });
+      expect(rows, label).toHaveLength(shown);
+      expect(rows.map((r) => /^ACME-\d+/.exec(r.getAttribute("aria-label") ?? r.textContent ?? "")?.[0]).sort(), label).toEqual(
+        [...tickets],
+      );
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
   });
 });

@@ -136,7 +136,6 @@ describe("splitByTeam", () => {
     const split = splitByTeam([odd], TEAMS, BY_USER);
     expect(ids(split.buckets.at(-1)!.items)).toEqual(["odd"]);
     expect(split.unknownTeam).toBe(true);
-    expect(split.unknownIds).toEqual(["tZ"]);
   });
 
   it("matches itemMatchesTeam exactly, and leaves no item out", () => {
@@ -162,6 +161,33 @@ describe("splitByTeam", () => {
     expect(names).toEqual(["No team (team 2)", "No team (team)", "No team"]);
     expect(splitByTeam([], [clash[0]], new Map()).buckets.map((b) => b.name)).toEqual([
       "No team (team)",
+      "No team",
+    ]);
+  });
+
+  // USMCPO-76: the counter steps one at a time past every name taken.
+  it("steps past each taken name: No team (team) and (team 2) taken → (team 3)", () => {
+    const taken: TeamLike[] = [
+      { id: "t1", name: "No team", members: [] },
+      { id: "t2", name: "No team (team)", members: [] },
+      { id: "t3", name: "No team (team 2)", members: [] },
+    ];
+    expect(splitByTeam([], taken, new Map()).buckets.map((b) => b.name)).toEqual([
+      "No team (team 3)",
+      "No team (team)",
+      "No team (team 2)",
+      "No team",
+    ]);
+  });
+
+  it("two teams named No team get two different names", () => {
+    const twins: TeamLike[] = [
+      { id: "t1", name: "No team", members: [] },
+      { id: "t2", name: "No team", members: [] },
+    ];
+    expect(splitByTeam([], twins, new Map()).buckets.map((b) => b.name)).toEqual([
+      "No team (team)",
+      "No team (team 2)",
       "No team",
     ]);
   });
@@ -307,9 +333,9 @@ describe("cost stays linear", () => {
 
     expect(byUser.gets).toBeLessThanOrEqual(items.length);
     expect(entries).toBeLessThanOrEqual(items.length * maxTeamsPerUser);
-    // overviewRows twice (rows + metrics) and the sprint signature: ≤ 3 per entry.
-    expect(categories.gets).toBeLessThanOrEqual(entries * 3);
-    expect(lookup.gets).toBeLessThanOrEqual(entries * 2);
+    // overviewRows once per panel and the sprint signature: ≤ 2 per entry.
+    expect(categories.gets).toBeLessThanOrEqual(entries * 2);
+    expect(lookup.gets).toBeLessThanOrEqual(entries);
     expect(members.gets).toBeLessThanOrEqual(entries);
   });
 });

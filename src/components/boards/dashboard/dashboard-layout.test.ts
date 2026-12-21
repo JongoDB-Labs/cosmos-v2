@@ -17,7 +17,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BY_TEAM_LAYOUT_LG } from "./dashboard-view";
+import { BY_TEAM_LAYOUT_LG, SPLIT_WIDGETS } from "./dashboard-view";
 
 const SOURCE = readFileSync(
   join("src", "components", "boards", "dashboard", "dashboard-view.tsx"),
@@ -114,7 +114,7 @@ describe("every widget has a grid position at every breakpoint", () => {
 // the constant is exported for this test.
 describe("the By team desktop layout", () => {
   it("places exactly the widgets By team keeps, with no overlap", () => {
-    const kept = widgetKeys().filter((k) => !["metrics", "workload", "burndown"].includes(k));
+    const kept = widgetKeys().filter((k) => !SPLIT_WIDGETS.has(k));
     expect(kept).toHaveLength(5);
     expect(BY_TEAM_LAYOUT_LG.map((c) => c.i).sort()).toEqual(kept.sort());
 

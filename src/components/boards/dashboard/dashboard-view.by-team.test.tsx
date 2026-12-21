@@ -10,7 +10,7 @@
 // No team 1; workload peaks 2 / 1 / 0; burn-down scopes 4 / 3 / 1. UTC and a
 // frozen Date, so nothing depends on the machine.
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
-import { render, screen, waitFor, fireEvent, within, act } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within, act, createEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -722,6 +722,24 @@ describe("panel memo compares what it renders", () => {
     );
   });
 
+  // USMCPO-76: `active` is in PanelBurndown's memo keys. The panel re-renders
+  // (`sameActive` compares startDate), but only the key rebuilds the series.
+  it("an earlier sprint start redraws the panel burn-downs", async () => {
+    const { qc } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    const before = await chartData(region("Bravo"), "burndown");
+    expect(before.length).toBeGreaterThan(0);
+    // 03-09 → 03-05 (a Thursday): four more days before today, one point each.
+    replies.intervals = INTERVALS.map((iv) =>
+      (iv as { id?: string }).id === "S" ? { ...iv, startDate: "2026-03-05T00:00:00.000Z" } : iv,
+    );
+    await invalidate(qc, "intervals", "p1");
+    await waitFor(async () =>
+      expect((await chartData(region("Bravo"), "burndown")).length).toBe(before.length + 4),
+    );
+  });
+
   it("a new completedAt inside S reaches Bravo's burn-down chart", async () => {
     const { qc } = setup();
     await ready(qc);
@@ -1031,6 +1049,19 @@ describe("saved widgets and requests", () => {
     await ready(qc);
     await chooseByTeam();
     fireEvent.click(screen.getByRole("link", { name: "Skip to other charts" }));
+    expect(document.activeElement?.textContent).toBe("Item charts below show Alpha only.");
+  });
+
+  // USMCPO-76: without preventDefault the browser also follows `#<id>`, adding
+  // a hash with a React id to the URL and a history entry.
+  it("the skip link's click does not follow its href", async () => {
+    const { qc } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    const link = screen.getByRole("link", { name: "Skip to other charts" });
+    const click = createEvent.click(link);
+    fireEvent(link, click);
+    expect(click.defaultPrevented).toBe(true);
     expect(document.activeElement?.textContent).toBe("Item charts below show Alpha only.");
   });
 });

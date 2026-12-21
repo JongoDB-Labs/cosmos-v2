@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.588.1",
+    date: "2026-12-21",
+    title: "Long team names wrap on the Dashboard",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Dashboard By team: a long team name now wraps inside its panel, the text below the panels and the list a panel opens, instead of running past the edge.",
+      },
+    ],
+  },
+  {
     version: "2.588.0",
     date: "2026-12-18",
     title: "See when someone is over 100% across projects",
