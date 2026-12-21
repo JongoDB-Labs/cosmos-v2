@@ -42,7 +42,9 @@ describe("legacy /finance -> /accounting redirects", () => {
     expect(LEGACY_ORG_PATH_REDIRECTS).toEqual({
       "/issues": "/work-items",
       "/issues/labels": "/work-items/labels",
-      "/pm-dashboard": "/program-management",
+      // USMCPO-60: both old names of the Portfolio page, one hop each.
+      "/pm-dashboard": "/portfolio",
+      "/program-management": "/portfolio",
       "/finance": "/accounting/finance",
       // The old ledger page has no 1:1 successor — its panels are tabs on the
       // Finance page now.

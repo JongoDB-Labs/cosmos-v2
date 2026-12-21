@@ -23,6 +23,14 @@ describe("buildCrumbs", () => {
     ]);
   });
 
+  it("names the Portfolio page Portfolio (USMCPO-60)", () => {
+    const orgs = [{ slug: "acme", name: "Acme" }];
+    expect(buildCrumbs("/acme/portfolio", orgs)).toEqual([
+      { label: "Acme", href: "/acme" },
+      { label: "Portfolio", href: "/acme/portfolio" },
+    ]);
+  });
+
   it("returns org chip even when no match found", () => {
     expect(buildCrumbs("/unknown", [])).toEqual([
       { label: "unknown", href: "/unknown" },

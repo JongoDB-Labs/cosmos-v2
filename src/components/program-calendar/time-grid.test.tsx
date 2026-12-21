@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, within } from "@testing-library/react";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/acme/program-management" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/acme/portfolio" }));
 
 import { TimeGrid } from "./time-grid";
 import { MonthGrid, type CalendarEvent } from "./month-grid";

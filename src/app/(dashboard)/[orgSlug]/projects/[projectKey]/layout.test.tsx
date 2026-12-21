@@ -158,7 +158,7 @@ describe("a project-reading page outside projects/[projectKey] checks visibility
     const reading = outside.filter((f) => /prisma\.project\.(findFirst|findUnique|findMany)\s*\(/.test(code(f)));
     // Guards the scan itself. Before this line it matched only by-key reads,
     // of which none remain outside the folder, so it checked nothing.
-    expect(reading).toContain("src/app/(dashboard)/[orgSlug]/program-management/page.tsx");
+    expect(reading).toContain("src/app/(dashboard)/[orgSlug]/portfolio/page.tsx");
     const offenders = reading.filter(
       (f) => !/\b(?:canReadProject|canReadInProject|isProjectVisible|getVisibleProjectIds|getReadableProjectIds)\s*\(/.test(code(f)),
     );

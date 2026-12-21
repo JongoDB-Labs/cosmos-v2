@@ -28,20 +28,32 @@ import {
   programManagementSameSiteOrigin,
   programManagementSignInUrl,
 } from "@/lib/pm/embed";
+import { nameableProjectIds } from "@/lib/pm/allocation-totals.server";
+import { loadPortfolioPeople, loadProjectCards, portfolioScope } from "@/lib/pm/portfolio.server";
+import { ProjectCards } from "@/components/portfolio/project-cards";
+import { PeopleView } from "@/components/portfolio/people-view";
 import { ProjectPicker } from "./project-picker";
 import { EmbeddedDashboard } from "./embedded-dashboard";
-import { ProgramViews, parseProgramView, type ProgramView } from "./program-views";
+import { PortfolioViews, parsePortfolioView, portfolioHref, type PortfolioView } from "./program-views";
 
 type PageParams = {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ project?: string; view?: string }>;
+  // A repeated `?project=` arrives as an array; see `projectParam`.
+  searchParams: Promise<{ project?: string | string[]; view?: string | string[] }>;
 };
 
+/** `?project=` as one key, or null. A repeated parameter counts as no project,
+ *  for every view, the picker, the lookup and the outside dashboard's redirect. */
+function projectParam(raw: string | string[] | undefined): string | null {
+  return typeof raw === "string" && raw !== "" ? raw : null;
+}
+
 /**
- * Program Management — the one place program work is read across the org.
+ * Portfolio (was Program Management, USMCPO-60) — the one place program work
+ * is read across the org.
  *
- * It replaces the org-wide PM Dashboard roll-up at /pm-dashboard (which
- * redirects here) and is the destination for the per-project PM Dashboard tab,
+ * It replaces the org-wide PM Dashboard roll-up at /pm-dashboard and the old
+ * /program-management address (both redirect here) and is the destination for the per-project PM Dashboard tab,
  * which is no longer offered on new projects. The rest of that migration --
  * folding the registers into the unified work-item ontology so a deliverable,
  * a milestone and a risk are one kind of record rather than six tables -- is
@@ -52,18 +64,20 @@ type PageParams = {
  * answers ("how is the program doing") is asked of the portfolio as often as
  * of one project, and a segment forces a choice before the page can load.
  *
- * Two views, `?view=calendar` and the overview. The calendar is the program
- * calendar that used to live on each project's PM Dashboard tab, brought here
- * org-wide with its overlays. That tab is untouched; existing projects keep it.
+ * Four views (program-views.tsx): Projects (the default; one card per
+ * project), People (everyone's allocation across projects), Overview (the
+ * registers, or the outside dashboard where one is set) and Calendar (the
+ * program calendar that used to live on each project's PM Dashboard tab,
+ * brought here org-wide with its overlays; that tab is untouched).
  *
  * Cache Components: `params`, `searchParams` and the cookie read in
  * `getAuthContext` all live inside the <Suspense> boundary below. Awaiting any
  * of them in the default export breaks instant validation.
  */
-export default function ProgramManagementPage({ params, searchParams }: PageParams) {
+export default function PortfolioPage({ params, searchParams }: PageParams) {
   return (
     <Suspense fallback={null}>
-      <ProgramManagementLoading params={params} searchParams={searchParams} />
+      <PortfolioLoading params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
@@ -81,13 +95,13 @@ export default function ProgramManagementPage({ params, searchParams }: PagePara
  * reads the session above this page, so the page renders per request anyway.
  * This only makes the setting a request-time read.
  */
-async function ProgramManagementLoading({ params, searchParams }: PageParams) {
+async function PortfolioLoading({ params, searchParams }: PageParams) {
   await connection();
   const embedded = programManagementEmbedUrl() !== null;
-  const view = parseProgramView((await searchParams).view);
+  const view = parsePortfolioView((await searchParams).view);
   return (
-    <Suspense fallback={<ProgramManagementSkeleton embedded={embedded} view={view} />}>
-      <ProgramManagementContent params={params} searchParams={searchParams} />
+    <Suspense fallback={<PortfolioSkeleton embedded={embedded} view={view} />}>
+      <PortfolioContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
@@ -104,20 +118,21 @@ function pageWidth(embedded: boolean): NonNullable<PageShellProps["maxWidth"]> {
  * the component that actually reads auth, scope and permissions, rather than
  * the Suspense shell, which has no behaviour to assert.
  */
-export async function ProgramManagementContent({ params, searchParams }: PageParams) {
+export async function PortfolioContent({ params, searchParams }: PageParams) {
   const { orgSlug } = await params;
   const query = await searchParams;
-  const view = parseProgramView(query.view);
+  const view = parsePortfolioView(query.view);
+  const requestedKey = projectParam(query.project);
   const ctx = await getAuthContext(orgSlug);
   if (!ctx) redirect("/");
 
   // Derived from the sidebar's own declaration rather than restated here --
   // two copies of one rule is how a page and its nav entry drift apart.
-  if (!canViewPage(ctx.permissions, "/program-management")) {
+  if (!canViewPage(ctx.permissions, "/portfolio")) {
     return (
       // The skeleton's width, so the notice does not arrive in a narrower box.
-      <PageShell title="Program Management" maxWidth={pageWidth(programManagementEmbedUrl() !== null)}>
-        <NoPageAccess what="program management" />
+      <PageShell title="Portfolio" maxWidth={pageWidth(programManagementEmbedUrl() !== null)}>
+        <NoPageAccess what="the portfolio" />
       </PageShell>
     );
   }
@@ -127,7 +142,11 @@ export async function ProgramManagementContent({ params, searchParams }: PagePar
   // still has this calendar, and the same-site move below is about signing
   // the frame in, which the calendar has no part in.
   if (view === "calendar") {
-    return programCalendarView(ctx, orgSlug, query.project ?? null);
+    return programCalendarView(ctx, orgSlug, requestedKey);
+  }
+  // Projects and People are built in on every instance too.
+  if (view === "projects" || view === "people") {
+    return portfolioView(ctx, orgSlug, view, requestedKey);
   }
 
   // An instance can show an outside dashboard here instead, while the
@@ -141,16 +160,24 @@ export async function ProgramManagementContent({ params, searchParams }: PagePar
     // never be signed in, and every sign-in loops back to its sign-in page.
     // Go to this instance's address that shares the dashboard's site, when it
     // has one (src/lib/pm/embed.ts).
+    //
+    // `view=` is written even though Overview is not the default, so the move
+    // lands on Overview. The reader's own `?project=` is forwarded as is; the
+    // page it lands on applies the naming rule to it.
     const here = publicOriginFromHeaders(await headers());
     const there = here ? programManagementSameSiteOrigin(here) : null;
-    if (there) redirect(`${there}/${encodeURIComponent(orgSlug)}/program-management`);
+    if (there) redirect(there + portfolioHref(orgSlug, "overview", requestedKey, { explicitView: true }));
+    // The frame is not filtered by project, and has no picker. A picked project
+    // the reader may name is still kept in the view switch, so it survives
+    // Projects -> Overview -> People. Nothing is read without `?project=`.
+    const keptKey = requestedKey ? await nameableKey(ctx, requestedKey) : null;
     return (
       <PageShell
-        tourAnchor="program-management"
-        title="Program Management"
+        tourAnchor="portfolio"
+        title="Portfolio"
         maxWidth={pageWidth(true)}
         wrapActions
-        actions={<ProgramViews orgSlug={orgSlug} view="overview" projectKey={null} />}
+        actions={<PortfolioViews orgSlug={orgSlug} view="overview" projectKey={keptKey} />}
       >
         <EmbeddedDashboard src={embed.href} signInSrc={programManagementSignInUrl()?.href ?? embed.href} />
       </PageShell>
@@ -165,7 +192,7 @@ export async function ProgramManagementContent({ params, searchParams }: PagePar
 
   const { visibleProjects, selected, scopeIds, goalScopeIds, milestoneScopeIds } = await programScope(
     ctx,
-    query.project ?? null,
+    requestedKey,
   );
   const selectedKey = selected?.key ?? null;
 
@@ -237,8 +264,8 @@ export async function ProgramManagementContent({ params, searchParams }: PagePar
 
   return (
     <PageShell
-      tourAnchor="program-management"
-      title="Program Management"
+      tourAnchor="portfolio"
+      title="Portfolio"
       maxWidth={pageWidth(false)}
       description={
         selected
@@ -248,8 +275,8 @@ export async function ProgramManagementContent({ params, searchParams }: PagePar
       wrapActions
       actions={
         <>
-          <ProgramViews orgSlug={orgSlug} view="overview" projectKey={selectedKey} />
-          <ProjectPicker orgSlug={orgSlug} projects={visibleProjects} selectedKey={selectedKey} />
+          <PortfolioViews orgSlug={orgSlug} view="overview" projectKey={selectedKey} />
+          <ProjectPicker orgSlug={orgSlug} projects={visibleProjects} selectedKey={selectedKey} view="overview" />
         </>
       }
     >
@@ -319,8 +346,80 @@ export async function ProgramManagementContent({ params, searchParams }: PagePar
 }
 
 /**
- * The projects in scope, shared by both views so they cannot disagree about
- * what the reader may see.
+ * `key` when it names a project the reader may name (the Projects and People
+ * rule), else null. One targeted read, for the outside dashboard's view switch.
+ */
+async function nameableKey(ctx: AuthContext, key: string): Promise<string | null> {
+  const project = await prisma.project.findFirst({
+    where: { orgId: ctx.orgId, key, archived: false },
+    select: { id: true },
+  });
+  if (!project) return null;
+  return (await nameableProjectIds(ctx, [project.id])).has(project.id) ? key : null;
+}
+
+/**
+ * Projects and People (USMCPO-60). Their own scope rule, the staffing
+ * screen's: a project is named only when the reader can see it and passes
+ * PROJECT_READ and ANALYTICS_READ on it (src/lib/pm/portfolio.server.ts).
+ * Overview and Calendar keep `programScope` below, unchanged.
+ */
+async function portfolioView(
+  ctx: AuthContext,
+  orgSlug: string,
+  view: Extract<PortfolioView, "projects" | "people">,
+  requestedKey: string | null,
+) {
+  const embedded = programManagementEmbedUrl() !== null;
+  const [org, scope] = await Promise.all([
+    prisma.organization.findUnique({ where: { id: ctx.orgId }, select: { name: true } }),
+    portfolioScope(ctx, requestedKey),
+  ]);
+  if (!org) notFound();
+  const selectedKey = scope.selected?.key ?? null;
+  const { people, teams } = await loadPortfolioPeople(ctx, scope);
+  const cards = view === "projects" ? await loadProjectCards(ctx, scope, people, new Date()) : [];
+  const where = scope.selected ? scope.selected.name : `every project in ${org.name} you can see`;
+
+  return (
+    <PageShell
+      tourAnchor="portfolio"
+      title="Portfolio"
+      maxWidth={pageWidth(embedded)}
+      description={view === "projects" ? `Projects: ${where}` : `People's allocation: ${where}`}
+      wrapActions
+      actions={
+        <>
+          <PortfolioViews orgSlug={orgSlug} view={view} projectKey={selectedKey} />
+          <ProjectPicker
+            orgSlug={orgSlug}
+            projects={scope.nameable.map((p) => ({ key: p.key, name: p.name }))}
+            selectedKey={selectedKey}
+            view={view}
+          />
+        </>
+      }
+    >
+      {view === "projects" ? (
+        <ProjectCards orgSlug={orgSlug} cards={cards} />
+      ) : (
+        <PeopleView
+          // Keyed by the picked project, so a team of one project can't stay
+          // picked after switching to another.
+          key={selectedKey ?? ""}
+          orgSlug={orgSlug}
+          projects={scope.nameable.map((p) => ({ projectId: p.id, key: p.key, name: p.name }))}
+          people={people}
+          teams={teams}
+        />
+      )}
+    </PageShell>
+  );
+}
+
+/**
+ * The projects in scope for Overview and Calendar, shared by both so they
+ * cannot disagree about what the reader may see.
  */
 async function programScope(ctx: AuthContext, requestedKey: string | null) {
   // Every project the viewer may see, narrowed exactly as the Projects list
@@ -433,8 +532,8 @@ async function programCalendarView(ctx: AuthContext, orgSlug: string, requestedK
 
   return (
     <PageShell
-      tourAnchor="program-management"
-      title="Program Management"
+      tourAnchor="portfolio"
+      title="Portfolio"
       maxWidth={pageWidth(embedded)}
       description={
         selected
@@ -444,7 +543,7 @@ async function programCalendarView(ctx: AuthContext, orgSlug: string, requestedK
       wrapActions
       actions={
         <>
-          <ProgramViews orgSlug={orgSlug} view="calendar" projectKey={selectedKey} />
+          <PortfolioViews orgSlug={orgSlug} view="calendar" projectKey={selectedKey} />
           <ProjectPicker orgSlug={orgSlug} projects={visibleProjects} selectedKey={selectedKey} view="calendar" />
         </>
       }
@@ -508,7 +607,36 @@ function UnderConstruction() {
  * like the content for each mode: the framed dashboard has only a title, a
  * toolbar and the frame, so its skeleton promises no picker and no panels.
  */
-function ProgramManagementSkeleton({ embedded, view }: { embedded: boolean; view: ProgramView }) {
+function PortfolioSkeleton({ embedded, view }: { embedded: boolean; view: PortfolioView }) {
+  if (view === "projects" || view === "people") {
+    return (
+      <div className={pageShellBoxClassName(pageWidth(embedded))}>
+        <div className="mb-5 flex items-start justify-between gap-4 md:mb-8">
+          <div className="min-w-0">
+            <Skeleton className="h-8 w-64" />
+            <Skeleton className="mt-2 h-4 w-96" />
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Skeleton className="h-8 w-72" />
+            <Skeleton className="h-9 w-56" />
+          </div>
+        </div>
+        {view === "projects" ? (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <Skeleton key={i} className="h-48 w-full rounded-[var(--radius)]" />
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <Skeleton key={i} className="h-12 w-full rounded-[var(--radius)]" />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
   if (view === "calendar") {
     return (
       <div className={pageShellBoxClassName(pageWidth(embedded))}>

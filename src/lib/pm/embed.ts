@@ -1,8 +1,8 @@
 import { servedAddresses } from "@/lib/deploy/served-addresses";
 
 /**
- * An outside program-management dashboard shown inside the Program Management
- * page, in place of the built-in roll-up, for as long as
+ * An outside program-management dashboard shown inside the Portfolio
+ * page (its Overview view), in place of the built-in roll-up, for as long as
  * `PROGRAM_MANAGEMENT_EMBED_URL` is set.
  *
  * It is a stopgap: the built-in page is where program work is meant to live,
@@ -81,7 +81,7 @@ export function programManagementSignInUrl(
 }
 
 /**
- * Where to send someone who opened Program Management at an address where the
+ * Where to send someone who opened Portfolio at an address where the
  * dashboard can never be signed in, or null to stay where they are.
  *
  * Measured on prod 2026-11-11: an instance served at two addresses (an old and
