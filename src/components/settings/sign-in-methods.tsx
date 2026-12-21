@@ -40,7 +40,7 @@ function errorText(code: string): string {
     case "ms_cancelled":
       return "Connecting was cancelled.";
     case "ms_admin_approval":
-      return "Your organization's IT must approve COSMOS before you can connect Microsoft.";
+      return "Your organization's IT must approve this app before you can connect Microsoft.";
     case "ms_refused":
       return "Microsoft refused the sign-in. Try again, or ask your administrator.";
     case "not_configured":

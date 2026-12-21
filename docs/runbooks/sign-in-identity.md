@@ -97,14 +97,14 @@ Add a partner:
    to Partner email domains. NEVER add those domains to Trusted email domains or
    `MICROSOFT_TRUSTED_DOMAINS`; the save refuses an overlap, and the page warns
    if the env var gains one later.
-3. Ask the partner's IT whether COSMOS needs their admin approval (Entra often
+3. Ask the partner's IT whether this app needs their admin approval (Entra often
    blocks user consent for apps from unverified publishers), and whether app
    assignment is required (then they assign the people who should use it).
 4. With a partner listed, sign-in starts at Microsoft's `organizations`
    endpoint, so everyone signs in at their HOME directory. A guest object in
    your own directory is no longer the normal way in, but it still allows a
    sign-in under your directory's rules if the person picks your directory
-   ("Sign in to an organization"). Remove guest objects COSMOS doesn't need.
+   ("Sign in to an organization"). Remove guest objects this app doesn't need.
 
 Invite partner users:
 - Before inviting, check they don't already have an account under another
@@ -117,7 +117,7 @@ Invite partner users:
   listed) for a new 10 minutes.
 - If an invitation expired before the first sign-in, re-invite.
 - Someone whose Microsoft sign-in name isn't the invited address can't sign up
-  with Microsoft (they see "No COSMOS invite found" or an unverified-address
+  with Microsoft (they see "No invitation found" or an unverified-address
   message). Invite them with "Email & password"; after their first sign-in they
   connect Microsoft from Profile.
 - Never add a partner user's address to `INTERNAL_ADMINS`.

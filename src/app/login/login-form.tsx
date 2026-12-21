@@ -34,10 +34,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   ms_wrong_tenant: "This Microsoft account isn't from an organization this site accepts.",
   ms_cancelled: "Sign-in was cancelled.",
   ms_admin_approval:
-    "Your organization's IT must approve COSMOS before you can sign in with Microsoft. Ask them, or sign in another way.",
+    "Your organization's IT must approve this app before you can sign in with Microsoft. Ask them, or sign in another way.",
   ms_refused: "Microsoft refused the sign-in. Try again, or ask your administrator.",
   partner_no_invite:
-    "No COSMOS invite found for this Microsoft account. If you already have a COSMOS account, sign in your usual way and connect Microsoft from your profile; otherwise ask your admin for an invite.",
+    "No invitation found for this Microsoft account. If you already have an account here, sign in your usual way and connect Microsoft from your profile; otherwise ask your admin for an invite.",
   partner_ambiguous: "This Microsoft account matches more than one invitation. Ask your admin.",
   ms_setup_incomplete:
     "Your administrator needs to finish setting up Microsoft sign-in. If you can sign in another way, you can connect Microsoft from your profile.",

@@ -59,7 +59,7 @@ const RELEASES: Release[] = [
       },
       {
         kind: "improvement",
-        text: "Microsoft sign-in now says when you cancelled, or when your organization's IT must approve COSMOS, instead of \"Sign-in expired\".",
+        text: "Microsoft sign-in now says when you cancelled, or when your organization's IT must approve the app, instead of \"Sign-in expired\".",
       },
       {
         kind: "improvement",
