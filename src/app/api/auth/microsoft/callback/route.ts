@@ -156,9 +156,12 @@ async function signInWithMicrosoft(request: NextRequest): Promise<NextResponse> 
 
   // A round trip started as a Connect whose Connect request is gone (e.g. a
   // Google Connect in another tab replaced it) does not fall through to a
-  // sign-in, which could create an account or replace the session. This
-  // relies on the authority cookie: if it is gone too (both last 5 minutes),
-  // the round trip is an ordinary sign-in.
+  // sign-in, which could create an account or replace the session. This relies
+  // on the authority cookie. It is set with the state cookie and lasts as long
+  // (5 minutes), so an expired round trip already stopped at invalid_state
+  // above. Only a round trip whose authority cookie was never set (started
+  // before this code) or was cleared while the state cookie survived runs as a
+  // sign-in.
   if (recorded?.mode === "connect" && !connect) {
     const res = NextResponse.redirect(connectOutcomeUrl(origin, "/", { error: "session_changed" }));
     res.cookies.delete(MS_STATE_COOKIE);

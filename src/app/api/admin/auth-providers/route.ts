@@ -58,8 +58,9 @@ const putSchema = z
   })
   // Microsoft REQUIRES a tenant. A blank one falls back to the /common endpoint
   // (see microsoftTenant in lib/auth/microsoft), which single-tenant app
-  // registrations reject at the authorize step with AADSTS50194; the callback
-  // shows that as "Microsoft refused the sign-in" and logs the AADSTS number.
+  // registrations reject at the authorize step with AADSTS50194, most likely on
+  // Microsoft's own error page. If Microsoft does redirect back, the callback
+  // shows "Microsoft refused the sign-in" and logs the AADSTS number.
   // Google has no tenant concept, so this is conditional rather than a plain
   // required field.
   .refine((v) => v.provider !== "microsoft" || (v.tenant?.trim().length ?? 0) > 0, {
