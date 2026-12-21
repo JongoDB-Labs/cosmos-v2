@@ -20,6 +20,14 @@ interface ProviderStatus {
    *  environment adds (read-only in this form). */
   trustedDomains?: string[];
   envTrustedDomains?: string[];
+  /** Microsoft only: partner directories and their email domains. */
+  partnerTenants?: string[];
+  partnerDomains?: string[];
+  /** Microsoft only: the stored settings' revision, sent back with a save so
+   *  a stale form can't overwrite someone else's change. */
+  revision?: string | null;
+  /** Microsoft only: setup warnings for what is stored now. */
+  warnings?: string[];
 }
 
 /** "example.com, example.org" → ["example.com", "example.org"]. The server
@@ -47,6 +55,8 @@ export function SignInProvidersManager() {
   // Whether the stored list reached the form. Until it has, an empty field
   // means "unknown", and saving must not send [] (which clears the list).
   const [domainsLoaded, setDomainsLoaded] = useState(false);
+  const [partnerTenants, setPartnerTenants] = useState("");
+  const [partnerDomains, setPartnerDomains] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -74,6 +84,8 @@ export function SignInProvidersManager() {
         setClientId(m?.clientId ?? "");
         setTenant(m?.tenant ?? "");
         setTrustedDomains((m?.trustedDomains ?? []).join(", "));
+        setPartnerTenants((m?.partnerTenants ?? []).join(", "));
+        setPartnerDomains((m?.partnerDomains ?? []).join(", "));
         setDomainsLoaded(true);
         const g = j.providers?.google;
         setGEnabled(g?.configured ? (g.enabled ?? true) : true);
@@ -147,7 +159,14 @@ export function SignInProvidersManager() {
           clientId: clientId.trim(),
           clientSecret: clientSecret.trim() || undefined,
           tenant: tenant.trim() || null,
-          ...((domainsLoaded || trustedDomains.trim() !== "") && { trustedDomains: parseDomains(trustedDomains) }),
+          // Lists go only once the stored ones reached the form: an empty field
+          // before that means "unknown", and [] would clear the stored list.
+          ...(domainsLoaded && {
+            trustedDomains: parseDomains(trustedDomains),
+            partnerTenants: parseDomains(partnerTenants),
+            partnerDomains: parseDomains(partnerDomains),
+          }),
+          revision: ms?.revision ?? null,
           enabled,
         }),
       });
@@ -231,7 +250,7 @@ export function SignInProvidersManager() {
             />
             <p className="text-[11px] text-[var(--text-muted)]">
               Normally the <b>Directory (tenant) ID</b> from the app&apos;s Overview page,
-              which locks sign-in to that organization. Use{" "}
+              which locks sign-in to that directory (plus any partner directories below). Use{" "}
               <span className="font-mono">common</span> only if the app registration is
               multi-tenant — a single-tenant app rejects it with{" "}
               <span className="font-mono">AADSTS50194</span>.
@@ -281,6 +300,49 @@ export function SignInProvidersManager() {
               </p>
             )}
           </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="ms-partner-tenants">Partner directories (tenant IDs)</Label>
+            <Input
+              id="ms-partner-tenants"
+              value={partnerTenants}
+              onChange={(e) => setPartnerTenants(e.target.value)}
+              placeholder="00000000-0000-0000-0000-000000000000"
+              aria-describedby="ms-partner-tenants-help"
+            />
+            <p id="ms-partner-tenants-help" className="text-[11px] text-[var(--text-muted)]">
+              Directories, besides this tenant, whose accounts may sign up with an invite.
+              Their people can only create a new account for an invited address; someone who
+              already has an account here connects Microsoft from their profile. Listing one
+              moves all Microsoft sign-in to the multi-organization endpoint, so the app
+              registration must accept accounts in any organizational directory (multi-tenant);
+              a single-tenant one stops every Microsoft sign-in. Guests of this tenant whose home
+              directory isn&apos;t listed are refused.
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <Label htmlFor="ms-partner-domains">Partner email domains</Label>
+            <Input
+              id="ms-partner-domains"
+              value={partnerDomains}
+              onChange={(e) => setPartnerDomains(e.target.value)}
+              placeholder="partner.example"
+              aria-describedby="ms-partner-domains-help"
+            />
+            <p id="ms-partner-domains-help" className="text-[11px] text-[var(--text-muted)]">
+              Sign-in names on these domains count only for partner directories, never for
+              this tenant. Never list them under Trusted email domains too.
+            </p>
+          </div>
+
+          {(ms?.warnings ?? []).length > 0 && (
+            <ul role="status" className="space-y-1 text-[11px] font-medium text-[var(--status-warning-text,#b45309)]">
+              {(ms?.warnings ?? []).map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          )}
 
           <label className="flex items-center gap-2 text-sm">
             <input

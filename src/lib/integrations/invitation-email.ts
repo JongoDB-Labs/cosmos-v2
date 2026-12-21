@@ -115,7 +115,7 @@ export async function sendInvitationEmail(params: {
   const textBody = [
     `${params.inviterName} has invited you to join ${params.orgName} on ${brand}.`,
     "",
-    `Sign in with your Google account to accept:`,
+    `Sign in with Google or Microsoft to accept:`,
     params.acceptUrl,
     "",
     "If you didn't expect this invitation, you can ignore this email.",

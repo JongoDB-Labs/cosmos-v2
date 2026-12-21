@@ -4,6 +4,7 @@ import { hashPassword } from "@/lib/auth/password";
 import { generateTempPassword } from "@/lib/auth/temp-password";
 import { ConflictError } from "@/lib/rbac/check";
 import { escapeLike } from "@/lib/query/like";
+import { withAddressLock } from "@/lib/auth/first-party-identity";
 
 /** Valid values for Invitation.signInMethod / the invite API. */
 export const SIGN_IN_METHODS = ["oauth", "email_password"] as const;
@@ -50,8 +51,14 @@ export async function provisionEmailPasswordInvite(params: {
   mfaRequired: boolean;
   client?: Prisma.TransactionClient;
 }): Promise<ProvisionResult> {
-  const db = params.client ?? prisma;
+  if (!params.client) {
+    return prisma.$transaction((tx) => provisionEmailPasswordInvite({ ...params, client: tx }));
+  }
+  const db = params.client;
   const email = params.email.trim().toLowerCase();
+  // Serialized with every first-party account create for this address
+  // (Google, Microsoft), so a first sign-in can't race this into two accounts.
+  await withAddressLock(db, email);
 
   const existing = await db.user.findFirst({
     where: { email: { equals: escapeLike(email), mode: "insensitive" } },

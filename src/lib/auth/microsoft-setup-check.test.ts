@@ -74,3 +74,32 @@ describe("warnMicrosoftSetup", () => {
     expect(String(warn.mock.calls[0][0])).toMatch(/No trusted email domains are set/);
   });
 });
+
+describe("microsoftSetupWarnings: partner directories", () => {
+  const PINNED = "11111111-1111-4111-8111-111111111111";
+  const PARTNER = "22222222-2222-4222-8222-222222222222";
+
+  it("names the partner directories, and says when no partner domain lets anyone sign up", () => {
+    const lines = microsoftSetupWarnings({ enabled: true, tenant: PINNED, partnerTenants: [PARTNER], partnerDomains: [] }, ["home.example"]);
+    expect(lines.some((l) => l.includes(PARTNER))).toBe(true);
+    expect(lines.some((l) => /no partner email domains/.test(l))).toBe(true);
+    const ok = microsoftSetupWarnings(
+      { enabled: true, tenant: PINNED, partnerTenants: [PARTNER], partnerDomains: ["partner.example"] },
+      ["home.example"],
+    );
+    expect(ok.some((l) => /no partner email domains/.test(l))).toBe(false);
+  });
+
+  it("says nothing about partners for a tenant that ignores the list", () => {
+    const lines = microsoftSetupWarnings({ enabled: true, tenant: "common", partnerTenants: [PARTNER] }, ["home.example"]);
+    expect(lines.some((l) => l.includes(PARTNER))).toBe(false);
+  });
+
+  it("warns when a partner domain is now also trusted (e.g. the env var changed)", () => {
+    const lines = microsoftSetupWarnings(
+      { enabled: true, tenant: PINNED, partnerTenants: [PARTNER], partnerDomains: ["partner.example"] },
+      ["home.example", "partner.example"],
+    );
+    expect(lines.some((l) => /both a partner email domain and a trusted email domain/.test(l))).toBe(true);
+  });
+});

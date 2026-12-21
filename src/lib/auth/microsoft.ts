@@ -20,6 +20,9 @@ import { emailDomain, normalizeDomain } from "@/lib/auth/allowed-domains";
  * so the callback refuses tokens from every other tenant.
  */
 export const MS_STATE_COOKIE = "ms_oauth_state";
+/** `<state>:<authority>:<signin|connect>`, set by the sign-in and Connect
+ *  starts so the token exchange uses the authority the round trip began with. */
+export const MS_AUTHORITY_COOKIE = "ms_oauth_authority";
 
 const AUTHORITY = "https://login.microsoftonline.com";
 // Minimal user-consent scopes: identity + read own profile + refresh token.
@@ -105,7 +108,91 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Pinning decides who may sign in, not which addresses count: those follow the
  * same rule either way (see verifiedMicrosoftEmails).
  */
-export type MicrosoftTenantPolicy = { kind: "multi" } | { kind: "pinned"; tenantId: string };
+export type MicrosoftTenantPolicy =
+  | { kind: "multi" }
+  | { kind: "pinned"; tenantId: string }
+  /** A pinned directory plus partner directories (partnerTenants). Tokens from
+   *  `pinnedId` follow today's rules; tokens from `partnerIds` are partners. */
+  | { kind: "listed"; pinnedId: string; partnerIds: string[] };
+
+/** Most partner directories one deployment may list. */
+export const MAX_PARTNER_TENANTS = 20;
+/** Most partner email domains one deployment may list. */
+export const MAX_PARTNER_DOMAINS = 20;
+
+/** True for a GUID directory id (any case). */
+export function isTenantGuid(v: string): boolean {
+  return GUID.test(v);
+}
+
+/** True when `tenant` pins one directory (a GUID or a domain), as opposed to
+ *  `common`, `organizations`, `consumers` or the personal-account tenant. Only
+ *  such a tenant may carry partner directories. */
+export function isPinnedDirectoryTenant(tenant?: string | null): boolean {
+  const t = (tenant ?? "").trim().toLowerCase();
+  if (!t) return false;
+  return t !== "common" && t !== "organizations" && t !== "consumers" && t !== MSA_TENANT_ID;
+}
+
+/**
+ * The one normalization rule for partner directories, used on save AND read,
+ * with no network lookup: each entry a GUID, lowercased, deduped, at most
+ * MAX_PARTNER_TENANTS, never the personal-account tenant. Returns null when the
+ * value breaks a rule (a save refuses it; a read treats it as []).
+ */
+export function normalizePartnerTenants(raw: unknown): string[] | null {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) return null;
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== "string") return null;
+    const t = v.trim().toLowerCase();
+    if (!GUID.test(t) || t === MSA_TENANT_ID) return null;
+    if (!out.includes(t)) out.push(t);
+  }
+  return out.length > MAX_PARTNER_TENANTS ? null : out;
+}
+
+/** Same rules as trusted domains (normalizeTrustedDomain), at most
+ *  MAX_PARTNER_DOMAINS. Null when any entry is not a domain. */
+export function normalizePartnerDomains(raw: unknown): string[] | null {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) return null;
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== "string") return null;
+    const d = normalizeTrustedDomain(v);
+    if (!d) return null;
+    if (!out.includes(d)) out.push(d);
+  }
+  return out.length > MAX_PARTNER_DOMAINS ? null : out;
+}
+
+/**
+ * The authority segment a sign-in or Connect starts with, decided from the
+ * stored settings alone (no network lookup). `organizations` when the tenant
+ * pins a directory and partner directories (other than the tenant itself, when
+ * it is a GUID) are listed: Microsoft then signs each person in at their home
+ * directory, and the callback's `tid` check admits only the pinned and partner
+ * directories. Otherwise today's tenant.
+ */
+export function microsoftAuthority(cfg: { tenant?: string | null; partnerTenants?: readonly string[] | null }): string {
+  const tenant = microsoftTenant(cfg.tenant);
+  if (!isPinnedDirectoryTenant(tenant)) return tenant;
+  const t = tenant.toLowerCase();
+  const others = (cfg.partnerTenants ?? []).filter((id) => id !== t);
+  return others.length > 0 ? "organizations" : tenant;
+}
+
+/** Whether a token from `tid` is admitted, and as what: `home` follows today's
+ *  rules (the pinned directory, or any directory when the policy is multi);
+ *  `partner` is a listed partner directory. Null: refuse. */
+export function tenantAdmission(policy: MicrosoftTenantPolicy, tid: string): "home" | "partner" | null {
+  if (policy.kind === "multi") return "home";
+  if (policy.kind === "pinned") return tid === policy.tenantId ? "home" : null;
+  if (tid === policy.pinnedId) return "home";
+  return policy.partnerIds.includes(tid) ? "partner" : null;
+}
 
 const tenantIdCache = new Map<string, string>();
 
@@ -136,14 +223,22 @@ async function tenantIdForDomain(domain: string): Promise<string> {
   return id;
 }
 
+/**
+ * The policy for the stored settings. A pinned directory plus a non-empty
+ * partner list (already read-normalized) is `listed`, with the pinned id
+ * dropped from the partners; anything else is today's result, list ignored.
+ * A domain tenant whose lookup fails throws, so no token is admitted.
+ */
 export async function resolveMicrosoftTenantPolicy(
   configured?: string | null,
+  partnerTenants: readonly string[] = [],
 ): Promise<MicrosoftTenantPolicy> {
   const t = microsoftTenant(configured).toLowerCase();
   if (t === "common" || t === "organizations") return { kind: "multi" };
   if (t === "consumers") return { kind: "pinned", tenantId: MSA_TENANT_ID };
   const tenantId = GUID.test(t) ? t : await tenantIdForDomain(t);
-  return { kind: "pinned", tenantId };
+  if (tenantId === MSA_TENANT_ID || partnerTenants.length === 0) return { kind: "pinned", tenantId };
+  return { kind: "listed", pinnedId: tenantId, partnerIds: partnerTenants.filter((id) => id !== tenantId) };
 }
 
 /** The ID-token claims sign-in uses. */
@@ -247,11 +342,20 @@ export function normalizeTrustedDomain(d: string): string | null {
 export function verifiedMicrosoftEmails(
   claims: MicrosoftIdClaims,
   /** Always `microsoftTrustedDomains(saved list)`: the env var alone misses
-   *  the domains an admin saved in Sign-in providers. */
+   *  the domains an admin saved in Sign-in providers. For a partner token:
+   *  the partner email domains instead. */
   trustedDomains: string[],
+  /** Partner tokens: the `xms_edov` email counts only on these domains too. */
+  opts: { emailOnTrustedDomainsOnly?: boolean } = {},
 ): { emails: string[]; setupIncomplete: boolean } {
   const out: string[] = [];
-  if (claims.emailDomainVerified === true && looksLikeAddress(claims.email)) out.push(claims.email);
+  if (
+    claims.emailDomainVerified === true &&
+    looksLikeAddress(claims.email) &&
+    (!opts.emailOnTrustedDomainsOnly || trustedDomains.includes(emailDomain(claims.email)))
+  ) {
+    out.push(claims.email);
+  }
   const upn = claims.preferredUsername;
   const member = claims.acct == null || claims.acct === 0;
   if (

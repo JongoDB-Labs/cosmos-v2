@@ -30,9 +30,15 @@ const ALLOWED: Record<string, string> = {
   "src/lib/auth/sso.ts completeSsoLogin call":
     "refuses: an IdP may not link to or create an account under a listed address (it never grants)",
   "src/lib/auth/sso.ts completeSsoLogin env": "the list for that refusal",
-  "src/lib/auth/first-party-identity.ts resolveFirstPartyUser call":
+  "src/lib/auth/first-party-identity.ts linkOrCreate call":
     "refuses: Microsoft never links to or creates a listed address by email (it never grants)",
-  "src/lib/auth/first-party-identity.ts resolveFirstPartyUser env": "the list for that refusal",
+  "src/lib/auth/first-party-identity.ts linkOrCreate env": "the list for that refusal",
+  "src/lib/auth/first-party-identity.ts resolvePartner call":
+    "refuses: a partner directory's sign-in never creates or reaches a listed address (it never grants)",
+  "src/lib/auth/first-party-identity.ts resolvePartner env": "the list for that refusal",
+  "src/app/api/auth/microsoft/callback/route.ts signInWithMicrosoft call":
+    "refuses: a partner directory's Microsoft identity is never connected to a listed address (it never grants)",
+  "src/app/api/auth/microsoft/callback/route.ts signInWithMicrosoft env": "the list for that refusal",
 };
 
 /** The name of the nearest enclosing named function, or "(top level)". */
