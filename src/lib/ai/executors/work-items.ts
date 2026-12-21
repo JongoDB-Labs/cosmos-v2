@@ -85,6 +85,8 @@ const listWorkItemsSchema = z.object({
   search: z.string().optional(),
   parentId: z.string().uuid().optional(),
   teamId: z.string().uuid().optional(),
+  // Strict: a string "false" is refused rather than read as true.
+  includeArchived: z.boolean().optional(),
   limit: z.number().int().positive().optional(),
 });
 
@@ -864,6 +866,8 @@ export async function listWorkItems(
     orgId: ctx.orgId,
     projectId: data.projectId,
   };
+  // Archived items are out of the way, as on the board, unless asked for (USMCPO-84).
+  if (!data.includeArchived) where.archivedAt = null;
   if (data.columnKey) where.columnKey = data.columnKey;
   if (data.assigneeId) where.assigneeId = data.assigneeId;
   if (data.createdById) where.createdById = data.createdById;
@@ -907,6 +911,7 @@ export async function listWorkItems(
       dueDate: true,
       workItemTypeId: true,
       tags: true,
+      archivedAt: true,
     },
   });
   const moved = await movedListRefusal(ctx.orgId, data.projectId);
@@ -923,8 +928,10 @@ export async function listWorkItems(
 
   return {
     count: items.length,
-    items: items.map(({ createdById, ...i }) => ({
+    items: items.map(({ createdById, archivedAt, ...i }) => ({
       ...i,
+      // A flag, never the date. `!= null`: a row without the field is not archived.
+      archived: archivedAt != null,
       assigneeName: i.assigneeId ? (names.get(i.assigneeId) ?? null) : null,
       reporterId: createdById,
       reporterName: names.get(createdById) ?? null,

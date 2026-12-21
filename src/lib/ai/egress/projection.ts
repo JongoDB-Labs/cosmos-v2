@@ -31,7 +31,9 @@ const _connectorEgress = connectorEgressMaps();
 const NATIVE_EXPOSABLE_FIELDS: Record<string, readonly string[]> = {
   // listWorkItems/queryWorkItems return `id, ticketNumber, columnKey?, priority,
   // assigneeId, intervalId, parentId, storyPoints, dueDate, workItemTypeId,
-  // completedAt?, tags`. `parentId` is a uuid like `intervalId`: structural, and
+  // completedAt?, tags, archived`. `archived` is a structural boolean (USMCPO-84:
+  // the lists include archived items only when asked, and say which they are);
+  // get_work_item returns it too. `parentId` is a uuid like `intervalId`: structural, and
   // what lets the agent walk an epic's children (COSMOS-177).
   // `columnKey` (FIX A) is unconstrained free text → dropped (orchestrate via id/status).
   // `title`/`description`/`tags` are content/arrays → never allowlisted/kept.
@@ -42,6 +44,7 @@ const NATIVE_EXPOSABLE_FIELDS: Record<string, readonly string[]> = {
     // default-deny exactly as `assigneeName` does.
     "dueDate", "startDate", "completedAt", "assigneeId", "reporterId", "projectId",
     "workItemTypeId", "intervalId", "parentId", "teamId", "createdAt", "updatedAt",
+    "archived",
   ],
   // listTeams returns `id, projectId, name, key, memberCount, isMine`. `name`/`key`
   // are name-derived (dropped, as for project); the rest is structural.

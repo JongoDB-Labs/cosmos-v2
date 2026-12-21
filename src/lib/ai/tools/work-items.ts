@@ -9,7 +9,7 @@ export const workItemTools: ToolDefinition[] = [
   {
     name: "list_work_items",
     description:
-      "List work items in a project with optional filters. Returns id, ticketNumber, title, columnKey, priority, assigneeId, assigneeName (the assignee's display name — use it when you name the person, never the id), reporterId and reporterName (who created it; someone who has since left the organization is still named), intervalId, parentId (the item it sits under, or null), teamId (the team that owns it, or null), dueDate, storyPoints. For anything across projects, by date, label, sprint, history or text, use search_work_items when it is available.",
+      "List work items in a project with optional filters. Returns id, ticketNumber, title, columnKey, priority, assigneeId, assigneeName (the assignee's display name — use it when you name the person, never the id), reporterId and reporterName (who created it; someone who has since left the organization is still named), intervalId, parentId (the item it sits under, or null), teamId (the team that owns it, or null), dueDate, storyPoints, archived. Archived items are left out unless includeArchived is true. For anything across projects, by date, label, sprint, history or text, use search_work_items when it is available.",
     input_schema: {
       type: "object",
       properties: {
@@ -34,6 +34,7 @@ export const workItemTools: ToolDefinition[] = [
           description:
             "Only this team's work (an id from list_teams): items the team owns, plus unowned items assigned to its members",
         },
+        includeArchived: { type: "boolean", description: "Also list archived items (default false); each item says `archived: true` or false" },
         limit: { type: "number", description: "Max results (default 50, cap 100)" },
       },
       required: ["projectId"],
@@ -61,7 +62,7 @@ export const workItemTools: ToolDefinition[] = [
     name: "archive_work_item",
     description:
       "Archive a work item, or restore one with `archived: false`. The item stays, with its history, and drops " +
-      "out of the active lists. PREFER THIS over delete_work_item whenever someone asks to clean up, clear out, " +
+      "out of the active lists. To find an archived item to restore, list items with includeArchived: true (list_work_items, query_work_items). PREFER THIS over delete_work_item whenever someone asks to clean up, clear out, " +
       "tidy, remove or get rid of tickets — archiving is reversible and is almost always what they mean. " +
       "Needs only ITEM_UPDATE, so a member can do it.",
     input_schema: {

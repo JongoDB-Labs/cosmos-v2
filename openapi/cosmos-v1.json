@@ -5517,7 +5517,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "A time archives the item; null brings it back."
+            "description": "Any date-time archives the item; the server records when. An item already archived keeps its first date. null restores it."
           },
           "highlight": {
             "type": [
@@ -10875,7 +10875,7 @@
       "get": {
         "operationId": "getInterval",
         "summary": "Get an interval",
-        "description": "One interval with its work items, in board order. Archived items are left out.",
+        "description": "One interval with its work items, in board order. Archived items are left out; to get them, list work items with `intervalId` and `archived=all`.",
         "tags": [
           "Intervals"
         ],

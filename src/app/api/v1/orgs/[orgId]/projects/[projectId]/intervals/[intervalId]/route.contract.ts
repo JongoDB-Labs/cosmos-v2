@@ -10,7 +10,7 @@ export const getInterval = defineRoute({
   path: "/orgs/{orgId}/projects/{projectId}/intervals/{intervalId}",
   operationId: "getInterval",
   summary: "Get an interval",
-  description: "One interval with its work items, in board order. Archived items are left out.",
+  description: "One interval with its work items, in board order. Archived items are left out; to get them, list work items with `intervalId` and `archived=all`.",
   tags: ["Intervals"],
   stability: "stable",
   scopes: ["read"],

@@ -58,7 +58,7 @@ const patchFields = z.object({
   // it is gated on ITEM_UPDATE like every other field here — which is the whole
   // point: archiving is editing, not deleting, so the person who made a mess can
   // clear it up without being handed the ability to destroy anyone's work.
-  archivedAt: z.string().datetime().nullable().optional().describe("A time archives the item; null brings it back."),
+  archivedAt: z.string().datetime().nullable().optional().describe("Any date-time archives the item; the server records when. An item already archived keeps its first date. null restores it."),
   // Meeting callout colour. Validated against the palette on WRITE even though
   // reads deliberately tolerate an unknown key: the column is plain TEXT for
   // forward-compatibility with a NEWER build, which is not a licence for THIS

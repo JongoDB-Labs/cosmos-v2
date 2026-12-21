@@ -444,3 +444,20 @@ describe("ceremony notes in an org whose results are withheld", () => {
     }
   });
 });
+
+// USMCPO-84: the item lists say which items are archived when asked to include
+// them, and that flag survives a withheld result; the content still does not.
+describe("projectResult keeps the archived flag on listed work items", () => {
+  it.each(["list_work_items", "query_work_items"])("%s", (tool) => {
+    const out = {
+      count: 2,
+      items: [
+        { id: "a", title: "CUI live", archived: false },
+        { id: "b", title: "CUI archived", archived: true },
+      ],
+    };
+    const mv = projectResult(out, entityTypeForTool(tool), tool) as { items: Record<string, unknown>[] };
+    expect(mv.items).toEqual([{ id: "a", archived: false }, { id: "b", archived: true }]);
+    expect(JSON.stringify(mv)).not.toContain("CUI");
+  });
+});

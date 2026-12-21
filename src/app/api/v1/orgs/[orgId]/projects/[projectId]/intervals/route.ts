@@ -11,6 +11,7 @@ import { parseRequest, respond } from "@/lib/openapi/respond";
 import { problem } from "@/lib/openapi/problem";
 import { orgContext } from "@/lib/openapi/org-context";
 import { createInterval, listIntervals } from "./route.contract";
+import { sprintItemsWhere } from "@/lib/intervals/sprint-items";
 
 /** Why a new interval of `kind` can't sit inside `parentId`, or null when it
  *  can (or has no parent). The parent must be a Program Increment in this
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         ...(query.status && { status: query.status }),
       },
       include: {
-        _count: { select: { workItems: { where: { orgId, projectId, archivedAt: null } } } },
+        _count: { select: { workItems: { where: sprintItemsWhere(orgId, projectId) } } },
       },
       orderBy: { number: "desc" },
     });

@@ -22,7 +22,8 @@ export const ceremonyTools: ToolDefinition[] = [
       "counts): use it to find a boardId. With boardId, returns the full review: sprint, metrics, what " +
       "shipped, what carried over, the next sprint, and the ceremony's notes and action items. Without " +
       "intervalId, uses the sprint the board would open on (the active one, else the latest completed). " +
-      "A note's author is withheld unless the board shows authors.",
+      "A note's author is withheld unless the board shows authors. Archived items are left out; for a finished " +
+      "sprint, the numbers include items archived after it was completed.",
     input_schema: {
       type: "object",
       properties: {

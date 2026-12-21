@@ -14,6 +14,8 @@ import { z } from "zod";
 import { requireProjectVisible } from "@/lib/rbac/require-project-read";
 import { assertRefsInScope } from "@/lib/rbac/foreign-refs";
 import { writeIntervalChange } from "@/lib/intervals/pi-lifecycle.server";
+import { sprintItemsWhere } from "@/lib/intervals/sprint-items";
+import { claimForCompletion } from "@/lib/intervals/claim-completion.server";
 
 const completeSchema = z.object({
   moveIncompleteToIntervalId: z.string().uuid().nullable().optional(),
@@ -32,13 +34,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     await requireProjectVisible(ctx, projectId);
     await requireProjectManage(ctx, projectId, Permission.SPRINT_COMPLETE);
 
-    const interval = await prisma.interval.findFirst({
-      where: { id: intervalId, projectId, orgId },
-      // Only this project's own items: an older, unchecked write may have left
-      // another org's or project's item pointing at this sprint, and completing
-      // must not count or move it. Archived items stay in this sprint, uncounted.
-      include: { workItems: { where: { orgId, projectId, archivedAt: null } } },
-    });
+    // The items are read later, inside the transaction (USMCPO-84).
+    const interval = await prisma.interval.findFirst({ where: { id: intervalId, projectId, orgId } });
 
     if (!interval) return new Response("Not found", { status: 404 });
 
@@ -57,7 +54,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // The Program Increment rules, through the same function as PUT and the
     // agent: a PI completes only once every interval inside it has.
     const completed = await writeIntervalChange({ auth: ctx, action: "SPRINT_COMPLETE" }, interval, { status: "COMPLETED" }, () => prisma.$transaction(async (tx) => {
-      const items = interval.workItems;
+      await claimForCompletion(tx, { id: intervalId, orgId, projectId });
+      // Read here, after the claim, so the report and the moves see the items
+      // as they are now (USMCPO-84). Only this project's own items: an older,
+      // unchecked write may have left another org's or project's item pointing
+      // at this sprint, and completing must not count or move it. Archived
+      // items stay in this sprint, uncounted.
+      const items = await tx.workItem.findMany({ where: { ...sprintItemsWhere(orgId, projectId), intervalId } });
       // Done is the status's CATEGORY, so a team-named done lane counts.
       const statuses = await loadStatusCategories(tx, projectId);
       const incompleteItems = items.filter((i) => !isDoneStatus(i.columnKey, statuses));
@@ -77,14 +80,15 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         );
       }
 
-      return tx.interval.update({
+      const row = await tx.interval.update({
         where: { id: intervalId },
         data: {
           status: "COMPLETED",
           report: report as unknown as Prisma.InputJsonValue,
         },
-        include: { _count: { select: { workItems: { where: { orgId, projectId, archivedAt: null } } } } },
+        include: { _count: { select: { workItems: { where: sprintItemsWhere(orgId, projectId) } } } },
       });
+      return { row, totalItems: items.length };
     }));
 
     await logAudit({
@@ -96,12 +100,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       metadata: {
         name: interval.name,
         number: String(interval.number),
-        totalItems: String(interval.workItems.length),
+        totalItems: String(completed.totalItems),
       } as Record<string, string>,
       ipAddress: getIpAddress(request),
     });
 
-    return success(completed);
+    return success(completed.row);
   } catch (error) {
     return handleApiError(error);
   }

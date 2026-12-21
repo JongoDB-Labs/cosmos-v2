@@ -57,6 +57,7 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "Goal not found",
   "Insufficient permissions",
   "Interval not found",
+  "Invalid input: includeArchived must be true or false",
   "Inviting someone to an event needs the user's yes: call share_calendar_event with this eventId and the people to add. Nothing was changed.",
   "Jira is connected but no site base URL is configured (e.g. https://acme.atlassian.net). Ask an admin to set it on the Integrations page.",
   "KPI not found",

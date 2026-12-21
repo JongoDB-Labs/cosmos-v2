@@ -1630,7 +1630,7 @@ exports[`parity: PUT /work-items/[itemId] > priority, interval, team, points, hi
       },
     ],
     "actualStart": null,
-    "archivedAt": "2026-02-20T12:00:00.000Z",
+    "archivedAt": "<now>",
     "assigneeId": null,
     "assignees": [],
     "cancelNote": null,
