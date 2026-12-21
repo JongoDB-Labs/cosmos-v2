@@ -59,10 +59,17 @@ afterAll(async () => {
   await w?.cleanup();
 });
 
+/**
+ * Project keys are unique per org. A counter can't repeat (random 4-char keys
+ * clashed about once per thousand runs); this file has its own org, and
+ * world.ts keys start with "B", so no clash.
+ */
+let keySeq = 0;
+
 /** Each test plans in a project of its own, so counts and ticket numbers are its own. */
 async function freshProject(name: string, keys?: string[]) {
   const p = await prisma.project.create({
-    data: { orgId: w.orgId, name, key: `K${Math.random().toString(36).slice(2, 6).toUpperCase()}` },
+    data: { orgId: w.orgId, name, key: `K${++keySeq}` },
   });
   await ensureFixtureStatuses(p.id, keys);
   const sprint = await prisma.interval.create({
