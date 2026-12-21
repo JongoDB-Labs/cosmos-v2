@@ -359,8 +359,8 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
             // Leave a newer item that arrived while we waited alone.
             if (url.searchParams.get("item") === itemId) url.searchParams.delete("item");
             router.replace(url.pathname + url.search);
-            // Safe to clear now: the strip has emptied `item`, so the re-run it
-            // triggers exits at the guard above.
+            // Safe to clear now: `item` is either gone or a newer item's (whose
+            // own fetch holds the guard), so the re-run exits at the guard above.
             release();
           },
           release,

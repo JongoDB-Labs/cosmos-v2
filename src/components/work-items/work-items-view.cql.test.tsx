@@ -26,7 +26,8 @@ const replaceSpy = vi.fn((url: string) => {
   params = new URLSearchParams(url.split("?")[1] ?? "");
 });
 vi.mock("next/navigation", () => ({
-  // The query is written with history.replaceState (below), never router.replace.
+  // With CQL on, the query is written with history.replaceState (below);
+  // router.replace is only the legacy branch (CQL off).
   useRouter: () => ({ push: vi.fn(), replace: routerReplace }),
   useSearchParams: () => params,
   usePathname: () => "/acme/work-items",

@@ -13,7 +13,9 @@ import { resetQueryLanguage, setQueryLanguage } from "./fixtures/work-items-quer
  *
  * Each case opens a deep link whose late write waits on a response, holds that
  * response, clicks Inbox, holds Inbox's page request, then lets the late write
- * happen. Not timing based: every response that matters is held.
+ * happen. Every response that matters is held; the only fixed wait is a
+ * 500 ms pause for the 200 ms retry to run, and it can only hide a fault,
+ * never fail a fixed page.
  */
 
 const ORG = "test-org";
