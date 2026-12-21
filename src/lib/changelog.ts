@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.588.0",
+    date: "2026-12-18",
+    title: "See when someone is over 100% across projects",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Staffing: a new Total column shows each person's allocation across all their projects. Over 100% shows in red, and a line at the top counts how many people are over. Open a person to see the split by project; projects you can't see are added up as Other.",
+      },
+      {
+        kind: "feature",
+        text: "Staffing: set a person's % for each team they are on in this project (share of their total time). You see a warning if the team split is more than their project %. It still saves.",
+      },
+      {
+        kind: "improvement",
+        text: "Members: when you add someone, you can set their Allocation %. You see their current total across projects, and what it would be, before you click Add.",
+      },
+    ],
+  },
+  {
     version: "2.587.5",
     date: "2026-12-18",
     title: "Sprint capacity uses your project's unit",
