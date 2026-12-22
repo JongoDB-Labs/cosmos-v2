@@ -323,9 +323,9 @@ const NATIVE_TOOL_ENTITY: Record<string, string> = {
   create_work_item: "work_item", update_work_item: "work_item", delete_work_item: "work_item",
   draft_work_item_batch: "work_item_batch",
   // archive_work_item returns the same shape delete_work_item does
-  // ({ id, ticketNumber, title, archived }), so it needs no new allowlisted
-  // field — `title` is excluded by the same entry that already excludes it
-  // for its sibling.
+  // ({ id, ticketNumber, title, archived }). Its `archived` flag passes since
+  // `archived` was allowlisted for the item lists (USMCPO-84); `title` is
+  // excluded by the same entry that already excludes it for its sibling.
   archive_work_item: "work_item",
   list_transitions: "work_item_transition", transition_item: "work_item",
   list_notes: "note",

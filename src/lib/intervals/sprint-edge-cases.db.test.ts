@@ -2,8 +2,9 @@
 //
 // USMCPO-84: the edge cases USMCPO-71 left in sprint numbers.
 // - Complete Sprint reads its items inside its transaction, after claiming the
-//   sprint, so a restore or archive just before it, or a second Complete, can't
-//   leave the report and the items disagreeing.
+//   sprint, so a restore or archive that finished before it, or a second
+//   Complete, can't leave the report and the items disagreeing. (One still
+//   being saved while Complete reads the items can still be missed: accepted.)
 // - A new archive gets the server's time, not the caller's.
 // - The assistant's item lists leave out archived items unless asked.
 // - Planning and Review apply the archived rule inside a team filter too.
@@ -187,7 +188,7 @@ describe("Complete Sprint reads its items inside its transaction", () => {
     await expectCompleted(f, out.report);
   });
 
-  it("a second Complete at the same moment is refused and leaves the first one's report", async () => {
+  it("a second Complete that passed its early check after the first finished is refused and leaves the first one's report", async () => {
     const [from, next] = [await newSprint("ACTIVE"), await newSprint("PLANNED")];
     const G = await make("race-G", from, 1, false);
     await make("race-H", from, 2, true);
