@@ -34,7 +34,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({
     push: vi.fn(),
     replace: (...args: unknown[]) => {
-      itemParam = null; // the param is now gone, exactly as after a real replace
+      // The param is now whatever the new address says, as after a real replace.
+      itemParam = new URL(String(args[0]), "http://x").searchParams.get("item");
       replaceSpy(...args);
     },
   }),
@@ -78,6 +79,7 @@ vi.mock("@/lib/query/json-fetcher", async (importActual) => {
 
 import { WorkItemsView } from "./work-items-view";
 import { jsonFetch, FetchError } from "@/lib/query/json-fetcher";
+import { noteNavigationStart } from "@/lib/nav/pending-navigation";
 
 const FACETS = {
   projects: [{ id: "p1", key: "ENG", name: "Engineering", archived: false }],
@@ -144,13 +146,25 @@ function renderView() {
   return { ...r, again: () => r.rerender(tree()) };
 }
 
+/** Move the jsdom address with the real method (Next's own writes look like this). */
+const setAddress = (url: string) => window.history.replaceState({}, "", url);
+/** Forget any navigation a test started: one to the current page never counts as leaving. */
+const resetNavigation = () => noteNavigationStart(window.location.href);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const rowCalls = (id: string) =>
+  vi.mocked(jsonFetch).mock.calls.filter(([url]) => String(url).includes(`/work-items/${id}/row`)).length;
+
 beforeEach(() => {
   itemParam = "w1";
   replaceSpy.mockClear();
+  setAddress("/");
+  resetNavigation();
 });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  setAddress("/");
+  resetNavigation();
 });
 
 describe("WorkItemsView — ?item= deep link", () => {
@@ -239,5 +253,72 @@ describe("WorkItemsView — ?item= deep link", () => {
     expect(
       await screen.findByText(/no longer exists, or you don't have access/i),
     ).toBeTruthy();
+  });
+});
+
+// USMCPO-85. While a click to another page waits for the server, a
+// router.replace throws that click away. So the strip waits for the move to
+// land or be cancelled, and never rewrites the page the user moved to.
+describe("WorkItemsView — ?item= strip while the user is moving away", () => {
+  it("holds the strip while a move to another page is pending, and strips once it is cancelled", async () => {
+    const release = deferredRow();
+    renderView();
+    noteNavigationStart("/acme/inbox");
+    release();
+    await screen.findByTestId("sheet");
+    await sleep(700);
+    expect(replaceSpy).not.toHaveBeenCalled();
+
+    resetNavigation(); // the move is cancelled
+    await waitFor(() => expect(replaceSpy).toHaveBeenCalled());
+    expect(String(replaceSpy.mock.calls[0][0])).not.toContain("item=");
+  });
+
+  it("does not rewrite the page the user moved to, and can open the same link again", async () => {
+    const release = deferredRow();
+    const { again } = renderView();
+    // The move landed before the row did (this mock's params follow the address).
+    setAddress("/acme/inbox");
+    itemParam = null;
+    release();
+    await screen.findByTestId("sheet");
+    await sleep(700);
+    expect(replaceSpy).not.toHaveBeenCalled();
+
+    // Back on this page (kept alive by Next), the same link opens again.
+    setAddress("/?item=w1");
+    itemParam = "w1";
+    resetNavigation();
+    again();
+    await waitFor(() => expect(rowCalls("w1")).toBe(2));
+  });
+
+  it("leaves a newer item in the address alone, and does not refetch it", async () => {
+    let releaseW1: (v: unknown) => void = () => {};
+    const w1 = new Promise((r) => (releaseW1 = r));
+    vi.mocked(jsonFetch).mockImplementation(((url: string) => {
+      if (url.endsWith("/facets")) return Promise.resolve(FACETS);
+      if (url.includes("/w1/row")) return w1.then(() => ROW);
+      if (url.includes("/w2/row")) return new Promise(() => {}); // still loading
+      if (url.includes("/search")) return Promise.resolve({ data: [], total: 0 });
+      return Promise.resolve([]);
+    }) as never);
+    const { again } = renderView();
+    noteNavigationStart("/acme/inbox");
+    releaseW1(null);
+    await screen.findByTestId("sheet");
+
+    // While w1's strip waits, the address moves on to w2 on this same page.
+    setAddress("/?item=w2");
+    itemParam = "w2";
+    again();
+    await waitFor(() => expect(rowCalls("w2")).toBe(1));
+
+    resetNavigation(); // the move is cancelled: w1's strip runs now
+    await waitFor(() => expect(replaceSpy).toHaveBeenCalled());
+    expect(String(replaceSpy.mock.calls[0][0])).toContain("item=w2");
+    again();
+    await sleep(50);
+    expect(rowCalls("w2")).toBe(1);
   });
 });

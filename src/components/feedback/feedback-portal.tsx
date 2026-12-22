@@ -47,6 +47,7 @@ import {
 } from "./feedback-types";
 import { ChevronUp, Plus, Bug, Lightbulb, Megaphone, MessageSquare } from "lucide-react";
 import { ACCEPT_ATTRIBUTE } from "@/lib/storage/upload-policy";
+import { runWhenStaying } from "@/lib/nav/pending-navigation";
 
 // Shape of /api/v1/orgs/[orgId]/projects — `success(projects)` returns a bare
 // array (jsonFetch unwraps the `{ data }` envelope), so this is one element.
@@ -269,6 +270,7 @@ export function FeedbackPortal({ orgId }: { orgId: string }) {
     const itemId = searchParams.get("item");
     if (!itemId || handledDeepLinkRef.current === itemId) return;
     handledDeepLinkRef.current = itemId;
+    const here = window.location.pathname;
 
     openItemById(itemId)
       .catch((err) => {
@@ -281,11 +283,24 @@ export function FeedbackPortal({ orgId }: { orgId: string }) {
         );
       })
       .finally(() => {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("item");
-        // Keep the hash: `#c-<id>` points the thread at one comment.
-        router.replace(url.pathname + url.search + url.hash);
-        handledDeepLinkRef.current = null;
+        // Only our own guard: never a newer link's.
+        const release = () => {
+          if (handledDeepLinkRef.current === itemId) handledDeepLinkRef.current = null;
+        };
+        // Not while a click to another page is still loading: the replace would
+        // undo it (USMCPO-85). If that page has landed, there is nothing to strip.
+        runWhenStaying(
+          here,
+          () => {
+            const url = new URL(window.location.href);
+            // Leave a newer item that arrived while we waited alone.
+            if (url.searchParams.get("item") === itemId) url.searchParams.delete("item");
+            // Keep the hash: `#c-<id>` points the thread at one comment.
+            router.replace(url.pathname + url.search + url.hash);
+            release();
+          },
+          release,
+        );
       });
   }, [searchParams, router, openItemById]);
 

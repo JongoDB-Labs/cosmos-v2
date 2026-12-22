@@ -20,12 +20,15 @@ if (!window.matchMedia) {
 }
 
 let params = new URLSearchParams();
+// One spy for the legacy branch's router.replace (`?watching=1` with CQL off).
+const routerReplace = vi.hoisted(() => vi.fn());
 const replaceSpy = vi.fn((url: string) => {
   params = new URLSearchParams(url.split("?")[1] ?? "");
 });
 vi.mock("next/navigation", () => ({
-  // The query is written with history.replaceState (below), never router.replace.
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  // With CQL on, the query is written with history.replaceState (below);
+  // router.replace is only the legacy branch (CQL off).
+  useRouter: () => ({ push: vi.fn(), replace: routerReplace }),
   useSearchParams: () => params,
   usePathname: () => "/acme/work-items",
 }));
@@ -51,6 +54,15 @@ import { WorkItemsView } from "./work-items-view";
 import { jsonFetch, FetchError } from "@/lib/query/json-fetcher";
 import { FIELDS } from "@/lib/query/fields";
 import { FUNCTIONS } from "@/lib/query/functions";
+import { noteNavigationStart } from "@/lib/nav/pending-navigation";
+
+/** The real History method: this file spies on the instance's replaceState. */
+const setAddress = (url: string) => History.prototype.replaceState.call(window.history, {}, "", url);
+/** Forget any navigation a test started: one to the current page never counts as leaving. */
+const resetNavigation = () => noteNavigationStart(window.location.href);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const wroteWatcher = () => replaceSpy.mock.calls.some((c) => String(c[0]).includes("watcher"));
+const schemaAsked = () => vi.mocked(jsonFetch).mock.calls.some((c) => String(c[0]).endsWith("/cql/schema"));
 
 const FACETS = {
   projects: [{ id: "p1", key: "ENG", name: "Engineering", archived: false, sector: null }],
@@ -98,10 +110,14 @@ function renderView() {
 
 beforeEach(() => {
   params = new URLSearchParams();
+  setAddress("/");
+  resetNavigation();
 });
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  setAddress("/");
+  resetNavigation();
 });
 
 describe("WorkItemsView with CQL on", () => {
@@ -182,5 +198,59 @@ describe("WorkItemsView with CQL off", () => {
     const urls = vi.mocked(jsonFetch).mock.calls.map((c) => c[0] as string);
     expect(urls.some((u) => u.endsWith("/query-language"))).toBe(true);
     expect(urls.some((u) => u.endsWith("/cql/schema"))).toBe(false);
+  });
+});
+
+// USMCPO-85. While a click to another page waits for the server, an address
+// write throws that click away. So `?watching=1` waits for the move to land
+// or be cancelled.
+describe("WorkItemsView — `?watching=1` while the user is moving away", () => {
+  it("CQL on: waits while a move to another page is pending, then writes `watcher = me`", async () => {
+    params = new URLSearchParams({ watching: "1" });
+    serve(true);
+    noteNavigationStart("/acme/inbox");
+    renderView();
+    await waitFor(() => expect(schemaAsked()).toBe(true));
+    await sleep(700);
+    expect(wroteWatcher()).toBe(false);
+
+    resetNavigation(); // the move is cancelled
+    await waitFor(() => expect(wroteWatcher()).toBe(true));
+    const call = replaceSpy.mock.calls.find((c) => String(c[0]).includes("cql="))![0] as string;
+    expect(new URLSearchParams(call.split("?")[1]).get("cql")).toBe("watcher = me");
+  });
+
+  it("CQL on: a query edit made while it waits wins", async () => {
+    params = new URLSearchParams({ watching: "1" });
+    serve(true);
+    noteNavigationStart("/acme/inbox");
+    const { rerender } = renderView();
+    await waitFor(() => expect(schemaAsked()).toBe(true));
+    await sleep(300);
+
+    // The user edits the query on this same page.
+    setAddress(`${window.location.pathname}?watching=1&cql=x`);
+    params = new URLSearchParams({ watching: "1", cql: "x" });
+    rerender();
+    resetNavigation(); // the move is cancelled
+    await sleep(500);
+    expect(wroteWatcher()).toBe(false);
+    expect(new URLSearchParams(window.location.search).get("cql")).toBe("x");
+  });
+
+  it("CQL off: waits while a move to another page is pending, then turns Watching on", async () => {
+    params = new URLSearchParams({ watching: "1" });
+    serve(false);
+    noteNavigationStart("/acme/inbox");
+    renderView();
+    expect(await screen.findByRole("combobox", { name: "Project" })).toBeTruthy();
+    await sleep(700);
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Watching/ }).getAttribute("aria-pressed")).toBe("false");
+
+    resetNavigation(); // the move is cancelled
+    await waitFor(() => expect(routerReplace).toHaveBeenCalled());
+    expect(String(routerReplace.mock.calls[0][0])).not.toContain("watching=");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Watching/ }).getAttribute("aria-pressed")).toBe("true"));
   });
 });

@@ -68,6 +68,11 @@ const { jsonFetch, FetchErrorMock } = vi.hoisted(() => {
 vi.mock("@/lib/query/json-fetcher", () => ({ jsonFetch, FetchError: FetchErrorMock }));
 
 import { FeedbackPortal } from "./feedback-portal";
+import { noteNavigationStart } from "@/lib/nav/pending-navigation";
+
+/** Forget any navigation a test started: one to the current page never counts as leaving. */
+const resetNavigation = () => noteNavigationStart(window.location.href);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const OLD_FR = {
   id: "fr-old",
@@ -94,6 +99,7 @@ beforeEach(() => {
   nav.params = new URLSearchParams();
   nav.replace.mockClear();
   window.history.replaceState(null, "", "/test-org/feedback");
+  resetNavigation();
   // The list (raw fetch) never contains the deep-linked item.
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => [] }) as Response));
   jsonFetch.mockImplementation((url: string) =>
@@ -103,6 +109,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/test-org/feedback");
+  resetNavigation();
 });
 
 describe("FeedbackPortal — ?item= deep link", () => {
@@ -153,6 +161,62 @@ describe("FeedbackPortal — ?item= deep link", () => {
   });
 });
 
+
+// USMCPO-85. While a click to another page waits for the server, a
+// router.replace throws that click away. So the strip waits for the move to
+// land or be cancelled, and never rewrites the page the user moved to.
+describe("FeedbackPortal — ?item= strip while the user is moving away", () => {
+  function deferredItem() {
+    let release: (v: unknown) => void = () => {};
+    const gate = new Promise((r) => (release = r));
+    jsonFetch.mockImplementation((url: string) =>
+      url.endsWith("/feedback/fr-old") ? gate.then(() => OLD_FR) : Promise.resolve([]),
+    );
+    return () => release(null);
+  }
+  const itemCalls = () => jsonFetch.mock.calls.filter(([url]) => String(url).endsWith("/feedback/fr-old")).length;
+
+  it("holds the strip while a move to another page is pending, and strips once it is cancelled", async () => {
+    const release = deferredItem();
+    nav.params = new URLSearchParams("item=fr-old");
+    window.history.replaceState(null, "", "/test-org/feedback?item=fr-old#c-abc");
+    renderPortal();
+    noteNavigationStart("/test-org/inbox");
+    release();
+    await screen.findByRole("dialog");
+    await sleep(700);
+    expect(nav.replace).not.toHaveBeenCalled();
+
+    resetNavigation(); // the move is cancelled
+    await waitFor(() => expect(nav.replace).toHaveBeenCalled());
+    expect(nav.replace.mock.calls[0][0]).toBe("/test-org/feedback#c-abc");
+  });
+
+  it("does not rewrite the page the user moved to, and can open the same link again", async () => {
+    const release = deferredItem();
+    nav.params = new URLSearchParams("item=fr-old");
+    window.history.replaceState(null, "", "/test-org/feedback?item=fr-old");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <FeedbackPortal orgId="org-1" />
+      </QueryClientProvider>
+    );
+    const r = render(tree());
+    window.history.replaceState({}, "", "/test-org/inbox"); // the move landed first
+    release();
+    await screen.findByRole("dialog");
+    await sleep(700);
+    expect(nav.replace).not.toHaveBeenCalled();
+
+    // Back on this page (the drawer's portal, or a page Next kept alive).
+    window.history.replaceState(null, "", "/test-org/feedback?item=fr-old");
+    resetNavigation();
+    nav.params = new URLSearchParams("item=fr-old");
+    r.rerender(tree());
+    await waitFor(() => expect(itemCalls()).toBe(2));
+  });
+});
 
 describe("FeedbackPortal — a merged request", () => {
   const MERGED = { ...OLD_FR, id: "fr-dup", title: "Night colours please", status: "MERGED" as const, mergedIntoId: "fr-main" };
