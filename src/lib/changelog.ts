@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.1",
+    date: "2026-12-22",
+    title: "Long team names in the team picker",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Team layout: point at the team picker to see a long team name in full, and the team list now wraps long names instead of cutting them off.",
+      },
+    ],
+  },
+  {
     version: "2.591.0",
     date: "2026-12-22",
     title: "Get COSMOS notifications by email",
