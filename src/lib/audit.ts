@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db/client";
 import type { Prisma } from "@prisma/client";
 import { SESSION_COOKIE } from "@/lib/auth/client";
 import { verifiedApiKeyId } from "@/lib/auth/api-key";
+import { asOrmWriteError } from "@/lib/db/raw-write-errors";
 
 export interface AuditEntry {
   orgId: string;
@@ -52,30 +53,44 @@ const isRecord = (v: unknown): v is Record<string, Prisma.InputJsonValue> =>
  *  rolls back with it. */
 export type AuditWriter = Pick<Prisma.TransactionClient, "auditLog">;
 
+/** Where `logAuditMany` writes: it needs only raw statements. */
+export type AuditBulkWriter = Pick<Prisma.TransactionClient, "$executeRaw">;
+
 /**
- * Many audit rows in one insert, for an action that changes many things at
+ * Many audit rows in one statement, for an action that changes many things at
  * once (a batch commit), all in one org. The caller's attribution is resolved once. Every
  * audit insert takes the audit chain's instance-wide lock until its
  * transaction ends, so a caller inside a long transaction writes these last.
+ *
+ * The same rows as one logAudit per entry: rows go in entry order (`seq`
+ * follows it), and the hash-chain trigger fills `prev_hash` and `row_hash` as
+ * for any insert. One raw statement instead of Prisma's multi-row insert keeps
+ * the batch commit's lock short (USMCPO-86); raw-insert-columns.db.test.ts
+ * holds the column list.
  */
-export async function logAuditMany(entries: readonly AuditEntry[], db: AuditWriter = prisma) {
+export async function logAuditMany(entries: readonly AuditEntry[], db: AuditBulkWriter = prisma) {
   if (entries.length === 0) return;
   const orgId = entries[0].orgId;
   if (entries.some((e) => e.orgId !== orgId)) throw new Error("logAuditMany: every entry must be in the same org");
   const auth = await requestAuth(orgId);
-  await db.auditLog.createMany({
-    data: entries.map((entry) => ({
-      orgId: entry.orgId,
-      userId: entry.userId ?? null,
-      action: entry.action,
-      entity: entry.entity,
-      entityId: entry.entityId ?? null,
-      metadata: entry.metadata === undefined || isRecord(entry.metadata)
-        ? { ...auth, ...(entry.metadata ?? {}) }
-        : entry.metadata,
-      ipAddress: entry.ipAddress ?? null,
-    })),
-  });
+  const metadata = entries.map((entry) =>
+    entry.metadata === undefined || isRecord(entry.metadata) ? { ...auth, ...(entry.metadata ?? {}) } : entry.metadata,
+  );
+  const at = new Date().toISOString();
+  await asOrmWriteError(
+    "AuditLog",
+    db.$executeRaw`
+      INSERT INTO audit_logs (org_id, user_id, action, entity, entity_id, metadata, ip_address, created_at)
+      SELECT a.org_id, a.user_id, a.action, a.entity, a.entity_id, a.metadata::jsonb, a.ip_address,
+             ${at}::timestamptz AT TIME ZONE 'UTC'
+      FROM unnest(${entries.map((e) => e.orgId)}::uuid[], ${entries.map((e) => e.userId ?? null)}::uuid[],
+                  ${entries.map((e) => e.action)}::text[], ${entries.map((e) => e.entity)}::text[],
+                  ${entries.map((e) => e.entityId ?? null)}::text[], ${metadata.map((m) => JSON.stringify(m))}::text[],
+                  ${entries.map((e) => e.ipAddress ?? null)}::text[])
+           WITH ORDINALITY AS a(org_id, user_id, action, entity, entity_id, metadata, ip_address, ord)
+      ORDER BY a.ord
+    `,
+  );
 }
 
 export async function logAudit(entry: AuditEntry, db: AuditWriter = prisma) {

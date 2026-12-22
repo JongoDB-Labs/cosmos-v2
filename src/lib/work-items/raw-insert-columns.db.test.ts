@@ -21,9 +21,10 @@ const INSERTS = [
   { table: "domain_events", file: "src/lib/work-items/events.server.ts", writer: "recordEventsInOneStatement" },
   { table: "work_item_assignees", file: "src/lib/work-items/batch/rows.server.ts", writer: "insertAssigneeRows" },
   { table: "activities", file: "src/lib/work-items/batch/rows.server.ts", writer: "insertCreatedActivities" },
+  { table: "audit_logs", file: "src/lib/audit.ts", writer: "logAuditMany" },
 ] as const;
 
-type Table = (typeof INSERTS)[number]["table"] | "audit_logs";
+type Table = (typeof INSERTS)[number]["table"];
 
 /** Columns the insert leaves out on purpose, so the database fills them (default or NULL), as Prisma left them out. */
 const LEFT_TO_DB: Record<Table, Record<string, string>> = {

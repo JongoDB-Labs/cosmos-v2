@@ -267,3 +267,15 @@ describe("each raw writer's foreign-key failure is the ORM's P2003 (a 400), neve
     expect(await failure(insertAssigneeRows(prisma, [{ workItemId: a, userId: nobody(), sortOrder: 0 }]))).toEqual({ code: "P2003", status: 400 });
   });
 });
+
+describe("logAuditMany's raw insert carries the ORM's error codes", () => {
+  // audit_logs has no foreign keys to break, so this reads the source: its one
+  // $executeRaw is the write handed to asOrmWriteError.
+  it("its $executeRaw sits inside asOrmWriteError(", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../audit.ts", import.meta.url), "utf8");
+    const body = source.slice(source.indexOf("export async function logAuditMany"), source.indexOf("export async function logAudit("));
+    expect(body.match(/\$executeRaw/g)).toHaveLength(1);
+    expect(body).toMatch(/asOrmWriteError\(\s*"AuditLog",\s*db\.\$executeRaw`/);
+  });
+});
