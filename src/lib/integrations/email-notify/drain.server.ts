@@ -125,7 +125,7 @@ interface Row {
 type Check =
   | { lost: true }
   | { skip: string; settle?: "uncertain" }
-  | { release: "held" }
+  | { release: "held" | "rebuild" }
   | { unreadable: string }
   | { go: { config: { apiKey: string; from: string }; version: string } };
 
@@ -361,6 +361,9 @@ interface Built {
   type: EmailNotifyType;
   email: { subject: string; text: string; html: string };
   unsubscribeUrl: string;
+  /** For step 11's recheck: the item, and whether its title is in the email. */
+  workItemId: string;
+  titleShown: boolean;
 }
 
 /** Steps 1-10: the checks that need no lock, then the email. */
@@ -456,16 +459,18 @@ async function prepare(run: Run, row: Row): Promise<{ skip: string } | { release
     manageUrl: `${origin}/${org.slug}/settings/profile`,
     unsubscribeUrl,
   });
-  return { built: { to: address, type, email, unsubscribeUrl } };
+  return { built: { to: address, type, email, unsubscribeUrl, workItemId: item.id, titleShown: showTitle } };
 }
 
 /**
  * Step 11: the last check and the cap reservation, in one transaction right
  * before the send. Locks in the one order every writer follows: the org's
  * switch row and sender row, the person's membership and user rows, their
- * choices, then the outbox row. Everything here reads through `tx`.
+ * choices, then the outbox row. Everything here reads through `tx`, except
+ * the item recheck (its reader has no transaction form; it takes no lock).
  */
-async function lastCheckAndReserve(run: Run, row: Row, type: EmailNotifyType): Promise<Check> {
+async function lastCheckAndReserve(run: Run, row: Row, built: Built): Promise<Check> {
+  const type = built.type;
   return prisma.$transaction(async (tx) => {
     const now = run.now();
     const s = await tx.$queryRaw<{ enabled: boolean; enabled_at: Date | null; held_until: Date | null }[]>`
@@ -499,6 +504,19 @@ async function lastCheckAndReserve(run: Run, row: Row, type: EmailNotifyType): P
     const auth = await loadMemberAuthContext(row.org_id, row.user_id, tx);
     if (!auth) return skip("not_member");
     if (!hasPermission(auth.permissions, Permission.NOTIFICATION_READ)) return skip("no_notifications");
+    // Step 9 again: access may have gone during the throttle wait and the
+    // lock waits above. And the title rule, if the email shows the title.
+    const item = await findReadableWorkItem({ ...auth, isApiKey: false }, row.org_id, built.workItemId);
+    if (!item) return skip("not_visible");
+    if (built.titleShown) {
+      const org = await tx.organization.findUnique({ where: { id: row.org_id }, select: { settings: true, tenantClass: true } });
+      const resolver = await createClassificationResolver(row.org_id);
+      if (!org || !cqlEmailTitles(org.settings, org.tenantClass) || resolver.restricted(item.project.id, item.title)) {
+        // Build it again without the title on the next pass.
+        await release(run, row, tx);
+        return { release: "rebuild" };
+      }
+    }
     const prefs = pr[0];
     if (!prefs || !cleanTypes(prefs.notify_types).includes(type)) return skip("opted_out");
     const on = typeOnAtOf(prefs.type_on_at, type);
@@ -550,7 +568,7 @@ async function processRow(run: Run, row: Row) {
     return;
   }
 
-  const check = await lastCheckAndReserve(run, row, built.type);
+  const check = await lastCheckAndReserve(run, row, built);
   if ("lost" in check) return;
   if ("skip" in check) {
     if (check.settle === "uncertain") run.out.uncertain++;

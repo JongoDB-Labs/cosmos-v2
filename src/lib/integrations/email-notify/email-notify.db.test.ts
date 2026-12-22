@@ -5,6 +5,21 @@
 // Each case has its positive control: the person who should get an email gets
 // exactly one.
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The item reader, passed through. A test may run something after its Nth
+// call: call 1 is step 9, call 2 is step 11's recheck.
+const itemReads = vi.hoisted(() => ({ n: 0, after: new Map<number, () => Promise<void> | void>() }));
+vi.mock("@/lib/work-items/query/readable-item.server", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/work-items/query/readable-item.server")>();
+  return {
+    ...real,
+    findReadableWorkItem: async (...a: Parameters<typeof real.findReadableWorkItem>) => {
+      const r = await real.findReadableWorkItem(...a);
+      await itemReads.after.get(++itemReads.n)?.();
+      return r;
+    },
+  };
+});
 import { prisma } from "@/lib/db/client";
 import { sealSecret } from "@/lib/crypto/vault";
 import { createNotification } from "@/lib/notifications/create";
@@ -110,7 +125,11 @@ async function setup(names: string[], opts: { switchOn?: boolean; optIn?: boolea
 
 const later = (ms: number) => () => new Date(Date.now() + ms);
 
-beforeEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.restoreAllMocks();
+  itemReads.n = 0;
+  itemReads.after.clear();
+});
 
 describe("queueing", () => {
   it("deploys silently: a sender, members and notifications, but switch off and nobody opted in -> nothing queued, nothing sent", async () => {
@@ -164,7 +183,10 @@ describe("sending", () => {
     expect(c.subject).toBe(`Assigned to you: ${key}`);
     expect(c.text).toContain(`${ORIGIN}/${s.org.slug}/work-items?item=${item.id}`);
     expect(c.text).not.toContain("Fix the login loop");
-    expect(c.emailHeaders?.["List-Unsubscribe"]).toMatch(new RegExp(`^<${ORIGIN}/api/v1/unsubscribe/notifications/[^>]+>$`));
+    const lu = c.emailHeaders?.["List-Unsubscribe"] ?? "";
+    expect(lu.startsWith(`<${ORIGIN}/api/v1/unsubscribe/notifications/`)).toBe(true);
+    expect(lu.endsWith(">")).toBe(true);
+    expect(lu.slice(1, -1)).not.toMatch(/[<>]/);
     expect(await s.queued()).toEqual([]);
     expect((await s.settings()).lastSentAt).not.toBeNull();
     // Nothing left: a second run sends nothing.
@@ -214,6 +236,58 @@ describe("sending", () => {
     const r2 = await s.drain(f);
     expect(r2).toMatchObject({ sent: 0, skip_sender_not_configured: 1 });
     expect((await s.settings()).lastErrorCode).toBe("sender_not_configured");
+  });
+
+  it("someone who can no longer open the item, or no longer gets notifications, gets no email", async () => {
+    const s = await setup(["dana", "eli", "fay"]);
+    const open = await s.item();
+    const other = await prisma.project.create({ data: { orgId: s.org.id, name: "Locked", key: `LK${stamp().slice(-4).replace(/[^a-z]/gi, "Q").toUpperCase()}` } });
+    await ensureFixtureStatuses(other.id);
+    const typeId = (await prisma.workItemType.findFirstOrThrow({ where: { orgId: null, key: { endsWith: ".task" } } })).id;
+    const locked = await createFixtureWorkItem({ orgId: s.org.id, projectId: other.id, workItemTypeId: typeId, createdById: s.owner.id, title: "x", columnKey: "todo" });
+    await s.notify(s.people.dana.id, open.id); // positive control
+    await s.notify(s.people.eli.id, locked.id);
+    await s.notify(s.people.fay.id, open.id);
+    // After queueing: the project is limited to its team (eli isn't on it), and fay becomes a guest.
+    await prisma.project.update({ where: { id: other.id }, data: { teamScopedAccess: true } });
+    await prisma.orgMember.updateMany({ where: { orgId: s.org.id, userId: s.people.fay.id }, data: { role: "GUEST" } });
+    const f = fakeSender();
+    const r = await s.drain(f);
+    expect(f.calls.map((c) => c.to)).toEqual([s.people.dana.email]);
+    expect(r).toMatchObject({ sent: 1, skip_not_visible: 1, skip_no_notifications: 1 });
+  });
+
+  it("access lost in the last moment (after step 9, before step 11) still stops the email", async () => {
+    const s = await setup(["dana"]);
+    const item = await s.item();
+    await s.notify(s.people.dana.id, item.id);
+    // Step 9 sees the item; then the project is limited to its team (dana isn't on it).
+    itemReads.after.set(1, async () => {
+      await prisma.project.update({ where: { id: s.project.id }, data: { teamScopedAccess: true } });
+    });
+    const f = fakeSender();
+    const r = await s.drain(f);
+    expect(itemReads.n).toBe(2);
+    expect(f.calls).toEqual([]);
+    expect(r).toMatchObject({ sent: 0, skip_not_visible: 1 });
+    expect(await s.queued()).toEqual([]);
+    expect(await prisma.emailNotifySend.count({ where: { userId: s.people.dana.id } })).toBe(0);
+  });
+
+  it("a title that became restricted in the last moment is not sent: the email is built again without it", async () => {
+    const s = await setup(["dana"], { titles: true });
+    const item = await s.item("Fix the login loop");
+    await s.notify(s.people.dana.id, item.id);
+    itemReads.after.set(1, async () => {
+      await prisma.workItem.update({ where: { id: item.id }, data: { title: "CUI//SP-PRVCY roster" } });
+    });
+    const f = fakeSender();
+    await s.drain(f);
+    await s.drain(f);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].subject).toBe(`Assigned to you: ${s.project.key}-${item.ticketNumber}`);
+    expect(JSON.stringify(f.calls)).not.toContain("PRVCY");
+    expect(JSON.stringify(f.calls)).not.toContain("login loop");
   });
 
   it("caps at 20 an hour per person across orgs; the 21st is skipped and counted", async () => {
@@ -428,12 +502,14 @@ describe("the provider's answers", () => {
     const order: string[] = [];
     const send = vi.fn(async (a: SendArgs) => void order.push(a.to)) as unknown as typeof sendAppEmail;
     await drainEmailNotifyOutbox({ send, orgId: [big.org.id, small.org.id], timing: { throttleMs: 0 } });
-    expect(order.indexOf(small.people.dana.email)).toBeLessThan(2);
+    const at = order.indexOf(small.people.dana.email);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at).toBeLessThan(2);
   });
 });
 
 describe("running out of time, aborting, and two runs at once", () => {
-  it("a run with no time left gives every claimed row back untried", async () => {
+  it("a run that starts with no time left claims nothing and sends nothing", async () => {
     const s = await setup(["dana"]);
     await s.notify(s.people.dana.id, (await s.item()).id);
     const f = fakeSender();
@@ -443,6 +519,24 @@ describe("running out of time, aborting, and two runs at once", () => {
     expect(r.sent).toBe(0);
     const [row] = await s.queued();
     expect(row).toMatchObject({ leaseId: null, inFlight: false });
+  });
+
+  it("an abort while step 11 waits gives the claimed row back untried, with no reservation kept", async () => {
+    const s = await setup(["dana"]);
+    await s.notify(s.people.dana.id, (await s.item()).id);
+    const ac = new AbortController();
+    // Abort during step 11 (its item recheck is call 2): the recheck before the send must give the row back.
+    itemReads.after.set(2, () => ac.abort());
+    const f = fakeSender();
+    const r = await s.drain(f, { signal: ac.signal });
+    expect(itemReads.n).toBe(2);
+    expect(f.calls).toEqual([]);
+    expect(r.sent).toBe(0);
+    const [row] = await s.queued();
+    expect(row).toMatchObject({ leaseId: null, inFlight: false, uncertain: false, attempts: 0 });
+    expect(await prisma.emailNotifySend.count({ where: { outboxId: row.id } })).toBe(0);
+    // And it goes out on the next run.
+    expect((await s.drain(f)).sent).toBe(1);
   });
 
   it("an abort mid-send leaves the row in flight; it comes back as uncertain, with the same key", async () => {

@@ -171,7 +171,9 @@ describe("the unsubscribe link", () => {
     expect(html).toContain('<form method="post">');
     expect((await prisma.emailNotifyPrefs.findUniqueOrThrow({ where: { orgId_userId: { orgId: o.id, userId: people.dana.id } } })).notifyTypes).toEqual(["assigned"]);
 
-    const bad = await unsub.POST(req("POST"), tp(token.slice(0, -2) + "AA"));
+    // Flip one character of the MAC in the middle, so the result always differs.
+    const i = token.length - 10;
+    const bad = await unsub.POST(req("POST"), tp(token.slice(0, i) + (token[i] === "A" ? "B" : "A") + token.slice(i + 1)));
     expect(bad.status).toBe(404);
     expect(bad.headers.get("cache-control")).toBe("no-store");
     expect((await unsub.GET(req("GET"), tp("nonsense"))).status).toBe(404);
