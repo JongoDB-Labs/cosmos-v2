@@ -74,18 +74,18 @@ function deferFetch() {
   ) as unknown as typeof fetch;
 }
 
-function tree(headerTeamId: string | null, boards = BOARDS) {
+function tree(headerTeamId: string | null, boards = BOARDS, teams = TEAMS) {
   return (
-    <TeamLayoutProvider teamLayout orgId="org1" projectId="proj1" teams={TEAMS} initialPrefs={{ ...EMPTY_TEAM_LAYOUT_PREFS, teamId: headerTeamId }}>
+    <TeamLayoutProvider teamLayout orgId="org1" projectId="proj1" teams={teams} initialPrefs={{ ...EMPTY_TEAM_LAYOUT_PREFS, teamId: headerTeamId }}>
       <TeamPicker base={BASE} boards={boards} />
     </TeamLayoutProvider>
   );
 }
 
 let rerender: (ui: React.ReactElement) => void;
-function setup(pathname: string, headerTeamId: string | null = A, boards = BOARDS) {
+function setup(pathname: string, headerTeamId: string | null = A, boards = BOARDS, teams = TEAMS) {
   nav.pathname = pathname;
-  const r = render(tree(headerTeamId, boards));
+  const r = render(tree(headerTeamId, boards, teams));
   rerender = r.rerender;
   return { headerTeamId, boards };
 }
@@ -290,5 +290,41 @@ describe("TeamPicker", () => {
   it("no muted note on a slot board", () => {
     setup(at(perSlot.sprint.a));
     expect(screen.queryByText("Team filter not used on this page")).toBeNull();
+  });
+
+  // USMCPO-88: a long name can be read in full. The closed picker keeps its
+  // truncation (one-row header) and shows the name in a tooltip; the list
+  // wraps. jsdom has no layout, so these pin the attributes and classes; the
+  // e2e (team-layout.spec.ts) measures the real boxes.
+  describe("long team names (USMCPO-88)", () => {
+    const L = "dddddddd-0000-4000-8000-00000000000d";
+    const LONG = "W".repeat(80); // 80 is the team-name limit
+    const HELP = "Filters the five board tabs. It does not change who can see what.";
+    const LONG_TEAMS = [...TEAMS, { id: L, name: LONG }];
+
+    it("the closed picker shows the full name and the help in its tooltip", () => {
+      setup(`${BASE}/goals`, L, BOARDS, LONG_TEAMS);
+      expect(trigger()).toHaveTextContent(LONG);
+      const value = trigger().querySelector(".truncate");
+      expect(value).toHaveTextContent(LONG);
+      expect(value).toHaveAttribute("title", `${LONG}\n${HELP}`);
+    });
+
+    it("the list is wider than the picker, below it, and its names wrap", async () => {
+      setup(`${BASE}/goals`, L, BOARDS, LONG_TEAMS);
+      const user = userEvent.setup();
+      await user.click(trigger());
+      const option = await screen.findByRole("option", { name: LONG });
+      const text = option.querySelector("span.whitespace-normal");
+      expect(text).not.toBeNull();
+      expect(text).toHaveClass("min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]");
+      expect(text).toHaveTextContent(LONG);
+      const popup = document.querySelector("[data-slot=select-content]");
+      expect(popup).toHaveClass("w-max", "min-w-(--anchor-width)", "max-w-[min(20rem,calc(100vw-2rem))]");
+      // Whole-class checks: "min-w-(--anchor-width)" contains "w-(--anchor-width)".
+      expect(popup).not.toHaveClass("w-(--anchor-width)");
+      expect(popup).not.toHaveClass("min-w-36");
+      expect(popup).toHaveAttribute("data-align-trigger", "false");
+    });
   });
 });

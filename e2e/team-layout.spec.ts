@@ -549,6 +549,199 @@ test("Alice: a long team name keeps the tabs in view", async () => {
   await pickTeam(alice, "All teams");
 });
 
+// USMCPO-88: a very long team name (no spaces, at the 80-character limit) can
+// be read in full in the header picker: the closed picker keeps its "…" (the
+// header is one row) and shows the name in its tooltip; the open list wraps
+// it. Each test sets up its own team, so either can run alone after the
+// turn-on test (the file is serial).
+const LONG_W = "W".repeat(80);
+const PICKER_HELP = "Filters the five board tabs. It does not change who can see what.";
+async function ensureLongTeam() {
+  ids.longW ??= (
+    await api<{ id: string }>(alice, "POST", `/api/v1/orgs/${ids.org}/projects/${ids.project}/teams`, { name: LONG_W })
+  ).id;
+  return ids.longW;
+}
+/** Pick a team and wait until its save is back (no reload races a save). */
+async function pickAndSave(page: Page, name: string, teamValue: string) {
+  const saved = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/tab-prefs") &&
+      r.request().method() === "PUT" &&
+      (r.request().postData() ?? "").includes(teamValue) &&
+      r.ok(),
+  );
+  await pickTeam(page, name);
+  await saved;
+}
+/** The picked team's label in the closed picker (the trigger's own text also holds the chevron). */
+const pickerValue = (page: Page) => teamPicker(page).locator(".truncate").first();
+/** Back to All teams, only if something else is picked (the same value sends no save). */
+async function resetTeam(page: Page) {
+  if ((await page.getByRole("listbox").count()) > 0) await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  if (((await pickerValue(page).textContent()) ?? "").trim() !== "All teams") {
+    await pickAndSave(page, "All teams", "__all__");
+  }
+}
+/** Open the team list from the keyboard (retry while a press lands before hydration). */
+async function openListByKeyboard(page: Page) {
+  await expect(async () => {
+    if ((await teamPicker(page).getAttribute("aria-expanded")) !== "true") {
+      await teamPicker(page).focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(page.getByRole("listbox")).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+}
+type Rect = { left: number; top: number; right: number; bottom: number };
+type ListGeom = {
+  popup: Rect;
+  visible: Rect;
+  option: Rect;
+  optScroll: { sw: number; cw: number; sh: number; ch: number };
+  lines: Rect[];
+};
+/** One read of the open list: the popup, the visible area, the long option and its text lines. */
+async function listGeom(page: Page, name: string): Promise<ListGeom> {
+  return page.evaluate((name) => {
+    const r = (e: Element): Rect => {
+      const b = e.getBoundingClientRect();
+      return { left: b.left, top: b.top, right: b.right, bottom: b.bottom };
+    };
+    const popup = document.querySelector("[data-slot=select-content]")!;
+    const list = document.querySelector("[role=listbox]")!;
+    const option = [...document.querySelectorAll("[role=option]")].find((o) => o.textContent === name)!;
+    // The visible area: the popup and the list both clip, so intersect them.
+    const p = r(popup);
+    const l = r(list);
+    const visible = {
+      left: Math.max(p.left, l.left),
+      top: Math.max(p.top, l.top),
+      right: Math.min(p.right, l.right),
+      bottom: Math.min(p.bottom, l.bottom),
+    };
+    // The name's own text node only (not the check mark).
+    const walker = document.createTreeWalker(option, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node && !(node.textContent ?? "").trim()) node = walker.nextNode();
+    const range = document.createRange();
+    range.selectNodeContents(node!);
+    const lines = [...range.getClientRects()]
+      .filter((b) => b.width > 0)
+      .map((b) => ({ left: b.left, top: b.top, right: b.right, bottom: b.bottom }));
+    const o = option as HTMLElement;
+    return {
+      popup: p,
+      visible,
+      option: r(option),
+      optScroll: { sw: o.scrollWidth, cw: o.clientWidth, sh: o.scrollHeight, ch: o.clientHeight },
+      lines,
+    };
+  }, name);
+}
+/** The list's boxes once two spaced reads agree (covers the open animation). */
+async function listSettled(page: Page, name: string): Promise<ListGeom> {
+  let last = "";
+  let geom = {} as ListGeom;
+  await expect(async () => {
+    geom = await listGeom(page, name);
+    const now = JSON.stringify(geom);
+    const same = geom.lines.length > 0 && now === last;
+    last = now;
+    expect(same).toBe(true);
+  }).toPass({ timeout: 30_000, intervals: [250, 250, 500] });
+  return geom;
+}
+const inside = (a: Rect, b: Rect) =>
+  a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+
+test("Alice: the header picker shows a long team name in full on hover (USMCPO-88)", async () => {
+  test.setTimeout(120_000);
+  const longId = await ensureLongTeam();
+  try {
+    await alice.setViewportSize({ width: 1280, height: 800 });
+    await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+    await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
+    const band = teamPicker(alice).locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' border-b ')][1]");
+    const before = (await band.boundingBox())!.height;
+    await pickAndSave(alice, LONG_W, longId);
+
+    await expect(teamPicker(alice)).toHaveAccessibleName("Team");
+    await expect(pickerValue(alice)).toHaveText(LONG_W);
+    // The tooltip: the full name, then the picker's help (Q5).
+    await expect(pickerValue(alice)).toHaveAttribute("title", `${LONG_W}\n${PICKER_HELP}`);
+    await pickerValue(alice).hover();
+    const value = (await pickerValue(alice).boundingBox())!;
+    expect(value.width).toBeGreaterThan(0);
+
+    // Still one header row, and the tabs keep their room (#1511).
+    expect(Math.abs((await band.boundingBox())!.height - before)).toBeLessThanOrEqual(1);
+    await expect(nav(alice).getByRole("link", { name: "Backlog", exact: true })).toBeInViewport();
+  } finally {
+    await resetTeam(alice);
+  }
+});
+
+test("Alice: the team list wraps a long team name inside the list (USMCPO-88)", async () => {
+  test.setTimeout(180_000);
+  const longId = await ensureLongTeam();
+  const sizes = [
+    { width: 1280, height: 800 },
+    { width: 390, height: 844 },
+  ];
+  try {
+    await alice.setViewportSize(sizes[0]);
+    await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+    await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
+    // Alice is on Alpha only, so with no saved pick the header shows Alpha.
+    if (((await pickerValue(alice).textContent()) ?? "").trim() !== "All teams") {
+      await pickAndSave(alice, "All teams", "__all__");
+    }
+    for (const selected of [false, true]) {
+      if (selected) {
+        await alice.setViewportSize(sizes[0]);
+        await pickAndSave(alice, LONG_W, longId);
+      }
+      for (const size of sizes) {
+        const at = `${selected ? "long team picked" : "All teams picked"}, ${size.width}px`;
+        await alice.setViewportSize(size);
+        await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+        await expect(pickerValue(alice)).toHaveText(selected ? LONG_W : "All teams", { timeout: 30_000 });
+        // At phone width the header row is wider than the screen for every
+        // project (separate ticket); the picker is at least partly in view.
+        if (size.width === 390) await expect(teamPicker(alice)).toBeInViewport();
+        await openListByKeyboard(alice);
+        const option = alice.getByRole("option", { name: LONG_W, exact: true });
+        await expect(option).toHaveAttribute("aria-selected", String(selected));
+        let g = await listSettled(alice, LONG_W);
+        if (selected) {
+          // The picked team is in view on open, with no scrolling by the test.
+          expect.soft(inside(g.option, g.visible), `${at}: picked option in view on open`).toBe(true);
+        } else {
+          await option.scrollIntoViewIfNeeded();
+          g = await listSettled(alice, LONG_W);
+        }
+        expect.soft(g.optScroll.sw, `${at}: option scrollWidth <= clientWidth`).toBeLessThanOrEqual(g.optScroll.cw + 1);
+        expect.soft(g.optScroll.sh, `${at}: option scrollHeight <= clientHeight`).toBeLessThanOrEqual(g.optScroll.ch + 1);
+        const tops = new Set(g.lines.map((b) => Math.round(b.top)));
+        expect.soft(tops.size, `${at}: the name wraps onto more than one line`).toBeGreaterThan(1);
+        for (const line of g.lines) {
+          expect.soft(inside(line, g.option), `${at}: text line inside its option ${JSON.stringify(line)} ${JSON.stringify(g.option)}`).toBe(true);
+          expect.soft(inside(line, g.visible), `${at}: text line inside the visible list ${JSON.stringify(line)} ${JSON.stringify(g.visible)}`).toBe(true);
+        }
+        const viewport = { left: 0, top: 0, right: size.width, bottom: size.height };
+        expect.soft(inside(g.popup, viewport), `${at}: list inside the screen ${JSON.stringify(g.popup)}`).toBe(true);
+        await alice.keyboard.press("Escape");
+        await expect(alice.getByRole("listbox")).toHaveCount(0);
+        await expect(teamPicker(alice)).toBeFocused();
+      }
+    }
+  } finally {
+    await resetTeam(alice);
+  }
+});
+
 test("switch off: Bob's old strip, hidden tab and landing page are back exactly", async () => {
   test.setTimeout(120_000);
   await alice.goto(`${BASE}/settings`, { waitUntil: "domcontentloaded" });
