@@ -208,7 +208,7 @@ export async function createWorkItemRows(
 ): Promise<string[]> {
   if (data.length === 0) return [];
   for (const d of data) {
-    const other = Object.keys(d).filter((k) => !(k in NEW_WORK_ITEM_KEY_SET));
+    const other = Object.keys(d).filter((k) => !Object.hasOwn(NEW_WORK_ITEM_KEY_SET, k));
     if (other.length > 0) throw new Error(`createWorkItemRows: it does not write ${other.join(", ")}`);
   }
   const rows = data.map((d) => ({ ...d, id: d.id ?? randomUUID() }));

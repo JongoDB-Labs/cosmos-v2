@@ -190,7 +190,7 @@ describe("createWorkItemRows: a refused write gets today's answer", () => {
 
 describe("createWorkItemRows takes only the fields it writes", () => {
   it("a row with any other key (even one set to undefined) is refused, and nothing is written", async () => {
-    for (const extra of [{ archivedAt: new Date() }, { customFields: { a: 1 } }, { archivedAt: undefined }]) {
+    for (const extra of [{ archivedAt: new Date() }, { customFields: { a: 1 } }, { archivedAt: undefined }, { constructor: "x" }]) {
       const data = { ...base(), ...extra };
       const rows: Parameters<typeof createWorkItemRows>[1] = [data];
       await expect(createWorkItemRows(prisma, rows, META)).rejects.toThrow(/createWorkItemRows/);
