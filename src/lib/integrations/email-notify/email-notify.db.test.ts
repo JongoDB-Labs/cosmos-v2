@@ -274,6 +274,44 @@ describe("sending", () => {
     expect(await prisma.emailNotifySend.count({ where: { userId: s.people.dana.id } })).toBe(0);
   });
 
+  it("a notifications permission lost in the last moment stops the email", async () => {
+    const s = await setup(["dana"]);
+    await s.notify(s.people.dana.id, (await s.item()).id);
+    itemReads.after.set(1, async () => {
+      await prisma.orgMember.updateMany({ where: { orgId: s.org.id, userId: s.people.dana.id }, data: { role: "GUEST" } });
+    });
+    const f = fakeSender();
+    const r = await s.drain(f);
+    expect(f.calls).toEqual([]);
+    expect(r).toMatchObject({ sent: 0, skip_no_notifications: 1 });
+    expect(await s.queued()).toEqual([]);
+    expect(await prisma.emailNotifySend.count({ where: { userId: s.people.dana.id } })).toBe(0);
+  });
+
+  it.each(["titles turned off for the org", "the project raised to CUI"] as const)(
+    "%s in the last moment (during step 11): the email is built again without the title",
+    async (change) => {
+      const s = await setup(["dana"], { titles: true });
+      const item = await s.item("Fix the login loop");
+      await s.notify(s.people.dana.id, item.id);
+      // Call 2 is step 11's item read; its org and classification reads come after it.
+      itemReads.after.set(2, async () => {
+        if (change === "titles turned off for the org") {
+          await prisma.organization.update({ where: { id: s.org.id }, data: { settings: { cql: { emailTitles: false } } } });
+        } else {
+          await prisma.dataClassification.create({ data: { orgId: s.org.id, projectId: s.project.id, level: "CUI", appliedById: s.owner.id } });
+        }
+      });
+      const f = fakeSender();
+      const r1 = await s.drain(f);
+      expect(r1.released).toBeGreaterThanOrEqual(1);
+      await s.drain(f);
+      expect(f.calls).toHaveLength(1);
+      expect(f.calls[0].subject).toBe(`Assigned to you: ${s.project.key}-${item.ticketNumber}`);
+      expect(JSON.stringify(f.calls)).not.toContain("login loop");
+    },
+  );
+
   it("a title that became restricted in the last moment is not sent: the email is built again without it", async () => {
     const s = await setup(["dana"], { titles: true });
     const item = await s.item("Fix the login loop");
