@@ -13,12 +13,19 @@ import { revokeMemberCalendarFeedsIn } from "@/lib/calendar/feed-revoke.server";
  * vouches for (completeSsoLogin). Reinstating clears `removedAt` on the same
  * row, so anything made before the removal would otherwise work again. A new
  * path that writes `removedAt` should call this too.
+ *
+ * It also ends their email notifications in that org: their choices and any
+ * emails still waiting are deleted, so rejoining starts opted out. Callers
+ * write the membership row first, then call this, which is the lock order the
+ * email sender's last check relies on.
  */
 export async function endMemberCredentialsIn(
-  tx: Pick<Prisma.TransactionClient, "apiKey" | "calendarFeed" | "auditLog">,
+  tx: Pick<Prisma.TransactionClient, "apiKey" | "calendarFeed" | "auditLog" | "emailNotifyPrefs" | "emailNotifyOutbox">,
   p: Parameters<typeof deleteMemberKeysIn>[1],
 ): Promise<{ apiKeys: number; calendarFeeds: number }> {
   const apiKeys = await deleteMemberKeysIn(tx, p);
   const calendarFeeds = await revokeMemberCalendarFeedsIn(tx, p);
+  await tx.emailNotifyPrefs.deleteMany({ where: { orgId: p.orgId, userId: p.userId } });
+  await tx.emailNotifyOutbox.deleteMany({ where: { orgId: p.orgId, userId: p.userId } });
   return { apiKeys, calendarFeeds };
 }

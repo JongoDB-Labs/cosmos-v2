@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.0",
+    date: "2026-12-22",
+    title: "Get COSMOS notifications by email",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Get COSMOS notifications by email: an admin turns it on in Settings > Integrations, and each person chooses on their Profile to get an email when an item is assigned to them or they're mentioned. Emails come from your organization's own email sender, skip your quiet hours, and have an unsubscribe link.",
+      },
+    ],
+  },
+  {
     version: "2.590.1",
     date: "2026-12-21",
     title: "Quick clicks on Work Items and Feedback",

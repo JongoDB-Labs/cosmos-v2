@@ -4,7 +4,8 @@
 // item reaches only people who can read that item, judged as the RECIPIENT,
 // with the same check the item's own page makes (its permission, any policy
 // that denies it, and the project's team scoping), on every channel at once:
-// the bell (the notification row), live updates, web push, Teams and Slack.
+// the bell (the notification row), live updates, web push, Teams, Slack and
+// email.
 // Driven through the real routes that notify: a work-item comment that
 // @mentions, an assignment, and a PM-register comment that @mentions. The
 // positive control on each: a member who can read it, in the same request,
@@ -23,6 +24,11 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
 import { createFixtureWorkItem, ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
+import { sealSecret } from "@/lib/crypto/vault";
+
+process.env.SSO_VAULT_KEY = Buffer.alloc(32, 11).toString("base64");
+delete process.env.SSO_VAULT_KEYS;
+delete process.env.SSO_VAULT_ACTIVE_KID;
 
 const h = vi.hoisted(() => ({ ctx: null as unknown, pushed: [] as string[], teams: [] as string[] }));
 vi.mock("@/lib/auth/session", () => ({ getAuthContext: async () => h.ctx, getCurrentUser: async () => null }));
@@ -77,7 +83,8 @@ const published: string[] = [];
 
 beforeAll(async () => {
   const mk = async (n: string) => {
-    const u = await prisma.user.create({ data: { email: `${n}-${stamp}@vis.test`, displayName: n } });
+    // A real-looking address: email notifications refuse test domains.
+    const u = await prisma.user.create({ data: { email: `${n}-${stamp}-${crypto.randomUUID().slice(0, 8)}@example.com`, displayName: n } });
     users.push(u.id);
     return u.id;
   };
@@ -105,6 +112,11 @@ beforeAll(async () => {
   await prisma.slackInstallation.create({
     data: { orgId, teamId: `T${stamp.toUpperCase()}`, teamName: "W", scopes: [], installedById: owner, publicOrigin: "https://cosmos.example.com" },
   });
+  // Email: the org's own sender, the switch on before any notification, and
+  // both members opted in to both types.
+  await prisma.orgEmailSettings.create({ data: { orgId, enabled: true, fromAddress: "n@vis.example", apiKey: { sealed: sealSecret("re_vis") } } });
+  await prisma.emailNotifySettings.create({ data: { orgId, enabled: true, enabledAt: new Date(Date.now() - 60_000), publicOrigin: "https://cosmos.example.com" } });
+  for (const userId of [insider, outsider]) await optInToEmail(userId);
 
   const bus = getBus();
   const real = bus.publish.bind(bus);
@@ -127,12 +139,22 @@ beforeEach(async () => {
   await prisma.notification.deleteMany({ where: { orgId } });
   await prisma.teamsOutbox.deleteMany({ where: { orgId } });
   await prisma.slackOutbox.deleteMany({ where: { orgId } });
+  await prisma.emailNotifyOutbox.deleteMany({ where: { orgId } });
 });
 
 const item = (pid = projectId) =>
   createFixtureWorkItem({ orgId, projectId: pid, workItemTypeId: typeId, createdById: owner, title: "Hidden roadmap", columnKey: "todo" });
 const json = (method: string, body: unknown) =>
   new NextRequest("http://localhost/x", { method, body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+
+/** Opted in to both email types, a minute ago, at their current address. */
+async function optInToEmail(userId: string) {
+  const { email } = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });
+  const at = new Date(Date.now() - 60_000).toISOString();
+  await prisma.emailNotifyPrefs.create({
+    data: { orgId, userId, notifyTypes: ["assigned", "mentioned"], typeOnAt: { assigned: at, mentioned: at }, optedInEmail: email.toLowerCase(), unsubscribeKey: "k" },
+  });
+}
 
 /** Everything that reached `userId`, on every channel. */
 async function reached(userId: string) {
@@ -142,20 +164,22 @@ async function reached(userId: string) {
     push: h.pushed.filter((u) => u === userId).length,
     teams: h.teams.filter((u) => u === userId).length,
     slack: await prisma.slackOutbox.count({ where: { orgId, userId } }),
+    email: await prisma.emailNotifyOutbox.count({ where: { orgId, userId } }),
   };
 }
 /** Another org member, with a role and any policy, and every channel switched on. */
 async function member(name: string, role: string, abacRules: unknown[] = []) {
-  const u = await prisma.user.create({ data: { email: `${name}-${stamp}@vis.test`, displayName: name } });
+  const u = await prisma.user.create({ data: { email: `${name}-${stamp}-${crypto.randomUUID().slice(0, 8)}@example.com`, displayName: name } });
   users.push(u.id);
   await prisma.orgMember.create({ data: { orgId, userId: u.id, role: role as "MEMBER", permissions: "0", abacRules: abacRules as never } });
+  await optInToEmail(u.id);
   await prisma.teamsConversation.create({
     data: { orgId, userId: u.id, tenantId: "t", serviceUrl: "https://smba.example/", conversationId: `a:${name}-${stamp}`, notifyTypes: ["assigned", "mentioned"] },
   });
   return u.id;
 }
-const NOTHING = { bell: 0, live: 0, push: 0, teams: 0, slack: 0 };
-const ONCE = { bell: 1, live: 1, push: 1, teams: 1, slack: 1 };
+const NOTHING = { bell: 0, live: 0, push: 0, teams: 0, slack: 0, email: 0 };
+const ONCE = { bell: 1, live: 1, push: 1, teams: 1, slack: 1, email: 1 };
 
 describe("notifications about a team-scoped project (e2e DB)", () => {
   it("an @mention in a work-item comment reaches the member on the project, and nobody outside it", async () => {

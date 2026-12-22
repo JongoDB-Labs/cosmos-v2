@@ -374,6 +374,9 @@ model Organization {
   slackInstallation   SlackInstallation?
   slackUserLinks      SlackUserLink[]
   slackOutbox         SlackOutbox[]
+  emailNotifySettings EmailNotifySettings?
+  emailNotifyPrefs    EmailNotifyPrefs[]
+  emailNotifyOutbox   EmailNotifyOutbox[]
 
   @@map("organizations")
   eventCategories   EventCategory[]
@@ -488,6 +491,10 @@ model User {
   slackUserLinks              SlackUserLink[]
   slackOutbox                 SlackOutbox[]
   webhooksCreated             Webhook[]            @relation("WebhookCreator")
+  emailNotifyEnabled          EmailNotifySettings[] @relation("EmailNotifyEnabledBy")
+  emailNotifyPrefs            EmailNotifyPrefs[]
+  emailNotifyOutbox           EmailNotifyOutbox[]
+  emailNotifySends            EmailNotifySend[]
 
   @@map("users")
   createdProgramEvents ProgramEvent[]
@@ -7058,4 +7065,102 @@ model WorkItemBatch {
   @@index([createdById, projectId, status])
   @@index([status, updatedAt])
   @@map("work_item_batches")
+}
+
+/// Email notifications: an org's switch. Notifications go out only through the
+/// org's own email sender (OrgEmailSettings), never the instance's. Off until an
+/// admin turns it on; `enabled_at` is when it was last turned on, and nothing
+/// that happened before that is sent. `held_until` pauses the org's sends after
+/// its sender refused, rate-limited or timed out.
+model EmailNotifySettings {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId         String    @unique @map("org_id") @db.Uuid
+  enabled       Boolean   @default(false)
+  enabledAt     DateTime? @map("enabled_at")
+  enabledById   String?   @map("enabled_by_id") @db.Uuid
+  /// The Cosmos address the switch was turned on from. Email links use it when
+  /// COSMOS_PUBLIC_URL isn't set.
+  publicOrigin  String?   @map("public_origin")
+  heldUntil     DateTime? @map("held_until")
+  lastSentAt    DateTime? @map("last_sent_at")
+  lastErrorAt   DateTime? @map("last_error_at")
+  /// A fixed code (e.g. sender_refused), never the provider's message.
+  lastErrorCode String?   @map("last_error_code")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  enabledBy User?        @relation("EmailNotifyEnabledBy", fields: [enabledById], references: [id], onDelete: SetNull)
+
+  @@map("email_notify_settings")
+}
+
+/// Email notifications: what one member chose in one org. Opted out until they
+/// turn a type on. `opted_in_email` is the address they saw when they opted in;
+/// if their account email changes, nothing is sent until they opt in again.
+/// `type_on_at` maps each type to when it was last turned on (ISO, UTC).
+/// `unsubscribe_key` signs the unsubscribe link; it changes on each new opt-in.
+model EmailNotifyPrefs {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  notifyTypes    String[] @default([]) @map("notify_types")
+  typeOnAt       Json     @default("{}") @map("type_on_at")
+  optedInEmail   String?  @map("opted_in_email")
+  unsubscribeKey String   @map("unsubscribe_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  org  Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId])
+  @@map("email_notify_prefs")
+}
+
+/// Notification emails waiting to be sent. Ids only, never text: the email is
+/// built when it is sent, as its reader may see it then. One row per bell
+/// notification (`notification_id`, no foreign key: clearing the bell does not
+/// cancel the email). `lease_id`, `in_flight` and `uncertain` keep one row
+/// from being sent twice; `key_gen` is part of its idempotency key.
+model EmailNotifyOutbox {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  notificationId String   @unique @map("notification_id") @db.Uuid
+  notifiedAt     DateTime @map("notified_at")
+  payload        Json     @default("{}")
+  attempts       Int      @default(0)
+  nextAttemptAt  DateTime @map("next_attempt_at")
+  leaseId        String?  @map("lease_id") @db.Uuid
+  inFlight       Boolean  @default(false) @map("in_flight")
+  uncertain      Boolean  @default(false)
+  keyGen         Int      @default(0) @map("key_gen")
+  senderVersion  String?  @map("sender_version")
+  /// A fixed code or HTTP status of the last failed try.
+  lastError      String?  @map("last_error")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  org  Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([nextAttemptAt])
+  @@index([orgId])
+  @@index([notifiedAt])
+  @@map("email_notify_outbox")
+}
+
+/// Email notifications handed to the sender: the per-person hourly cap counts
+/// these. `outbox_id` has no foreign key, so a sent row's reservation outlives
+/// its outbox row. Rows older than a day are deleted by the drain job.
+model EmailNotifySend {
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  outboxId String   @unique @map("outbox_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  sentAt   DateTime @map("sent_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sentAt])
+  @@map("email_notify_sends")
 }

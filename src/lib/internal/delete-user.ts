@@ -72,6 +72,10 @@ export async function deleteUserAccount(params: {
   return prisma.$transaction(async (tx) => {
     // 1) Revoke access + identity. Sequential (not Promise.all): an interactive
     // transaction runs on a single connection and can't service parallel queries.
+    // Their membership rows are locked first, before anything else is written:
+    // the email sender's last check locks a membership before the user row, so
+    // taking them in the same order here can't deadlock with it.
+    await tx.$queryRaw`SELECT id FROM org_members WHERE user_id = ${userId}::uuid ORDER BY id FOR UPDATE`;
     const sessions = await tx.session.deleteMany({ where: { userId } });
     // Their keys and links, in each org whose membership is deleted below, the
     // way removing them from that org ends them. Deactivation already refuses
@@ -88,6 +92,11 @@ export async function deleteUserAccount(params: {
       calendarFeedsRevoked += ended.calendarFeeds;
     }
     const memberships = await tx.orgMember.deleteMany({ where: { userId } });
+    // Email notifications: their choices, waiting emails and cap records, in
+    // every org (removed memberships included).
+    await tx.emailNotifyPrefs.deleteMany({ where: { userId } });
+    await tx.emailNotifyOutbox.deleteMany({ where: { userId } });
+    await tx.emailNotifySend.deleteMany({ where: { userId } });
     const federatedIdentities = await tx.federatedIdentity.deleteMany({
       where: { userId },
     });

@@ -5,6 +5,7 @@ import { PageShell } from "@/components/ui/page-shell";
 import { OutlookCalendarAdminSetup } from "@/components/settings/outlook-calendar";
 import { TeamsAppSetup } from "@/components/settings/teams-app-setup";
 import { SlackSetup } from "@/components/settings/slack-setup";
+import { EmailNotificationsSetup } from "@/components/settings/email-notifications-setup";
 import { CalendarFeedsOrgSwitch } from "@/components/settings/calendar-feeds";
 import { canViewSettings } from "@/lib/rbac/settings-access";
 import { NoAccess } from "@/components/settings/no-access";
@@ -34,6 +35,7 @@ export default async function IntegrationsPage({ params }: PageParams) {
         <OutlookCalendarAdminSetup orgId={ctx.orgId} />
         <TeamsAppSetup orgId={ctx.orgId} />
         <SlackSetup orgId={ctx.orgId} />
+        <EmailNotificationsSetup orgId={ctx.orgId} isOwner={ctx.orgRole === "OWNER"} />
         <IntegrationsManager orgId={ctx.orgId} />
       </div>
     </PageShell>

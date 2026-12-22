@@ -5,6 +5,7 @@ import { topics } from "@/lib/realtime/topics";
 import { pushToUser } from "@/lib/notifications/push";
 import { queueTeamsNotification } from "@/lib/integrations/microsoft/teams-app/outbox.server";
 import { queueSlackNotification } from "@/lib/integrations/slack/outbox.server";
+import { queueEmailNotification } from "@/lib/integrations/email-notify/queue.server";
 import { loadMemberAuthContext } from "@/lib/rbac/effective-permissions";
 import { isProjectVisible } from "@/lib/rbac/project-access";
 import { memberCanReadInProject } from "@/lib/rbac/require-project-read";
@@ -155,6 +156,9 @@ export async function createNotification(input: CreateNotificationInput) {
       refType: input.relatedType ?? null,
       refId: input.relatedId ?? null,
       url: input.url ?? null,
+      // The app's clock, not the database's: the email channel compares this
+      // with times it writes from the app (see email-notify/queue.server.ts).
+      createdAt: new Date(),
     },
   });
 
@@ -200,6 +204,14 @@ export async function createNotification(input: CreateNotificationInput) {
     await queueSlackNotification(input);
   } catch (e) {
     console.warn(`[slack] couldn't queue a notification for org ${input.orgId}:`, e instanceof Error ? e.message : "unknown error");
+  }
+
+  // Email: queued only (a job sends it, through the org's own sender), for
+  // people who turned it on. Like Slack, a failure to queue is logged, not thrown.
+  try {
+    await queueEmailNotification({ ...input, notificationId: notification.id, notifiedAt: notification.createdAt });
+  } catch (e) {
+    console.warn(`[email-notify] couldn't queue a notification for org ${input.orgId}:`, e instanceof Error ? e.message : "unknown error");
   }
 
   return notification;

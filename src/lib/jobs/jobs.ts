@@ -11,6 +11,7 @@ import { runDueSubscriptions } from "@/lib/query/subscriptions.server";
 import { runDueRoutines } from "@/lib/routines/run.server";
 import { drainTeamsOutbox, queueChannelDigests, queueDueDigests } from "@/lib/integrations/microsoft/teams-app/notify.server";
 import { drainSlackOutbox } from "@/lib/integrations/slack/notify.server";
+import { drainEmailNotifyOutbox } from "@/lib/integrations/email-notify/drain.server";
 import { purgeStaleBatches } from "@/lib/work-items/batch/purge.server";
 
 /**
@@ -187,6 +188,22 @@ registerJob({
   run: async ({ signal }) => {
     const r = await drainSlackOutbox({ signal });
     return r.sent || r.retried || r.failed || r.skipped ? { ...r } : undefined;
+  },
+});
+
+// Email notifications: assignment and @mention emails, sent from their outbox
+// every 30 seconds through each org's own email sender, each re-read as its
+// recipient when it's sent. A run sends for 40 s at most, so it ends before
+// its 55 s timeout; the counts (and the oldest queued row's age) show in the
+// jobs readout.
+registerJob({
+  name: "email-notify-outbox",
+  everyMs: 30_000,
+  jitterMs: 5_000,
+  timeoutMs: 55_000,
+  run: async ({ signal }) => {
+    const r = await drainEmailNotifyOutbox({ signal });
+    return r.sent || r.retried || r.failed || r.skipped || r.uncertain || r.released || r.held || r.errors ? { ...r } : undefined;
   },
 });
 

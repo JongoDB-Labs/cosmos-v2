@@ -234,6 +234,38 @@ describe("a public route with a credential of its own refuses a wrong one", () =
     expect(sub.disabledAt).toBeNull();
   });
 
+  it("notification-email unsubscribe link: the real token asks to confirm; a wrong one changes nothing", async () => {
+    const route = await import("../v1/unsubscribe/notifications/[token]/route");
+    const { notifyUnsubscribeToken, newUnsubscribeKey } = await import("@/lib/integrations/email-notify/token");
+    const call = (method: "GET" | "POST", token: string) =>
+      route[method](new NextRequest(`http://localhost/api/v1/unsubscribe/notifications/${token}`, { method, headers: from() }), {
+        params: Promise.resolve({ token }),
+      });
+    const key = newUnsubscribeKey();
+    await prisma.emailNotifyPrefs.create({
+      data: { orgId: world.orgId, userId: world.ownerId, notifyTypes: ["assigned"], optedInEmail: world.ownerEmail, unsubscribeKey: key },
+    });
+    try {
+      const real = await call("GET", notifyUnsubscribeToken(key, world.orgId, world.ownerId));
+      expect(real.status).toBe(200);
+      expect(await real.text()).toContain("Unsubscribe from COSMOS notification emails?");
+
+      // The right org and person, signed with a key that isn't theirs; and a filter-email token.
+      const forged = notifyUnsubscribeToken(newUnsubscribeKey(), world.orgId, world.ownerId);
+      for (const token of [forged, world.tokens.unsubscribe]) {
+        for (const method of ["GET", "POST"] as const) {
+          const res = await call(method, token);
+          expect(res.status).toBe(404);
+          expect(await res.text()).toContain("This link no longer works");
+        }
+      }
+      const prefs = await prisma.emailNotifyPrefs.findUniqueOrThrow({ where: { orgId_userId: { orgId: world.orgId, userId: world.ownerId } } });
+      expect(prefs.notifyTypes).toEqual(["assigned"]);
+    } finally {
+      await prisma.emailNotifyPrefs.deleteMany({ where: { orgId: world.orgId, userId: world.ownerId } });
+    }
+  });
+
   it("Teams bot: a token the Bot Framework didn't sign is refused 401", async () => {
     _resetBotKeys();
     const bf = fakeBotFramework();

@@ -67,6 +67,7 @@
   "POST v1/orgs/[orgId]/projects/[projectId]/work-item-batches",
   "POST v1/orgs/[orgId]/projects/[projectId]/work-item-batches/[batchId]/commit",
   "POST v1/unsubscribe/filter/[token]",
+  "POST v1/unsubscribe/notifications/[token]",
   "PUT admin/auth-providers",
   "PUT v1/admin/updates/settings",
   "PUT v1/orgs/[orgId]/employees/[employeeId]/supervisors",

@@ -6,6 +6,7 @@ import { PageShell } from "@/components/ui/page-shell";
 import { ProfileForm } from "./profile-form";
 import { ClaudeAccountPanel } from "@/components/settings/claude-account-panel";
 import { SlackNotificationsSection } from "@/components/settings/slack-notifications";
+import { EmailNotificationsSection } from "@/components/settings/email-notifications";
 import { SignInMethods } from "@/components/settings/sign-in-methods";
 import { connectSignInRefusal } from "@/lib/internal/access";
 import { googleLoginConfigured } from "@/lib/auth/google-oauth";
@@ -44,6 +45,7 @@ export default async function ProfileSettingsPage({ params }: PageParams) {
         </Suspense>
         <ClaudeAccountPanel />
         {ctx && <SlackNotificationsSection orgId={ctx.orgId} />}
+        {ctx && <EmailNotificationsSection orgId={ctx.orgId} />}
       </div>
     </PageShell>
   );
