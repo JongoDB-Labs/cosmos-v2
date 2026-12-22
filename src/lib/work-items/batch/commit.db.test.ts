@@ -15,7 +15,7 @@ import type { BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
 import { ForbiddenError, type AuthContext } from "@/lib/rbac/check";
 import { makeBatchWorld, type BatchWorld } from "./__tests__/world";
 import { processOutboxBatch } from "@/lib/automation/outbox.server";
-import { createWorkItemRows } from "@/lib/work-items/write.server";
+import { createWorkItemRows, type NewWorkItemRow } from "@/lib/work-items/write.server";
 import { batchCorrelationId } from "@/lib/automation/batch-marker";
 import { allocateTicketNumbers } from "@/lib/work-items/allocate";
 import { depthOrder } from "./validate";
@@ -619,9 +619,9 @@ describe("createWorkItemRows", () => {
     const other = await freshProject("many-writer-other");
     const status = await prisma.workflowStatus.findFirstOrThrow({ where: { projectId }, select: { key: true } });
     const row = (n: number, intervalId: string) => ({
-      orgId: w.orgId, projectId, workItemTypeId: w.types.epic, title: `Row ${n}`, columnKey: status.key,
-      ticketNumber: 100 + n, sortOrder: n, intervalId, createdById: w.owner,
-    });
+      orgId: w.orgId, projectId, workItemTypeId: w.types.epic, title: `Row ${n}`, description: "", columnKey: status.key,
+      priority: "MEDIUM", ticketNumber: 100 + n, sortOrder: n, intervalId, createdById: w.owner,
+    }) satisfies NewWorkItemRow;
     const e = await refusal(
       prisma.$transaction((tx) => createWorkItemRows(tx, [row(1, sprintId), row(2, other.sprintId)], { actorId: w.owner, source: "IMPORT" })),
     );
@@ -637,7 +637,7 @@ describe("createWorkItemRows", () => {
  * The tags events of one commit are written in plan order since USMCPO-86;
  * before, in the order of an unordered read, so they were compared as a set.
  */
-const TAG_EVENTS_IN_PLAN_ORDER = false;
+const TAG_EVENTS_IN_PLAN_ORDER = true;
 
 describe("commit: exact events, assignees and activities", () => {
   it("every event in order (created in plan order, then the tags events), each assignee and activity row exactly", async () => {

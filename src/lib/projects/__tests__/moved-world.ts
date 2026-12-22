@@ -5,7 +5,7 @@
  * straight to the database, as the move script writes it.
  */
 import { Prisma } from "@prisma/client";
-import { createWorkItemRows } from "@/lib/work-items/write.server";
+import { createWorkItemRow } from "@/lib/work-items/write.server";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
@@ -66,11 +66,11 @@ export async function ticket(
   ticketNumber: number,
   typeId: string,
   createdById: string,
-  over: Partial<Prisma.WorkItemCreateManyInput> = {},
+  over: Partial<Prisma.WorkItemUncheckedCreateInput> = {},
 ) {
-  const [id] = await createWorkItemRows(
+  const { id } = await createWorkItemRow(
     prisma,
-    [{ orgId, projectId, ticketNumber, title: `Ticket ${ticketNumber}`, columnKey: "todo", workItemTypeId: typeId, createdById, ...over }],
+    { data: { orgId, projectId, ticketNumber, title: `Ticket ${ticketNumber}`, columnKey: "todo", workItemTypeId: typeId, createdById, ...over } },
     { actorId: null, source: "MIGRATION" },
   );
   return prisma.workItem.findUniqueOrThrow({ where: { id } });

@@ -9,7 +9,7 @@
  * routes call this and never touch either directly.
  */
 import { Prisma } from "@prisma/client";
-import { rebuildTagMirror, updateWorkItems } from "@/lib/work-items/write.server";
+import { rebuildTagMirror, setTagMirrorOfNewItems, updateWorkItems } from "@/lib/work-items/write.server";
 import { PLUGIN_WRITE, type WriteMetaOrCaller } from "@/lib/work-items/events.server";
 
 /** Prisma client or an interactive-transaction client. */
@@ -104,8 +104,9 @@ export async function setLabelsForMany(
 /**
  * Give each of many NEW items its own label set, in a fixed number of
  * statements whatever the count: one catalogue resolve, one join-row insert,
- * one mirror rebuild (which records each item's tags event, as the per-item
- * helpers do). For items just created, which have no labels yet, so it only
+ * one mirror update (setTagMirrorOfNewItems, which records each tagged item's
+ * tags event, as the per-item helpers do, and refuses an item that already
+ * has tags). For items just created, which have no labels yet, so it only
  * adds. A batch commit creates up to 250 items with up to 250 different tag
  * sets inside the project's ticket lock, where a write per set was half the
  * time the lock was held.
@@ -140,7 +141,7 @@ export async function addLabelsToNewItems(
     JOIN labels l ON l.org_id = ${orgId}::uuid AND lower(l.name) = lower(t.n)
     ON CONFLICT (work_item_id, label_id) DO NOTHING
   `;
-  await recomputeTagMirror(db, tagged.map((a) => a.workItemId), meta);
+  await setTagMirrorOfNewItems(db, tagged.map((a) => a.workItemId), meta);
 }
 
 /**

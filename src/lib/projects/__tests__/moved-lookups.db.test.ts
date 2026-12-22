@@ -19,7 +19,7 @@ import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
 import { RolePermissions } from "@/lib/rbac/permissions";
 import { ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
-import { createWorkItemRows } from "@/lib/work-items/write.server";
+import { createWorkItemRow } from "@/lib/work-items/write.server";
 
 const h = vi.hoisted(() => ({ ctx: null as unknown }));
 vi.mock("@/lib/auth/session", () => ({ getAuthContext: async () => h.ctx, getCurrentUser: async () => null }));
@@ -64,10 +64,10 @@ function apiKey(projectScope: string[]): AuthContext {
   return { ...session("insider"), isApiKey: true, scopes: ["read"], projectScope };
 }
 
-async function ticket(project: keyof typeof K | "caseLower", n: number, title: string, extra: Partial<Prisma.WorkItemCreateManyInput> = {}) {
-  const [id] = await createWorkItemRows(
+async function ticket(project: keyof typeof K | "caseLower", n: number, title: string, extra: Partial<Prisma.WorkItemUncheckedCreateInput> = {}) {
+  const { id } = await createWorkItemRow(
     prisma,
-    [{ orgId, projectId: p[project], workItemTypeId: typeId, createdById: u.insider, title, columnKey: "todo", ticketNumber: n, ...extra }],
+    { data: { orgId, projectId: p[project], workItemTypeId: typeId, createdById: u.insider, title, columnKey: "todo", ticketNumber: n, ...extra } },
     { actorId: null, source: "SYSTEM" },
   );
   const key = project === "caseLower" ? K.CASE.toLowerCase() : K[project];

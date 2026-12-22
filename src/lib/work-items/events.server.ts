@@ -16,6 +16,7 @@
  * around read permissions.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
+import { asOrmWriteError } from "@/lib/db/raw-write-errors";
 
 /** Who or what made a change. */
 export type EventSource = "API" | "BULK" | "AI" | "IMPORT" | "SYSTEM" | "AUTOMATION" | "MIGRATION" | "PLUGIN";
@@ -103,6 +104,41 @@ export async function recordEvents(
       causedByRuleId: meta.causedByRuleId ?? null,
     })),
   });
+}
+
+/**
+ * The same rows as `recordEvents`, in one SQL statement whatever the count:
+ * for many events written under the project's ticket lock (a batch commit),
+ * where Prisma building a large multi-row insert in Node was most of the time
+ * the lock was held (USMCPO-86). Same values: `depth` 0 and no rule unless
+ * meta says, the meta's correlation id or else a fresh one per row (as the
+ * column default gives), ids in input order. `created_at` is this call's
+ * moment, as Prisma sends it; a raw-insert-columns test holds the column list.
+ */
+export async function recordEventsInOneStatement(
+  db: Pick<Prisma.TransactionClient, "$executeRaw">,
+  meta: WriteMeta,
+  events: readonly DomainEventInput[],
+): Promise<void> {
+  if (events.length === 0) return;
+  const at = new Date().toISOString();
+  await asOrmWriteError(
+    "DomainEvent",
+    db.$executeRaw`
+      INSERT INTO domain_events (org_id, project_id, type, subject_id, payload, actor_id, source,
+                                 correlation_id, depth, caused_by_rule_id, created_at)
+      SELECT e.org_id, e.project_id, e.type, e.subject_id, e.payload::jsonb,
+             ${meta.actorId}::uuid, ${meta.source}::text,
+             COALESCE(${meta.correlationId || null}::uuid, gen_random_uuid()),
+             ${meta.depth ?? 0}::int, ${meta.causedByRuleId ?? null}::uuid,
+             ${at}::timestamptz AT TIME ZONE 'UTC'
+      FROM unnest(${events.map((e) => e.orgId)}::uuid[], ${events.map((e) => e.projectId)}::uuid[],
+                  ${events.map((e) => e.type)}::text[], ${events.map((e) => e.subjectId)}::uuid[],
+                  ${events.map((e) => JSON.stringify(e.payload))}::text[])
+           WITH ORDINALITY AS e(org_id, project_id, type, subject_id, payload, ord)
+      ORDER BY e.ord
+    `,
+  );
 }
 
 /**

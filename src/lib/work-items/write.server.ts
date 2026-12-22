@@ -24,19 +24,21 @@
  * optional for the composed plugins' sake only (see PLUGIN_WRITE).
  */
 import { randomUUID } from "node:crypto";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type Priority, type PrismaClient } from "@prisma/client";
 import {
   PLUGIN_WRITE,
   RECORDED_BY_CALLER,
   eventValue,
   inTransaction,
   recordEvents,
+  recordEventsInOneStatement,
   type DomainEventInput,
   type WriteMeta,
   type WriteMetaOrCaller,
 } from "@/lib/work-items/events.server";
 import { foreignRef, refMessage, type Refs } from "@/lib/rbac/foreign-refs";
 import { ProblemError } from "@/lib/openapi/problem";
+import { asOrmWriteError } from "@/lib/db/raw-write-errors";
 
 /** The root client or an interactive-transaction client. */
 export type WorkItemDb = Prisma.TransactionClient | PrismaClient;
@@ -138,34 +140,132 @@ export function createWorkItemRow<T extends Prisma.WorkItemCreateArgs>(
 }
 
 /**
- * Create many work item rows of one project in one statement, and their
+ * A row for `createWorkItemRows`: exactly the columns that writer writes.
+ * `description`, `priority` and `sortOrder` have database defaults, so they
+ * are required here (a missing one must not become NULL). Any other column
+ * (archive, custom fields, import fields…) is left to the database.
+ */
+export interface NewWorkItemRow {
+  id?: string;
+  orgId: string;
+  projectId: string;
+  workItemTypeId: string;
+  title: string;
+  description: string;
+  columnKey: string;
+  priority: Priority;
+  assigneeId?: string | null;
+  parentId?: string | null;
+  intervalId?: string | null;
+  teamId?: string | null;
+  storyPoints?: number | null;
+  originalEstimate?: number | null;
+  startDate?: Date | null;
+  dueDate?: Date | null;
+  columnEnteredAt?: Date | null;
+  ticketNumber: number;
+  sortOrder: number;
+  createdById: string;
+}
+
+/** The keys of NewWorkItemRow, checked against the type both ways by `satisfies`. */
+const NEW_WORK_ITEM_KEY_SET = {
+  id: true, orgId: true, projectId: true, workItemTypeId: true, title: true, description: true, columnKey: true,
+  priority: true, assigneeId: true, parentId: true, intervalId: true, teamId: true, storyPoints: true,
+  originalEstimate: true, startDate: true, dueDate: true, columnEnteredAt: true, ticketNumber: true, sortOrder: true,
+  createdById: true,
+} as const satisfies Record<keyof NewWorkItemRow, true>;
+export const NEW_WORK_ITEM_KEYS = Object.keys(NEW_WORK_ITEM_KEY_SET) as readonly (keyof NewWorkItemRow)[];
+
+/** A date as the ISO text a raw statement takes (never a Date: see createWorkItemRows). */
+const isoOrNull = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+
+/**
+ * Create many work item rows of one project in one SQL statement, and their
  * `work_item.created` events in one more: the many-row form of
  * createWorkItemRow, for a batch commit that creates up to 250 items while it
- * holds the project's ticket lock (one round trip per row was most of that
- * time). Same rules as the one-row form: each row's id is chosen here unless
- * given, and the rows the new items point at must be their own project's (one
- * check per kind, for all rows), or the whole write rolls back. A row may name
+ * holds the project's ticket lock. One statement with the values as arrays
+ * (not Prisma building a multi-row insert in Node, then reading the rows
+ * back) keeps that lock short (USMCPO-86).
+ *
+ * Same rules as the one-row form: each row's id is chosen here unless given,
+ * and the rows the new items point at must be their own project's (one check
+ * per kind, for all rows), or the whole write rolls back. A row may name
  * another row of the same call as its parent: the foreign keys are checked at
  * the end of the statement. Assignee rows are the caller's to write.
+ *
+ * A row may carry only NewWorkItemRow's fields; any other key, even one set to
+ * undefined, is refused, so no field is dropped without a word. The column
+ * list is held by raw-insert-columns.db.test.ts: a field added here goes in
+ * the INSERT below and in that test. Times are ISO strings read AT TIME ZONE
+ * 'UTC' (a Date would be read in the session's time zone); `created_at` and
+ * `updated_at` are this call's moment, as Prisma sent them.
  */
 export async function createWorkItemRows(
   db: WorkItemDb,
-  data: readonly Prisma.WorkItemCreateManyInput[],
+  data: readonly NewWorkItemRow[],
   meta: WriteMeta,
 ): Promise<string[]> {
   if (data.length === 0) return [];
+  for (const d of data) {
+    const other = Object.keys(d).filter((k) => !(k in NEW_WORK_ITEM_KEY_SET));
+    if (other.length > 0) throw new Error(`createWorkItemRows: it does not write ${other.join(", ")}`);
+  }
   const rows = data.map((d) => ({ ...d, id: d.id ?? randomUUID() }));
   const scope = { orgId: rows[0].orgId, projectId: rows[0].projectId };
   if (rows.some((r) => r.orgId !== scope.orgId || r.projectId !== scope.projectId)) {
     throw new Error("createWorkItemRows: every row must be in the same org and project");
   }
   const ids = rows.map((r) => r.id);
+  // One array per column but the two the scope check made equal on every row.
+  const col: Record<Exclude<keyof NewWorkItemRow, "orgId" | "projectId">, unknown[]> = {
+    id: ids,
+    title: rows.map((r) => r.title),
+    description: rows.map((r) => r.description),
+    columnKey: rows.map((r) => r.columnKey),
+    assigneeId: rows.map((r) => r.assigneeId ?? null),
+    priority: rows.map((r) => r.priority),
+    parentId: rows.map((r) => r.parentId ?? null),
+    ticketNumber: rows.map((r) => r.ticketNumber),
+    storyPoints: rows.map((r) => r.storyPoints ?? null),
+    originalEstimate: rows.map((r) => r.originalEstimate ?? null),
+    sortOrder: rows.map((r) => r.sortOrder),
+    startDate: rows.map((r) => isoOrNull(r.startDate)),
+    dueDate: rows.map((r) => isoOrNull(r.dueDate)),
+    columnEnteredAt: rows.map((r) => isoOrNull(r.columnEnteredAt)),
+    intervalId: rows.map((r) => r.intervalId ?? null),
+    teamId: rows.map((r) => r.teamId ?? null),
+    workItemTypeId: rows.map((r) => r.workItemTypeId),
+    createdById: rows.map((r) => r.createdById),
+  };
   return inTransaction(db, async (tx) => {
-    await tx.workItem.createMany({ data: rows });
-    const created = await tx.workItem.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, ticketNumber: true, columnKey: true, workItemTypeId: true, parentId: true, intervalId: true, teamId: true },
-    });
+    const at = new Date().toISOString();
+    const created = await asOrmWriteError(
+      "WorkItem",
+      tx.$queryRaw<
+        { id: string; ticketNumber: number; columnKey: string; workItemTypeId: string; parentId: string | null; intervalId: string | null; teamId: string | null }[]
+      >`
+        INSERT INTO work_items (id, org_id, project_id, title, description, column_key, assignee_id, priority,
+          parent_id, ticket_number, story_points, original_estimate, sort_order, start_date, due_date,
+          column_entered_at, interval_id, team_id, work_item_type_id, created_by_id, tags, created_at, updated_at)
+        SELECT r.id, ${scope.orgId}::uuid, ${scope.projectId}::uuid, r.title, r.description, r.column_key, r.assignee_id,
+               r.priority::"Priority", r.parent_id, r.ticket_number, r.story_points, r.original_estimate, r.sort_order,
+               r.start_date AT TIME ZONE 'UTC', r.due_date AT TIME ZONE 'UTC', r.column_entered_at AT TIME ZONE 'UTC',
+               r.interval_id, r.team_id, r.work_item_type_id, r.created_by_id, ARRAY[]::text[],
+               ${at}::timestamptz AT TIME ZONE 'UTC', ${at}::timestamptz AT TIME ZONE 'UTC'
+        FROM unnest(${col.id}::uuid[], ${col.title}::text[], ${col.description}::text[], ${col.columnKey}::text[],
+                    ${col.assigneeId}::uuid[], ${col.priority}::text[], ${col.parentId}::uuid[], ${col.ticketNumber}::int[],
+                    ${col.storyPoints}::int[], ${col.originalEstimate}::int[], ${col.sortOrder}::int[],
+                    ${col.startDate}::timestamptz[], ${col.dueDate}::timestamptz[], ${col.columnEnteredAt}::timestamptz[],
+                    ${col.intervalId}::uuid[], ${col.teamId}::uuid[], ${col.workItemTypeId}::uuid[], ${col.createdById}::uuid[])
+             WITH ORDINALITY AS r(id, title, description, column_key, assignee_id, priority, parent_id, ticket_number,
+                                  story_points, original_estimate, sort_order, start_date, due_date, column_entered_at,
+                                  interval_id, team_id, work_item_type_id, created_by_id, ord)
+        ORDER BY r.ord
+        RETURNING id, ticket_number AS "ticketNumber", column_key AS "columnKey", work_item_type_id AS "workItemTypeId",
+                  parent_id AS "parentId", interval_id AS "intervalId", team_id AS "teamId"
+      `,
+    );
     const foreign = await foreignRef(tx, scope, {
       workItem: created.map((c) => c.parentId),
       interval: created.map((c) => c.intervalId),
@@ -173,8 +273,9 @@ export async function createWorkItemRows(
       workItemType: created.map((c) => c.workItemTypeId),
     });
     if (foreign) throw new ProblemError(400, "invalid_request", refMessage(foreign, scope));
+    // Built from the input ids, so the events follow input order whatever order RETURNING gives.
     const byId = new Map(created.map((c) => [c.id, c]));
-    await recordEvents(
+    await recordEventsInOneStatement(
       tx,
       meta,
       ids.map((id) => {
@@ -342,6 +443,17 @@ export async function updateWorkItemsUnchecked(
 }
 
 /**
+ * The `tags` mirror of the item `w`, from its join rows, in name order. Shared
+ * by rebuildTagMirror and setTagMirrorOfNewItems so the two cannot drift.
+ */
+const TAG_MIRROR_FROM_JOIN_ROWS = Prisma.sql`COALESCE((
+      SELECT array_agg(l.name ORDER BY l.name)
+      FROM work_item_labels wl
+      JOIN labels l ON l.id = wl.label_id
+      WHERE wl.work_item_id = w.id
+    ), ARRAY[]::text[])`;
+
+/**
  * Rebuild the `tags` mirror for the given items from their join rows. See
  * `recomputeTagMirror` in `labels.ts`, which owns when this runs.
  */
@@ -358,12 +470,7 @@ export async function rebuildTagMirror(
   // raw-SQL readers, where `= ANY(NULL)` is NULL rather than false.
   const write = (tx: WorkItemDb) => tx.$executeRaw`
     UPDATE work_items w
-    SET tags = COALESCE((
-      SELECT array_agg(l.name ORDER BY l.name)
-      FROM work_item_labels wl
-      JOIN labels l ON l.id = wl.label_id
-      WHERE wl.work_item_id = w.id
-    ), ARRAY[]::text[])
+    SET tags = ${TAG_MIRROR_FROM_JOIN_ROWS}
     WHERE w.id = ANY(${[...workItemIds]}::uuid[])
   `;
   if (meta === RECORDED_BY_CALLER) {
@@ -374,5 +481,49 @@ export async function rebuildTagMirror(
     const before = await snapshotItems(tx, workItemIds, ["tags"]);
     await write(tx);
     await recordEvents(tx, meta, changeEvents(before, await snapshotItems(tx, workItemIds, ["tags"]), ["tags"]));
+  });
+}
+
+/**
+ * Set the `tags` mirror of items JUST CREATED, which have no tags yet, from
+ * their join rows, and record a tags event for each item that got some: what
+ * rebuildTagMirror does, without reading every item before and after (a new
+ * item's "before" is always no tags). For a batch commit, under the ticket
+ * lock (USMCPO-86).
+ *
+ * Refuses (throws, writing nothing) when any item given already has tags: the
+ * no-tags-before assumption is checked, not hoped. The update and its events
+ * run in one transaction, so a refusal rolls the update back. Events follow
+ * the order of `workItemIds`. Like rebuildTagMirror, `updated_at` is left as
+ * it is. `meta` has no default: every caller says who wrote.
+ */
+export async function setTagMirrorOfNewItems(
+  db: WorkItemDb,
+  workItemIds: readonly string[],
+  meta: WriteMetaOrCaller,
+): Promise<void> {
+  const ids = [...new Set(workItemIds)];
+  if (ids.length === 0) return;
+  await inTransaction(db, async (tx) => {
+    const set = await tx.$queryRaw<{ id: string; orgId: string; projectId: string; gotTags: boolean }[]>`
+      UPDATE work_items w
+      SET tags = ${TAG_MIRROR_FROM_JOIN_ROWS}
+      WHERE w.id = ANY(${ids}::uuid[]) AND w.tags = ARRAY[]::text[]
+      RETURNING w.id, w.org_id AS "orgId", w.project_id AS "projectId", cardinality(w.tags) > 0 AS "gotTags"
+    `;
+    if (set.length !== ids.length) throw new Error("setTagMirrorOfNewItems: only for items just created, with no tags yet");
+    if (meta === RECORDED_BY_CALLER) return;
+    const byId = new Map(set.map((r) => [r.id, r]));
+    // The payload changeEvents gives a tags change: tags are named, never valued (VALUE_FIELDS).
+    await recordEventsInOneStatement(
+      tx,
+      meta,
+      ids.flatMap((id): DomainEventInput[] => {
+        const r = byId.get(id)!;
+        return r.gotTags
+          ? [{ orgId: r.orgId, projectId: r.projectId, type: "work_item.updated", subjectId: id, payload: { changes: { tags: { from: null, to: null } } } }]
+          : [];
+      }),
+    );
   });
 }
