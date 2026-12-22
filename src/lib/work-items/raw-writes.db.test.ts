@@ -118,7 +118,7 @@ describe("setTagMirrorOfNewItems", () => {
     await label(b, "beta");
     await label(b, "Alpha");
     await label(a, "Gamma");
-    const updatedBefore = await prisma.workItem.findMany({ where: { id: { in: [a, none, b] } }, select: { id: true, updatedAt: true } });
+    const updatedBefore = await prisma.workItem.findMany({ where: { id: { in: [a, none, b] } }, select: { id: true, updatedAt: true }, orderBy: { id: "asc" } });
     const start = await lastEventId();
     await setTagMirrorOfNewItems(prisma, [b, none, a], { actorId: w.owner, source: "IMPORT", correlationId: randomUUID() });
     expect(await tagsOf(b)).toEqual(["Alpha", "beta"]);
@@ -130,7 +130,7 @@ describe("setTagMirrorOfNewItems", () => {
       ["work_item.updated", a, w.orgId, w.projectId, { changes: { tags: { from: null, to: null } } }],
     ]);
     expect(events.every((e) => e.actorId === w.owner && e.source === "IMPORT")).toBe(true);
-    expect(await prisma.workItem.findMany({ where: { id: { in: [a, none, b] } }, select: { id: true, updatedAt: true } })).toEqual(updatedBefore);
+    expect(await prisma.workItem.findMany({ where: { id: { in: [a, none, b] } }, select: { id: true, updatedAt: true }, orderBy: { id: "asc" } })).toEqual(updatedBefore);
   });
 
   it("recorded by the caller: the mirror, no events", async () => {
