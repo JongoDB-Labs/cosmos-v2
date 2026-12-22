@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.2",
+    date: "2026-12-22",
+    title: "Steadier sprint numbers",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Archiving a work item now records the server's time, so a computer clock that is off no longer moves it to the wrong side of a sprint's close. Completing a sprint now counts work restored a moment before.",
+      },
+      {
+        kind: "fix",
+        text: "The assistant's work-item lists now leave out archived items, as the board does. Ask it to include archived items to see them.",
+      },
+    ],
+  },
+  {
     version: "2.591.1",
     date: "2026-12-22",
     title: "Long team names in the team picker",

@@ -45,7 +45,7 @@ import {
   type ToolContext as ExecutorToolContext,
 } from "./executors/_ctx";
 import { isOptionalUuid, isUuid } from "@/lib/ids";
-import { countsInSprint } from "@/lib/intervals/sprint-items";
+import { countsInSprint, sprintItemsWhere } from "@/lib/intervals/sprint-items";
 import { getReadableProjectIds } from "@/lib/work-items/query/scope";
 import { visibleProjectRecordsWhere } from "@/lib/rbac/project-access";
 import { logAudit } from "@/lib/audit";
@@ -857,6 +857,12 @@ async function queryWorkItems(input: Record<string, unknown>, ctx: ToolContext) 
   for (const field of ["assigneeId", "intervalId", "workItemTypeId", "parentId", "teamId"] as const) {
     if (!isOptionalUuid(input[field])) return invalidIdError(field);
   }
+  // Archived items are out of the way, as on the board, unless asked for (USMCPO-84).
+  // Only a real boolean: a string "true" or "false" is refused, as list_work_items does.
+  if (input.includeArchived !== undefined && typeof input.includeArchived !== "boolean") {
+    return { error: "Invalid input: includeArchived must be true or false" };
+  }
+  if (input.includeArchived !== true) where.archivedAt = null;
   if (input.assigneeId) where.assigneeId = input.assigneeId as string;
   if (input.priority) where.priority = input.priority as "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
   if (input.intervalId) where.intervalId = input.intervalId as string;
@@ -886,7 +892,7 @@ async function queryWorkItems(input: Record<string, unknown>, ctx: ToolContext) 
       id: true, title: true, workItemTypeId: true, columnKey: true,
       priority: true, assigneeId: true, intervalId: true, parentId: true,
       teamId: true, storyPoints: true, dueDate: true, completedAt: true,
-      ticketNumber: true, tags: true,
+      ticketNumber: true, tags: true, archivedAt: true,
     },
   });
   // A named moved project says so rather than listing nothing; read after the
@@ -895,7 +901,11 @@ async function queryWorkItems(input: Record<string, unknown>, ctx: ToolContext) 
     const moved = await movedListRefusal(ctx.orgId, input.projectId as string);
     if (moved) return moved;
   }
-  return { count: items.length, items };
+  return {
+    count: items.length,
+    // A flag, never the date. `!= null`: a row without the field is not archived.
+    items: items.map(({ archivedAt, ...i }) => ({ ...i, archived: archivedAt != null })),
+  };
 }
 
 // Note: createWorkItem / updateWorkItem now live in `executors/work-items.ts`
@@ -948,7 +958,7 @@ async function queryIntervals(input: Record<string, unknown>, ctx: ToolContext) 
     orderBy: { number: "desc" },
     // A count filter cannot name each sprint's own project, so with no project
     // named, an item of another READABLE project that points at a sprint still counts.
-    include: { _count: { select: { workItems: { where: { orgId: ctx.orgId, projectId: projectFilter, archivedAt: null } } } } },
+    include: { _count: { select: { workItems: { where: sprintItemsWhere(ctx.orgId, projectFilter) } } } },
   });
   return { count: intervals.length, intervals };
 }

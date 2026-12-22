@@ -31,7 +31,9 @@ const _connectorEgress = connectorEgressMaps();
 const NATIVE_EXPOSABLE_FIELDS: Record<string, readonly string[]> = {
   // listWorkItems/queryWorkItems return `id, ticketNumber, columnKey?, priority,
   // assigneeId, intervalId, parentId, storyPoints, dueDate, workItemTypeId,
-  // completedAt?, tags`. `parentId` is a uuid like `intervalId`: structural, and
+  // completedAt?, tags, archived`. `archived` is a structural boolean (USMCPO-84:
+  // the lists include archived items only when asked, and say which they are);
+  // get_work_item returns it too. `parentId` is a uuid like `intervalId`: structural, and
   // what lets the agent walk an epic's children (COSMOS-177).
   // `columnKey` (FIX A) is unconstrained free text → dropped (orchestrate via id/status).
   // `title`/`description`/`tags` are content/arrays → never allowlisted/kept.
@@ -42,6 +44,7 @@ const NATIVE_EXPOSABLE_FIELDS: Record<string, readonly string[]> = {
     // default-deny exactly as `assigneeName` does.
     "dueDate", "startDate", "completedAt", "assigneeId", "reporterId", "projectId",
     "workItemTypeId", "intervalId", "parentId", "teamId", "createdAt", "updatedAt",
+    "archived",
   ],
   // listTeams returns `id, projectId, name, key, memberCount, isMine`. `name`/`key`
   // are name-derived (dropped, as for project); the rest is structural.
@@ -320,9 +323,9 @@ const NATIVE_TOOL_ENTITY: Record<string, string> = {
   create_work_item: "work_item", update_work_item: "work_item", delete_work_item: "work_item",
   draft_work_item_batch: "work_item_batch",
   // archive_work_item returns the same shape delete_work_item does
-  // ({ id, ticketNumber, title, archived }), so it needs no new allowlisted
-  // field — `title` is excluded by the same entry that already excludes it
-  // for its sibling.
+  // ({ id, ticketNumber, title, archived }). Its `archived` flag passes since
+  // `archived` was allowlisted for the item lists (USMCPO-84); `title` is
+  // excluded by the same entry that already excludes it for its sibling.
   archive_work_item: "work_item",
   list_transitions: "work_item_transition", transition_item: "work_item",
   list_notes: "note",

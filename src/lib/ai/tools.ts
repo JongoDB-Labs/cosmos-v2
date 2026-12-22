@@ -98,7 +98,7 @@ export function formatToolsForSystemPrompt(tools: ToolDefinition[]): string {
 export const cosmosTools: ToolDefinition[] = [
   {
     name: "query_work_items",
-    description: "Search and filter work items in the project. Returns matching items with their status, assignee, priority, interval, parentId (the item they sit under, or null) and teamId (the team that owns it, or null). For anything across projects, by date, label, sprint, history or text, use search_work_items when it is available.",
+    description: "Search and filter work items in the project. Returns matching items with their status, assignee, priority, interval, parentId (the item they sit under, or null), teamId (the team that owns it, or null) and archived. Archived items are left out unless includeArchived is true. For anything across projects, by date, label, sprint, history or text, use search_work_items when it is available.",
     input_schema: {
       type: "object",
       properties: {
@@ -115,6 +115,7 @@ export const cosmosTools: ToolDefinition[] = [
           description:
             "Only this team's work (an id from list_teams): items the team owns, plus unowned items assigned to its members",
         },
+        includeArchived: { type: "boolean", description: "Also list archived items (default false); each item says `archived: true` or false" },
         limit: { type: "number", description: "Max results (default 20)" },
       },
       required: [],
@@ -222,7 +223,7 @@ export const cosmosTools: ToolDefinition[] = [
   },
   {
     name: "query_intervals",
-    description: "Get interval/sprint information including velocity, item counts, and burndown data.",
+    description: "Get interval/sprint information including velocity, item counts, and burndown data. Item counts leave out archived items.",
     input_schema: {
       type: "object",
       properties: {
@@ -260,7 +261,7 @@ export const cosmosTools: ToolDefinition[] = [
   },
   {
     name: "generate_interval_brief",
-    description: "Generate a comprehensive interval/sprint status brief with velocity, burndown, blockers, and team workload.",
+    description: "Generate a comprehensive interval/sprint status brief with velocity, burndown, blockers, and team workload. For a finished sprint, the numbers include items archived after it was completed.",
     input_schema: {
       type: "object",
       properties: {

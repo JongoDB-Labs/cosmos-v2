@@ -204,10 +204,13 @@ export function computeItemChange(args: {
   if (data.workCategory !== undefined) updateData.workCategory = data.workCategory;
   if (data.resolution !== undefined) updateData.resolution = data.resolution?.trim() || null;
   if (data.closeEvidenceNote !== undefined) updateData.closeEvidenceNote = data.closeEvidenceNote?.trim() || null;
-  // Archiving an item that is already archived keeps its first date: a sprint's
-  // numbers depend on whether it was archived before the sprint was completed.
+  // A sprint's numbers depend on whether an item was archived before the sprint
+  // was completed (USMCPO-71), and the completion time is the server's. So a
+  // new archive records the server's time, not the date the caller sent (a
+  // browser clock, or any date through the API) (USMCPO-84); an item that is
+  // already archived keeps its first date.
   if (data.archivedAt !== undefined) {
-    updateData.archivedAt = data.archivedAt ? (existing.archivedAt ?? new Date(data.archivedAt)) : null;
+    updateData.archivedAt = data.archivedAt ? (existing.archivedAt ?? now) : null;
   }
   if (data.highlight !== undefined) updateData.highlight = data.highlight;
   if (data.customFields !== undefined) {

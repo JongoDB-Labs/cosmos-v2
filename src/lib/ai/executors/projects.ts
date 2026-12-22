@@ -13,6 +13,8 @@ import { buildIntervalReport } from "@/lib/intervals/interval-report";
 import { writeIntervalChange } from "@/lib/intervals/pi-lifecycle.server";
 import { isDoneStatus } from "@/lib/work-items/done-state";
 import { updateWorkItems } from "@/lib/work-items/write.server";
+import { sprintItemsWhere } from "@/lib/intervals/sprint-items";
+import { claimForCompletion } from "@/lib/intervals/claim-completion.server";
 
 const listProjectsSchema = z.object({
   includeArchived: z.boolean().optional(),
@@ -153,7 +155,7 @@ export async function listIntervals(
     where,
     orderBy: { number: "desc" },
     take: Math.min(data.limit ?? 20, 50),
-    include: { _count: { select: { workItems: { where: { orgId: ctx.orgId, projectId: data.projectId, archivedAt: null } } } } },
+    include: { _count: { select: { workItems: { where: sprintItemsWhere(ctx.orgId, data.projectId) } } } },
   });
 
   return { count: intervals.length, intervals };
@@ -397,10 +399,9 @@ export async function completeInterval(input: Record<string, unknown>, ctx: Tool
   const refused = await assertProjectManage(ctx, data.projectId, Permission.SPRINT_COMPLETE);
   if (refused) return refused;
 
+  // The items are read later, inside the transaction, as the complete route does (USMCPO-84).
   const interval = await prisma.interval.findFirst({
     where: { id: data.intervalId, orgId: ctx.orgId, projectId: data.projectId },
-    // Only this project's own items that aren't archived, as the complete route reads them.
-    include: { workItems: { where: { orgId: ctx.orgId, projectId: data.projectId, archivedAt: null } } },
   });
   if (!interval) return { error: "Interval not found" };
   if (interval.status !== "ACTIVE") return { error: "Only active intervals can be completed" };
@@ -414,7 +415,12 @@ export async function completeInterval(input: Record<string, unknown>, ctx: Tool
   let completed;
   try {
     completed = await writeIntervalChange({ auth, action: "SPRINT_COMPLETE" }, interval, { status: "COMPLETED" }, () => prisma.$transaction(async (tx) => {
-      const items = interval.workItems;
+      await claimForCompletion(tx, { id: interval.id, orgId: ctx.orgId, projectId: interval.projectId });
+      // After the claim: only this project's own items that aren't archived,
+      // as they are now, as the complete route reads them.
+      const items = await tx.workItem.findMany({
+        where: { ...sprintItemsWhere(ctx.orgId, interval.projectId), intervalId: interval.id },
+      });
       // The same report the Complete button records: done is the status's
       // CATEGORY, and the carried ids are kept for the review board.
       const statuses = await loadStatusCategories(tx, interval.projectId);
