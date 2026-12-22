@@ -65,6 +65,7 @@ const ROUTES: Record<string, Rule> = {
   "contracts/[contractId]/signature/route.ts": { via: "keyless", bit: "CRM_UPDATE", why: "a signer" },
   "export/json/route.ts": { via: "keyless", bit: "ORG_EXPORT", why: "the whole-org archive, for admins" },
   "slack/route.ts": { via: "keyless", bit: "INTEGRATION_MANAGE", why: "every member's Slack link, for admins" },
+  "email-notifications/me/route.ts": { via: "keyless", bit: "NOTIFICATION_READ", why: "the signed-in member's own address" },
 
   "meetings/[meetingId]/outlook-invite/route.ts": { via: "refuses-keys", why: "sends invites as the signed-in user" },
   "meetings/[meetingId]/teams/route.ts": { via: "refuses-keys", why: "a meeting's Teams host, for signed-in people" },

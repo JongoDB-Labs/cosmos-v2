@@ -25,6 +25,10 @@ const { prisma, tx } = vi.hoisted(() => {
     allowedEmail: { deleteMany: vi.fn() },
     invitation: { deleteMany: vi.fn() },
     user: { update: vi.fn() },
+    emailNotifyPrefs: { deleteMany: vi.fn() },
+    emailNotifyOutbox: { deleteMany: vi.fn() },
+    emailNotifySend: { deleteMany: vi.fn() },
+    $queryRaw: vi.fn(async () => []),
   };
   return {
     tx,
@@ -95,6 +99,24 @@ describe("deleteUserAccount — ends each membership's keys and links", () => {
     }
     const lastEnded = endMemberCredentialsIn.mock.invocationCallOrder.at(-1)!;
     expect(lastEnded).toBeLessThan(tx.orgMember.deleteMany.mock.invocationCallOrder[0]);
+  });
+});
+
+describe("deleteUserAccount — email notifications", () => {
+  it("locks the memberships before any other write, then deletes the email choices, queue and cap records", async () => {
+    await run();
+
+    // The lock comes first: the email sender's last check takes a membership
+    // lock before the user row, so the same order here can't deadlock with it.
+    const lock = tx.$queryRaw.mock.invocationCallOrder[0];
+    expect(lock).toBeLessThan(tx.session.deleteMany.mock.invocationCallOrder[0]);
+    expect(lock).toBeLessThan(endMemberCredentialsIn.mock.invocationCallOrder[0]);
+    expect(lock).toBeLessThan(tx.user.update.mock.invocationCallOrder[0]);
+    const sql = (tx.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray])[0].join("?");
+    expect(sql).toMatch(/FROM org_members WHERE user_id = \?::uuid ORDER BY id FOR UPDATE/);
+    for (const d of [tx.emailNotifyPrefs.deleteMany, tx.emailNotifyOutbox.deleteMany, tx.emailNotifySend.deleteMany]) {
+      expect(d).toHaveBeenCalledWith({ where: { userId: USER_ID } });
+    }
   });
 });
 

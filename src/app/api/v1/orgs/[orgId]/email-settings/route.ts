@@ -125,10 +125,17 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       ...(trimmedKey ? { apiKey: { sealed: sealSecret(trimmedKey) } } : {}),
     };
 
-    await prisma.orgEmailSettings.upsert({
-      where: { orgId },
-      create: { orgId, ...data },
-      update: data,
+    // One transaction that takes the email-notifications switch row first (the
+    // lock order the notification sender uses), then saves the sender and lifts
+    // any pause on notification email: a fixed key works at once.
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM email_notify_settings WHERE org_id = ${orgId}::uuid FOR UPDATE`;
+      await tx.orgEmailSettings.upsert({
+        where: { orgId },
+        create: { orgId, ...data },
+        update: data,
+      });
+      await tx.emailNotifySettings.updateMany({ where: { orgId, heldUntil: { not: null } }, data: { heldUntil: null } });
     });
     // What changed, never the key itself.
     await logAudit({

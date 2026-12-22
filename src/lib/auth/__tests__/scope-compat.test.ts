@@ -73,7 +73,12 @@ const SAVED_VIEW_WRITES = new Set([
   "deleteFilterSubscription",
 ]);
 /** Authenticated by a token in the URL: no key reaches them, before or now. */
-const TOKEN_AUTHENTICATED = new Set(["confirmFilterUnsubscribe", "filterUnsubscribe"]);
+const TOKEN_AUTHENTICATED = new Set([
+  "confirmFilterUnsubscribe",
+  "filterUnsubscribe",
+  "confirmNotificationUnsubscribe",
+  "notificationUnsubscribe",
+]);
 /**
  * Platform-admin operations authenticated by the browser session alone:
  * `requireSystemAdmin` reads the session cookie and nothing else, so no key

@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import { openSecret } from "@/lib/crypto/vault";
 
@@ -87,4 +88,43 @@ export async function getOrgEmailConfig(
   if (!apiKey) return null;
 
   return { apiKey, from: settings.fromAddress, provider: settings.provider };
+}
+
+/**
+ * The org's own sender, for notification email, with no fallback and no
+ * hiding of why: `ok` with the key and From; `not_configured` (no row,
+ * disabled, no From, or no key stored); `unreadable` (a key is stored but
+ * won't open). A database error THROWS, so the caller can retry rather than
+ * read it as "not configured".
+ *
+ * `version` identifies the stored sender (a SHA-256 of the sealed key's JSON
+ * text and the From, computed in SQL the one way every caller computes it), so
+ * a failure seen with one key never acts on a sender an owner has since
+ * changed. Pass a transaction client to read inside a transaction.
+ */
+export type StrictOrgEmailConfig =
+  | { kind: "ok"; config: { apiKey: string; from: string }; version: string }
+  | { kind: "not_configured" }
+  | { kind: "unreadable"; version: string };
+
+/**
+ * The SQL for an org's sender version, over `org_email_settings` columns. Same
+ * text everywhere it is compared. A fixed string: no input is ever spliced in.
+ */
+export const SENDER_VERSION_SQL = Prisma.raw(
+  `encode(sha256(convert_to(coalesce(api_key::text, '') || '|' || coalesce(from_address, ''), 'UTF8')), 'hex')`,
+);
+
+export async function getOrgEmailConfigStrict(
+  orgId: string,
+  db: Pick<typeof prisma, "$queryRaw"> = prisma,
+): Promise<StrictOrgEmailConfig> {
+  const rows = await db.$queryRaw<{ enabled: boolean; from_address: string | null; api_key: unknown; version: string }[]>`
+    SELECT enabled, from_address, api_key, ${SENDER_VERSION_SQL} AS version
+    FROM org_email_settings WHERE org_id = ${orgId}::uuid`;
+  const row = rows[0];
+  if (!row || !row.enabled || !row.from_address?.trim() || !isSealedRecord(row.api_key)) return { kind: "not_configured" };
+  const apiKey = unsealApiKey(row.api_key);
+  if (!apiKey) return { kind: "unreadable", version: row.version };
+  return { kind: "ok", config: { apiKey, from: row.from_address }, version: row.version };
 }

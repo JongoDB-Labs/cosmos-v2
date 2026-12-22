@@ -30,6 +30,9 @@ const { getAuthContext, prisma, logAudit, publishToOrg } = vi.hoisted(() => {
     calendarFeed: { findMany: vi.fn(async () => [] as { id: string }[]), updateMany: vi.fn() },
     // ...and ends their invitations to the org (consume-invitations.db.test.ts drives that for real).
     invitation: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    // ...and deletes their email-notification choices and waiting emails there.
+    emailNotifyPrefs: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    emailNotifyOutbox: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     $queryRaw: vi.fn(async () => []),
     // The role change runs in a transaction; the mock runs it on this same client.
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prisma)),
@@ -223,6 +226,12 @@ describe("DELETE /members/[memberId]: Teams chat forgotten", () => {
     expect(prisma.calendarFeed.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { orgId: ORG_ID, userId: TARGET_USER_ID, revokedAt: null } }),
     );
+    // Their email-notification choices and waiting emails in this org go, after
+    // the membership row is written (the lock order the email sender relies on).
+    for (const d of [prisma.emailNotifyPrefs.deleteMany, prisma.emailNotifyOutbox.deleteMany]) {
+      expect(d).toHaveBeenCalledWith({ where: { orgId: ORG_ID, userId: TARGET_USER_ID } });
+      expect(d.mock.invocationCallOrder[0]).toBeGreaterThan(prisma.orgMember.update.mock.invocationCallOrder[0]);
+    }
     // And their invitations to this org: the exact address, ignoring case.
     expect(prisma.invitation.deleteMany).toHaveBeenCalledWith({
       where: { orgId: ORG_ID, email: { equals: "Target\\_Person@example.test", mode: "insensitive" } },

@@ -54,6 +54,8 @@ export const PUBLIC_HANDLERS: Readonly<Record<string, string>> = {
   "GET v1/calendar/feeds/[token]": "Calendar apps fetch it with no session; the token in the path is the credential.",
   "GET v1/unsubscribe/filter/[token]": "Unsubscribe link opened from an email; the signed token in the path is the credential.",
   "POST v1/unsubscribe/filter/[token]": "Unsubscribe link opened from an email; the signed token in the path is the credential.",
+  "GET v1/unsubscribe/notifications/[token]": "Unsubscribe link opened from a notification email; the signed token in the path is the credential.",
+  "POST v1/unsubscribe/notifications/[token]": "Unsubscribe link opened from a notification email; the signed token in the path is the credential.",
   "POST teams/bot": "The Bot Framework calls it; its signed token is the credential.",
   "POST teams/tab/session": "A Teams tab signs in; the Teams sign-in token in the body is the credential.",
   "POST testenv/sign-in": "End-to-end tests only: off unless E2E_TEST_AUTH=1, and 404 in production regardless.",

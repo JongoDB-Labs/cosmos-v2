@@ -20,13 +20,25 @@ import { Permission, type PermissionKey } from "@/lib/rbac/permissions";
 import type { AuthContext } from "@/lib/rbac/check";
 import { OrgRole } from "@prisma/client";
 
-const { getAuthContext, prisma } = vi.hoisted(() => ({
-  getAuthContext: vi.fn(),
-  prisma: {
-    organization: { findUnique: vi.fn() },
-    orgEmailSettings: { findUnique: vi.fn(), upsert: vi.fn() },
-  },
-}));
+const { getAuthContext, prisma, tx } = vi.hoisted(() => {
+  const orgEmailSettings = { findUnique: vi.fn(), upsert: vi.fn() };
+  // The save runs in one transaction: the email-notifications switch row is
+  // locked first, then the sender saved, then any pause on notification email lifted.
+  const tx = {
+    $queryRaw: vi.fn(async () => []),
+    orgEmailSettings,
+    emailNotifySettings: { updateMany: vi.fn(async () => ({ count: 1 })) },
+  };
+  return {
+    getAuthContext: vi.fn(),
+    tx,
+    prisma: {
+      organization: { findUnique: vi.fn() },
+      orgEmailSettings,
+      $transaction: vi.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
+    },
+  };
+});
 
 vi.mock("@/lib/auth/session", () => ({ getAuthContext }));
 vi.mock("@/lib/db/client", () => ({ prisma }));
@@ -138,6 +150,23 @@ describe("PUT /orgs/[orgId]/email-settings — seals the key", () => {
       enabled: true,
       apiKey: { sealed: "sealed-placeholder-for-readback" },
     });
+  });
+
+  it("locks the email-notifications switch row first, then saves, then lifts any pause on notification email", async () => {
+    const res = await PUT(req("PUT", { fromAddress: "Cosmos <invites@example.com>" }), { params });
+    expect(res.status).toBe(200);
+    const lock = tx.$queryRaw.mock.invocationCallOrder[0];
+    expect(lock).toBeLessThan(tx.orgEmailSettings.upsert.mock.invocationCallOrder[0]);
+    expect((tx.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray])[0].join("?")).toMatch(
+      /FROM email_notify_settings WHERE org_id = \?::uuid FOR UPDATE/,
+    );
+    expect(tx.emailNotifySettings.updateMany).toHaveBeenCalledWith({
+      where: { orgId: ORG_ID, heldUntil: { not: null } },
+      data: { heldUntil: null },
+    });
+    expect(tx.emailNotifySettings.updateMany.mock.invocationCallOrder[0]).toBeGreaterThan(
+      tx.orgEmailSettings.upsert.mock.invocationCallOrder[0],
+    );
   });
 
   it("SEALS a supplied apiKey (round-trips via openSecret) and stamps updatedById; never echoes the key", async () => {

@@ -86,6 +86,12 @@ export const V2_ONLY_MODELS: ReadonlySet<string> = new Set([
   "AgentPolicy",
   "OrgRuntimeConfig",
   "AuditChainCheckpoint",
+  // Email notifications: the switch, members' choices, waiting emails and cap
+  // records. v1 never had them; they start empty.
+  "EmailNotifySettings",
+  "EmailNotifyPrefs",
+  "EmailNotifyOutbox",
+  "EmailNotifySend",
 ]);
 
 /** Non-org-scoped, non-tenant globals / ephemeral state. Not migrated per-tenant.

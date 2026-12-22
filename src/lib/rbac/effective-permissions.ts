@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db/client";
 import { resolvePermissions, type AuthContext } from "./check";
 import { Permission, maskFromDb, permissionNames, type PermissionKey } from "./permissions";
 import { coerceRules, type AbacRule } from "@/lib/abac/engine";
-import type { OrgRole } from "@prisma/client";
+import type { OrgRole, Prisma } from "@prisma/client";
 
 /**
  * The actor's fully-resolved access state for an org, used by every seam that
@@ -68,9 +68,11 @@ export async function loadEffectivePermissions(
   opts: {
     /** The caller is an API key acting for this user: no OWNER break-glass. */
     forApiKey?: boolean;
+    /** Read through this client (a transaction's), not the global one. */
+    db?: Pick<Prisma.TransactionClient, "orgMember">;
   } = {},
 ): Promise<EffectivePermissions | null> {
-  const member = await prisma.orgMember.findUnique({
+  const member = await (opts.db ?? prisma).orgMember.findUnique({
     where: { orgId_userId: { orgId, userId } },
     select: {
       role: true,
@@ -188,8 +190,10 @@ export async function orgRestrictions(orgId: string): Promise<AbacRule[]> {
 export async function loadMemberAuthContext(
   orgId: string,
   userId: string,
+  /** Read through this client (a transaction's), not the global one. */
+  db?: Pick<Prisma.TransactionClient, "orgMember">,
 ): Promise<AuthContext | null> {
-  const eff = await loadEffectivePermissions(orgId, userId);
+  const eff = await loadEffectivePermissions(orgId, userId, db ? { db } : {});
   if (!eff) return null;
   return {
     userId,
