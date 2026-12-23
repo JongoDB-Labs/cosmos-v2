@@ -818,11 +818,20 @@ async function headerSettled(page: Page) {
   );
   expect(ok, "the header settled").toBe(true);
 }
+/**
+ * Scroll a tab fully into the tab row before a test clicks it. Playwright's
+ * own pre-click scroll (and scrollIntoViewIfNeeded) leaves a partly visible
+ * tab alone or scrolls it later, which would read as the header moving.
+ * Test-only: the app has no scroll code (USMCPO-98).
+ */
+async function intoRow(l: Locator) {
+  await l.evaluate((e) => e.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" }));
+}
 /** Click each slot, then Members; nothing in the header may move, not even for a frame. */
 async function clickEveryTabWithoutMoving(page: Page, at: string) {
   for (const name of ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Members"]) {
     const link = nav(page).getByRole("link", { name, exact: true });
-    await link.scrollIntoViewIfNeeded();
+    await intoRow(link);
     await headerSettled(page);
     await startHeaderSampler(page);
     const href = (await link.getAttribute("href"))!;
@@ -877,7 +886,7 @@ async function headerAt(page: Page, width: number, at: string): Promise<boolean>
   const boxes = await Promise.all(controls.map(boxOf));
   for (let a = 0; a < boxes.length; a++)
     for (let b = a + 1; b < boxes.length; b++)
-      expect(overlaps(boxes[a], boxes[b]), `${at}: ${controls[a]} and ${controls[b]} overlap`).toBe(false);
+      expect(overlaps(boxes[a], boxes[b]), `${at}: ${controls[a]} ${JSON.stringify(boxes[a])} and ${controls[b]} ${JSON.stringify(boxes[b])} overlap`).toBe(false);
   // Nothing is squeezed unusable, and the header stays inside the screen.
   expect(boxes[1].right - boxes[1].left, `${at}: the project name keeps some width`).toBeGreaterThanOrEqual(60);
   expect(boxes[2].right - boxes[2].left, `${at}: the team picker stays readable`).toBeGreaterThanOrEqual(95);
@@ -885,7 +894,7 @@ async function headerAt(page: Page, width: number, at: string): Promise<boolean>
   for (let a = 0; a < boxes.length; a++) expect(boxes[a].right, `${at}: ${controls[a]} inside the screen`).toBeLessThanOrEqual(vw + 1);
   for (const name of ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Members"]) {
     const l = nav(page).getByRole("link", { name, exact: true });
-    await l.scrollIntoViewIfNeeded();
+    await intoRow(l);
     await headerSettled(page);
     expect(inside(await boxOf(l), await boxOf(nav(page))), `${at}: ${name} can be scrolled into view`).toBe(true);
   }
