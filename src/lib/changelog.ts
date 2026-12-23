@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
     ],
   },
   {
+    version: "2.591.6",
+    date: "2026-12-23",
+    title: "A board named \"New\" opens from its tab",
+    highlights: [
+      {
+        kind: "fix",
+        text: "A board named \"New\" now opens from its tab. Before, its tab opened the new-board page instead.",
+      },
+    ],
+  },
+  {
     version: "2.591.5",
     date: "2026-12-23",
     title: "Blocked Work stays current on an open dashboard",

@@ -45,7 +45,7 @@ const create = async (projectId: string, body: Record<string, unknown>) => {
   );
   expect(res.status).toBe(201);
   const j = await res.json();
-  return (j.data ?? j) as { id: string; columns: { key: string; name: string; category: string }[] };
+  return (j.data ?? j) as { id: string; slug: string | null; columns: { key: string; name: string; category: string }[] };
 };
 const statusKeys = async (projectId: string) =>
   new Set((await prisma.workflowStatus.findMany({ where: { projectId } })).map((s) => s.key));
@@ -98,6 +98,14 @@ describe("POST /boards (e2e DB)", () => {
     expect(board.columns.map((c) => c.key)).toEqual(DEFAULT_COLUMNS.map((c) => c.key));
     const keys = await statusKeys(bare);
     for (const c of board.columns) expect(keys.has(c.key)).toBe(true);
+  });
+
+  // USMCPO-102: `/boards/new` is the new-board page, so a board on slug `new`
+  // could never be opened. "New" takes the next free suffix instead.
+  it("never gives a board named \"New\" the slug `new`", async () => {
+    const pid = await project("KBN");
+    const board = await create(pid, { name: "New", type: "TABLE" });
+    expect(board.slug).toBe("new-2");
   });
 
   it("leaves a ceremony board with its own columns", async () => {
