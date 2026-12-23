@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
     ],
   },
   {
+    version: "2.591.7",
+    date: "2026-12-23",
+    title: "Long team names fit their pickers",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Long team names no longer stretch or cut off team pickers. Point at a picker to see the full name, and team lists show long names in full. This covers item details, the create, save filter, subscribe and capacity dialogs, board and query filters, Portfolio, the program calendar, automations and plan items.",
+      },
+    ],
+  },
+  {
     version: "2.591.6",
     date: "2026-12-23",
     title: "A board named \"New\" opens from its tab",

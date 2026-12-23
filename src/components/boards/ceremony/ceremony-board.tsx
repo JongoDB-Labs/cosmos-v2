@@ -380,7 +380,7 @@ export function CeremonyBoard({
           </p>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {/* Whose ceremony this is. A board that belongs to a team states it
               and offers no picker; an unscoped board lets the viewer choose. */}
           {teamLocked ? (
@@ -392,13 +392,21 @@ export function CeremonyBoard({
               <label htmlFor="ceremony-team" className="sr-only">
                 Team
               </label>
+              {/* Capped at 192px (USMCPO-96): a long team name must not push
+                  the header past the board edge. Its tooltip holds the name. */}
               <select
                 id="ceremony-team"
                 value={teamId ?? ALL_TEAMS}
                 onChange={(e) => setTeamChoice(e.target.value)}
-                className="h-9 rounded-[calc(var(--radius)-2px)] border border-[var(--border)] bg-[var(--surface)] px-2 text-sm"
+                title={!teamId ? "All teams" : (teamName ?? "Unknown team")}
+                className="h-9 min-w-0 max-w-48 rounded-[calc(var(--radius)-2px)] border border-[var(--border)] bg-[var(--surface)] px-2 text-sm"
               >
                 <option value={ALL_TEAMS}>All teams</option>
+                {teamId && !teamName && (
+                  <option value={teamId} disabled>
+                    Unknown team
+                  </option>
+                )}
                 {(teams ?? []).map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}

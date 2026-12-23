@@ -108,3 +108,46 @@ describe("SubscribeDialog", () => {
     await waitFor(() => expect(jsonFetch).toHaveBeenCalledWith(`${BASE}/s1`, { method: "DELETE" }));
   });
 });
+
+// USMCPO-96: a long team name (80 characters, no spaces) must not widen the
+// dialog. "Send to" stops at the form (which can shrink) with the name in its
+// tooltip, and an existing subscription's `Team <name>` wraps.
+describe("SubscribeDialog — long team name (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  const cls = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
+  beforeEach(() => {
+    for (const m of ["hasPointerCapture", "setPointerCapture", "releasePointerCapture"] as const) {
+      // @ts-expect-error no-op pointer-capture stubs for jsdom
+      if (!Element.prototype[m]) Element.prototype[m] = () => {};
+    }
+    vi.mocked(jsonFetch).mockImplementation((async (url: string, init?: RequestInit) => {
+      if (url === BASE && !init?.method)
+        return {
+          subscriptions: [{ ...EXISTING, recipientUser: null, recipientTeam: { id: "t-long", name: LONG } }],
+          teams: [{ id: "t1", name: "Platform" }, { id: "t-long", name: LONG }],
+        };
+      return {};
+    }) as never);
+  });
+
+  it("Send to shows the picked team in its tooltip and stays in the form", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    open();
+    await screen.findByText(/Weekdays at 08:00/);
+    const user = userEvent.setup();
+    const sendTo = screen.getByLabelText("Send to");
+    await user.click(sendTo);
+    await user.click(await screen.findByRole("option", { name: `Team ${LONG}` }));
+    await waitFor(() => expect(sendTo.querySelector("span[title]")).toHaveAttribute("title", `Team ${LONG}`));
+    expect(cls(sendTo)).toContain("max-w-full");
+    expect(cls(sendTo.closest("form"))).toContain("min-w-0");
+  });
+
+  it("an existing team subscription's name wraps", async () => {
+    open();
+    const list = await screen.findByRole("list", { name: "Subscriptions" });
+    expect(cls(list)).toContain("min-w-0");
+    const name = within(list).getByText(`Team ${LONG}`);
+    expect(cls(name)).toContain("[overflow-wrap:anywhere]");
+  });
+});

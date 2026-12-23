@@ -114,6 +114,7 @@ import {
   isWorkItemHighlight,
 } from "@/lib/work-items/highlights";
 import { fetchErrorOf, FetchError } from "@/lib/query/json-fetcher";
+import { CutName, LONG_NAME_LIST, LONG_NAME_TEXT, labelFrom } from "@/components/ui/long-name";
 
 interface CardDetailSheetProps {
   item: WorkItem | null;
@@ -351,6 +352,11 @@ export function CardDetailSheet({
     }),
     [members, intervals, projectTeams, allTypes, statusOptions],
   );
+  // The Team picker's labels: its value and its tooltip read from here.
+  const teamLabels: Record<string, string> = {
+    __none__: "None",
+    ...Object.fromEntries(projectTeams.map((t) => [t.id, t.name])),
+  };
   // Assignee options: alphabetical, with the email carried as hidden search
   // text so the picker's filter matches it too (COSMOS-171). Anyone who can't
   // see this project is marked: assigning them tells them nothing, and they
@@ -1845,24 +1851,27 @@ export function CardDetailSheet({
 
             {projectTeams.length > 0 && (
               <MetadataField icon={Users} label="Team">
+                {/* A long team name (USMCPO-96): cut with its tooltip when
+                    closed, and in full in a wider list below the picker. */}
                 <Select
-                  items={{
-                    __none__: "None",
-                    ...Object.fromEntries(projectTeams.map((t) => [t.id, t.name])),
-                  }}
+                  items={teamLabels}
                   value={teamId ?? "__none__"}
                   onValueChange={(v) =>
                     handleFieldChange("teamId", (v === "__none__" ? null : v) as string | null)
                   }
                 >
                   <SelectTrigger size="sm" aria-label="Team" className="w-full text-xs">
-                    <SelectValue />
+                    <SelectValue className="min-w-0">
+                      {(v: string | null) => <CutName name={labelFrom(teamLabels, v ?? "__none__", "Unknown team")} />}
+                    </SelectValue>
                   </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">None</SelectItem>
+                  <SelectContent alignItemWithTrigger={false} className={LONG_NAME_LIST}>
+                    <SelectItem value="__none__">
+                      <span className={LONG_NAME_TEXT}>None</span>
+                    </SelectItem>
                     {projectTeams.map((t) => (
                       <SelectItem key={t.id} value={t.id}>
-                        {t.name}
+                        <span className={LONG_NAME_TEXT}>{t.name}</span>
                       </SelectItem>
                     ))}
                   </SelectContent>

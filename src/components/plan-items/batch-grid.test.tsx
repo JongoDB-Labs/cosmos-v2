@@ -16,7 +16,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { BatchGrid, type BatchGridProps } from "./batch-grid";
+import { BatchGrid, DefaultTeam, type BatchGridProps } from "./batch-grid";
 import type { BatchRefs } from "./api";
 import type { Row } from "@/lib/work-items/batch/editor";
 import type { BatchFinding } from "@/lib/openapi/schemas/work-item-batch";
@@ -283,5 +283,29 @@ describe("BatchGrid while frozen", () => {
     expect(screen.getByRole("textbox", { name: "Title, First" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Add item" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove First" })).toBeDisabled();
+  });
+});
+
+// USMCPO-96: a long team name (80 characters, no spaces) in the plan grid. The
+// row's Team picker (a 144px column) shows the name cut with a tooltip, and the
+// "Set team for rows with no team" list wraps names instead of clipping them.
+describe("BatchGrid long team names (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  const longRefs: BatchRefs = { ...refs, teams: [{ id: "t-al", name: "Alpha" }, { id: "t-long", name: LONG }] };
+
+  it("the row picker's value has the full name as its tooltip", () => {
+    render(<BatchGrid rows={[{ tempId: "a", title: "First", teamId: "t-long" }]} refs={longRefs} piIntervalId={null} unit="points" findings={new Map()} onChange={vi.fn()} />);
+    const team = screen.getByLabelText("Team, First");
+    expect(team.querySelector("span[title]")).toHaveAttribute("title", LONG);
+  });
+
+  it("the fill picker's list rows wrap", async () => {
+    render(<DefaultTeam rows={[{ tempId: "a", title: "First" }]} refs={longRefs} onChange={vi.fn()} />);
+    await userEvent.setup().click(screen.getByLabelText("Set team for rows with no team"));
+    const option = await screen.findByRole("option", { name: LONG });
+    const text = [...option.querySelectorAll("span")].filter((s) => s.textContent === LONG).pop();
+    const c = (text?.getAttribute("class") ?? "").split(/\s+/);
+    expect(c).toEqual(expect.arrayContaining(["min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]"]));
+    expect(c).not.toContain("line-clamp-1");
   });
 });

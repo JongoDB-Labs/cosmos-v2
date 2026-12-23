@@ -26,6 +26,13 @@ export interface RuleChoices {
   members: { userId: string; displayName: string }[];
   teams: { id: string; name: string }[];
   intervals: { id: string; name: string }[];
+  /**
+   * Whether `teams` / `intervals` have loaded (react-query's status). Unset
+   * means loaded. A saved team or sprint reads "Unknown team" only once its
+   * list has loaded, never while it loads (USMCPO-96).
+   */
+  teamsStatus?: "pending" | "error" | "success";
+  intervalsStatus?: "pending" | "error" | "success";
   /** Null when the person can't see the org's webhooks. */
   webhooks: { id: string; url: string }[] | null;
 }
@@ -220,9 +227,11 @@ function RuleForm({
         )}
 
         <Section title="Then" hint={`Up to ${AUTOMATION_LIMITS.actions} actions, in order. Comments and notifications can use ${TEMPLATE_NAMES.map((n) => `{{${n}}}`).join(", ")}.`}>
-          <ol className="grid gap-3">
+          {/* min-w-0 down to the set-field row: each nested grid's column
+              otherwise grows to a long team name (USMCPO-96). */}
+          <ol className="grid min-w-0 gap-3">
             {spec.actions.map((a, i) => (
-              <li key={i} className="grid gap-2 rounded-md border p-3">
+              <li key={i} className="grid min-w-0 gap-2 rounded-md border p-3">
                 <div className="flex items-center gap-2">
                   <Pick
                     label={`Action ${i + 1}`}
@@ -440,7 +449,7 @@ function ActionFields({
     }
     case "setField":
       return (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Pick
             label={`Action ${n} field`}
             value={a.field}
@@ -556,8 +565,23 @@ function SetValue({ action: a, n, choices, onChange }: { action: Extract<Automat
       );
     case "teamId":
     case "intervalId": {
-      const opts = (a.field === "teamId" ? choices.teams : choices.intervals).map((x) => ({ value: x.id, label: x.name }));
-      return <Pick label={label} value={a.value ?? NONE} onChange={(v) => onChange({ ...a, value: v === NONE ? null : v })} options={[{ value: NONE, label: a.field === "teamId" ? "No team" : "No sprint" }, ...opts]} />;
+      const team = a.field === "teamId";
+      const opts = (team ? choices.teams : choices.intervals).map((x) => ({ value: x.id, label: x.name }));
+      // Long names (USMCPO-96). A value not in the list says why, and never
+      // "Unknown team" while the list is still loading.
+      const status = (team ? choices.teamsStatus : choices.intervalsStatus) ?? "success";
+      const unknownLabel =
+        status === "pending" ? "Loading…" : status === "error" ? `Couldn't load ${team ? "teams" : "sprints"}` : team ? "Unknown team" : "Unknown sprint";
+      return (
+        <Pick
+          label={label}
+          value={a.value ?? NONE}
+          onChange={(v) => onChange({ ...a, value: v === NONE ? null : v })}
+          options={[{ value: NONE, label: team ? "No team" : "No sprint" }, ...opts]}
+          longLabels
+          unknownLabel={unknownLabel}
+        />
+      );
     }
     case "dueDate":
     case "startDate":

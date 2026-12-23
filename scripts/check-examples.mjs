@@ -22,6 +22,7 @@ const SKIP = new Set([
   "dialog.tsx",
   "input-group.tsx",
   "theme-picker.tsx", // dedicated settings UI, has its own surface
+  "long-name.tsx", // shared class names + a label helper, not a primitive (USMCPO-96)
   // Skip self
   "__examples__",
 ]);

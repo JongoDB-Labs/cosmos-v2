@@ -82,18 +82,24 @@ export function PeopleView({
     return m;
   }, [teams]);
 
+  const picked = team ? teams.find((t) => t.teamId === team) : undefined;
+  const teamTitle = !team ? "All teams" : picked ? `${picked.name} (${picked.projectKey})` : "Unknown team";
+
   const staffingHref = (key: string, userId: string) =>
     `/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(key)}/pm-dashboard/staffing?member=${encodeURIComponent(userId)}`;
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <label className="flex items-center gap-2">
+        {/* Capped at 192px (USMCPO-96): a long team name must not push the
+            row. Its tooltip holds the picked option's text. */}
+        <label className="flex min-w-0 items-center gap-2">
           <span className="text-[var(--text-muted)]">Team</span>
           <select
             value={team}
             onChange={(e) => setTeam(e.target.value)}
-            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+            title={teamTitle}
+            className="h-9 min-w-0 max-w-48 rounded-md border border-input bg-transparent px-2 text-sm"
           >
             <option value="">All teams</option>
             {[...teamsByProject.entries()].map(([key, list]) => (
