@@ -10,7 +10,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Workflow-level so EVERY job's `npm ci` inherits it — check, build-alt-product, both
+# Workflow-level so EVERY job's `npm ci` inherits it — check, build-alt-product, all
 # e2e shards, and anything added later without remembering to opt in.
 #
 # onnxruntime-node's postinstall downloads the CUDA/TensorRT execution providers from
@@ -281,23 +281,28 @@ jobs:
     # runners that time is free, the failure surfaces sooner rather than later,
     # and `concurrency.cancel-in-progress` at the top of this file already kills
     # superseded runs, so the waste is bounded to one round per broken push.
-    # The full Playwright suite (~97 tests: a11y+smoke+chat) runs against
+    # The full Playwright suite (a11y+smoke+chat+journeys) runs against
     # `next dev`, which cold-compiles each route on first hit — too slow to
     # finish serially in one job (it timed out even at 30m). Shard it across
     # parallel runners: each shard gets its OWN Postgres service + dev server and
     # still runs 1 worker internally, so there is no cross-test DB contention —
-    # we just halve the wall-clock. fail-fast:false so one shard failing still
-    # lets the other report. Branch protection on main requires `e2e (1)` and
-    # `e2e (2)` (with `check` and `e2e-interaction`), so renaming or adding a
-    # shard needs the protection rule changed too.
+    # we just split the wall-clock three ways. fail-fast:false so one shard
+    # failing still lets the others report. Branch protection on main requires
+    # `e2e (1)`, `e2e (2)` and `e2e (3)` (with `check` and `e2e-interaction`), so
+    # renaming, adding or removing a shard needs the protection rule changed too.
+    # Going back to 2 shards: remove `e2e (3)` from protection right before
+    # merging that change, or every PR waits forever on a check that never runs.
     #
-    # 35 minutes, not 25: by Dec 2026 each shard took 17-24 min, and shard 2
-    # (136 tests) started hitting 25 on main itself, cancelling required checks.
-    # Splitting into 3 shards is the real fix (it needs the protection change).
+    # 35 minutes, not 25: by Dec 2026 each of 2 shards took 17-27 min, and
+    # shard 2 (136 tests) started hitting 25 on main itself, cancelling required
+    # checks. Three shards (USMCPO-83) bring each to roughly 13-18 min.
+    # Playwright splits by TEST COUNT, not time, in worker-fixture-then-file
+    # order, so a file can span two shards (a11y.spec.ts does). Revisit the
+    # split if any shard passes ~25 min.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     timeout-minutes: 35
     services:
       postgres:
@@ -375,7 +380,7 @@ jobs:
             echo "::error::server did not become ready on :3000 within ~180s"
             exit 1
           fi
-          npm run e2e -- --shard=${{ matrix.shard }}/2
+          npm run e2e -- --shard=${{ matrix.shard }}/3
 
   # Informational ONLY — the flaky dnd-kit drag journey. continue-on-error
   # means a failure here NEVER blocks the PR (the gate is the `check` + `e2e`
