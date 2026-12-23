@@ -11,6 +11,7 @@
 import { Prisma } from "@prisma/client";
 import { rebuildTagMirror, setTagMirrorOfNewItems, updateWorkItems } from "@/lib/work-items/write.server";
 import { PLUGIN_WRITE, type WriteMetaOrCaller } from "@/lib/work-items/events.server";
+import { asOrmWriteError } from "@/lib/db/raw-write-errors";
 
 /** Prisma client or an interactive-transaction client. */
 type Db = Prisma.TransactionClient;
@@ -39,6 +40,17 @@ export function normalizeLabelNames(names: readonly string[]): string[] {
  * Prisma has no way to express that, so `upsert` cannot target it and a
  * find-then-create would race two concurrent requests into a duplicate-key
  * error. `ON CONFLICT` makes the insert idempotent instead.
+ *
+ * Within one call, new rows go in the database's lower(name) order: two
+ * transactions that each add the same new labels in one call then wait on
+ * each other instead of each holding one and deadlocking (USMCPO-99). A
+ * transaction that calls this more than once can still deadlock; that comes
+ * back as P2034 (see below). The ORDER BY is on the
+ * database's lower(), which is the unique key (JavaScript lower-cases a few
+ * letters differently); `ord` keeps the first spelling given when two names
+ * are one to Postgres but two to JavaScript. Through asOrmWriteError, so a
+ * deadlock is P2034 (retried by a batch commit, a 409 elsewhere) and a foreign
+ * key P2003, as the ORM gives (USMCPO-99).
  */
 export async function resolveLabels(
   db: Db,
@@ -48,12 +60,16 @@ export async function resolveLabels(
   const clean = normalizeLabelNames(names);
   if (clean.length === 0) return [];
 
-  await db.$executeRaw`
-    INSERT INTO labels (org_id, name)
-    SELECT ${orgId}::uuid, n
-    FROM unnest(${clean}::text[]) AS n
-    ON CONFLICT (org_id, lower(name)) DO NOTHING
-  `;
+  await asOrmWriteError(
+    "Label",
+    db.$executeRaw`
+      INSERT INTO labels (org_id, name)
+      SELECT ${orgId}::uuid, n
+      FROM unnest(${clean}::text[]) WITH ORDINALITY AS t(n, ord)
+      ORDER BY lower(n), ord
+      ON CONFLICT (org_id, lower(name)) DO NOTHING
+    `,
+  );
 
   const folds = clean.map((n) => n.toLowerCase());
   return db.$queryRaw<{ id: string; name: string }[]>`
@@ -89,13 +105,16 @@ export async function setLabelsForMany(
     });
     // Cross-join the two id lists in the database rather than materialising
     // items × labels rows in JS.
-    await db.$executeRaw`
-      INSERT INTO work_item_labels (org_id, work_item_id, label_id)
-      SELECT ${orgId}::uuid, i, l
-      FROM unnest(${ids}::uuid[]) AS i
-      CROSS JOIN unnest(${labelIds}::uuid[]) AS l
-      ON CONFLICT (work_item_id, label_id) DO NOTHING
-    `;
+    await asOrmWriteError(
+      "WorkItemLabel",
+      db.$executeRaw`
+        INSERT INTO work_item_labels (org_id, work_item_id, label_id)
+        SELECT ${orgId}::uuid, i, l
+        FROM unnest(${ids}::uuid[]) AS i
+        CROSS JOIN unnest(${labelIds}::uuid[]) AS l
+        ON CONFLICT (work_item_id, label_id) DO NOTHING
+      `,
+    );
   }
 
   await recomputeTagMirror(db, ids, meta);
@@ -134,13 +153,16 @@ export async function addLabelsToNewItems(
   // name matched in JavaScript could find no label and insert none. A name no
   // label matches is left off, as setWorkItemLabels does; nothing is ever
   // inserted without a label.
-  await db.$executeRaw`
-    INSERT INTO work_item_labels (org_id, work_item_id, label_id)
-    SELECT DISTINCT ${orgId}::uuid, t.i, l.id
-    FROM unnest(${items}::uuid[], ${names}::text[]) AS t(i, n)
-    JOIN labels l ON l.org_id = ${orgId}::uuid AND lower(l.name) = lower(t.n)
-    ON CONFLICT (work_item_id, label_id) DO NOTHING
-  `;
+  await asOrmWriteError(
+    "WorkItemLabel",
+    db.$executeRaw`
+      INSERT INTO work_item_labels (org_id, work_item_id, label_id)
+      SELECT DISTINCT ${orgId}::uuid, t.i, l.id
+      FROM unnest(${items}::uuid[], ${names}::text[]) AS t(i, n)
+      JOIN labels l ON l.org_id = ${orgId}::uuid AND lower(l.name) = lower(t.n)
+      ON CONFLICT (work_item_id, label_id) DO NOTHING
+    `,
+  );
   await setTagMirrorOfNewItems(db, tagged.map((a) => a.workItemId), meta);
 }
 
