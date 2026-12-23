@@ -287,18 +287,19 @@ jobs:
     # parallel runners: each shard gets its OWN Postgres service + dev server and
     # still runs 1 worker internally, so there is no cross-test DB contention —
     # we just split the wall-clock three ways. fail-fast:false so one shard
-    # failing still lets the others report. Branch protection on main requires
-    # `e2e (1)`, `e2e (2)` and `e2e (3)` (with `check` and `e2e-interaction`), so
-    # renaming, adding or removing a shard needs the protection rule changed too.
-    # Going back to 2 shards: remove `e2e (3)` from protection right before
-    # merging that change, or every PR waits forever on a check that never runs.
+    # failing still lets the others report. Branch protection on main must
+    # require `e2e (1)`, `e2e (2)` and `e2e (3)` (with `check` and
+    # `e2e-interaction`), so renaming, adding or removing a shard needs the
+    # protection rule changed too: add a new name to protection right before
+    # merging the change that creates it (that PR already reports it), and
+    # remove a name right before merging the change that drops it.
     #
-    # 35 minutes, not 25: by Dec 2026 each of 2 shards took 17-27 min, and
-    # shard 2 (136 tests) started hitting 25 on main itself, cancelling required
-    # checks. Three shards (USMCPO-83) bring each to roughly 13-18 min.
-    # Playwright splits by TEST COUNT, not time, in worker-fixture-then-file
-    # order, so a file can span two shards (a11y.spec.ts does). Revisit the
-    # split if any shard passes ~25 min.
+    # 35 minutes, not 25: by Dec 2026 each of 2 shards took 17-27 min and
+    # started hitting 25 on main itself, cancelling required checks. Three
+    # shards (USMCPO-83) measured 14.5 / 16.1 / 16.9 min on PR #1553.
+    # Playwright balances shards by the number of non-skipped tests, not time,
+    # grouping tests by worker fixtures and then by file, so a file can span two
+    # shards (a11y.spec.ts does). Revisit the split if any shard passes ~25 min.
     strategy:
       fail-fast: false
       matrix:
@@ -380,7 +381,7 @@ jobs:
             echo "::error::server did not become ready on :3000 within ~180s"
             exit 1
           fi
-          npm run e2e -- --shard=${{ matrix.shard }}/3
+          npm run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   # Informational ONLY — the flaky dnd-kit drag journey. continue-on-error
   # means a failure here NEVER blocks the PR (the gate is the `check` + `e2e`
