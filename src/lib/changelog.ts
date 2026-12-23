@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
     ],
   },
   {
+    version: "2.591.8",
+    date: "2026-12-23",
+    title: "Portfolio and staffing load faster",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Portfolio and the staffing screen now check which projects you can see in one step, so they stay fast as an org adds projects. What you see does not change.",
+      },
+    ],
+  },
+  {
     version: "2.591.7",
     date: "2026-12-23",
     title: "Long team names fit their pickers",
