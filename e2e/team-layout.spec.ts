@@ -814,7 +814,7 @@ async function stopHeaderSampler(page: Page) {
     return { max: s.max, worst: s.worst, events: s.events };
   });
 }
-/** Wait until the nav's scrollLeft and left edge read the same for 10 frames in a row (3s at most). */
+/** Wait until the nav's scroll, position and size and the header block's size read the same for 10 frames in a row (3s at most). */
 async function headerSettled(page: Page) {
   const ok = await page.evaluate(
     () =>
@@ -824,7 +824,9 @@ async function headerSettled(page: Page) {
         const t0 = performance.now();
         const tick = () => {
           const n = document.querySelector('nav[aria-label="Project tabs"]') as HTMLElement;
-          const now = `${n.scrollLeft}|${n.getBoundingClientRect().left}`;
+          const r = n.getBoundingClientRect();
+          const p = n.parentElement!.getBoundingClientRect();
+          const now = `${n.scrollLeft}|${r.left}|${r.top}|${r.width}|${p.width}|${p.height}`;
           same = now === last ? same + 1 : 0;
           last = now;
           if (same >= 10) return resolve(true);
@@ -853,7 +855,34 @@ async function clickEveryTabWithoutMoving(page: Page, at: string) {
     await headerSettled(page);
     await startHeaderSampler(page);
     const href = (await link.getAttribute("href"))!;
-    await link.click();
+    // A plain mouse click at the tab, as a person clicks: Playwright's own
+    // click scrolls and retries first, which would read as the header moving.
+    const box = (await link.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    // Wait until the tab itself is what a click at its centre would hit: the
+    // app animates page changes, and while that runs a click lands on the
+    // page snapshot instead (Playwright's own click then scrolls and retries).
+    const onTop = () => page.evaluate(
+      ([px, py, h]) => {
+        const e = document.elementFromPoint(px, py);
+        const a = e?.closest("a");
+        if (a && a.getAttribute("href") === h) return "ok";
+        let n: Element | null | undefined = e;
+        const path: string[] = [];
+        for (let i = 0; n && i < 5; i++, n = n.parentElement) path.push(`${n.tagName.toLowerCase()}.${String(n.className).slice(0, 60)}${n.getAttribute("role") ? `[role=${n.getAttribute("role")}]` : ""}`);
+        const nav = document.querySelector('nav[aria-label="Project tabs"]')!;
+        const pe = (q: Element | null) => (q ? getComputedStyle(q).pointerEvents : "-");
+        const open = [...document.querySelectorAll('[role="dialog"],[role="menu"],[role="listbox"],[data-open],[inert]')]
+          .map((q) => `${q.tagName.toLowerCase()}[${q.getAttribute("role") ?? ""}]${q.hasAttribute("inert") ? "[inert]" : ""}`)
+          .slice(0, 6);
+        const nb = nav.getBoundingClientRect();
+        return `${path.join(" < ")} | point ${Math.round(px)},${Math.round(py)} nav ${Math.round(nb.left)},${Math.round(nb.top)} ${Math.round(nb.width)}x${Math.round(nb.height)} | pointer-events body=${pe(document.body)} main=${pe(document.querySelector("main"))} nav=${pe(nav)} | open: ${open.join(", ") || "none"} | scrollY=${scrollY} main.scrollTop=${document.querySelector("main")?.scrollTop}`;
+      },
+      [x, y, href] as const,
+    );
+    await expect.poll(onTop, { message: `${at}, ${name}: something covers the tab`, timeout: 15_000 }).toBe("ok");
+    await page.mouse.click(x, y);
     await page.waitForURL((u) => u.pathname === href, { timeout: 30_000 });
     await expect(link).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
     await headerSettled(page);
