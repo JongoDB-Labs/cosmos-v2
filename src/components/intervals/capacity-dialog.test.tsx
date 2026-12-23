@@ -324,3 +324,28 @@ describe("CapacityDialog unit labels", () => {
     );
   });
 });
+
+// USMCPO-96: a long team name must not widen the dialog. The select stops at
+// its row (which can shrink inside the dialog grid) and its tooltip holds the
+// picked team's name.
+describe("CapacityDialog — long team name (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  it("the Team select stays in its row with the name in its tooltip", async () => {
+    setMembers([ALICE, BOB]);
+    vi.mocked(useProjectTeams).mockReturnValue({
+      data: [
+        { id: "tA", name: "Team A", key: null, members: [{ userId: "u1", displayName: "Alice", isLead: false }] },
+        { id: "tL", name: LONG, key: null, members: [{ userId: "u2", displayName: "Bob", isLead: false }] },
+      ],
+    } as unknown as ReturnType<typeof useProjectTeams>);
+    installFetch({ planning: planning("points"), capacity: [] });
+    renderDialog();
+    const select = await screen.findByLabelText("Team");
+    expect(select).toHaveAttribute("title", "All teams");
+    await userEvent.selectOptions(select, LONG);
+    expect(select).toHaveAttribute("title", LONG);
+    const c = (select.getAttribute("class") ?? "").split(/\s+/);
+    expect(c).toEqual(expect.arrayContaining(["min-w-0", "max-w-full"]));
+    expect((select.parentElement!.getAttribute("class") ?? "").split(/\s+/)).toContain("min-w-0");
+  });
+});

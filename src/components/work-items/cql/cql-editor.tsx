@@ -97,6 +97,9 @@ const theme = EditorView.theme({
   ".cm-line": { padding: 0 },
   ".cm-placeholder": { color: "var(--text-muted)" },
   ".cm-tooltip": { border: "1px solid var(--border)", background: "var(--color-popover, var(--surface))", color: "var(--text)" },
+  // A long suggestion (a team name: 80 characters, maybe no spaces) wraps
+  // instead of being cut with "…" (USMCPO-96).
+  ".cm-tooltip-autocomplete ul li": { whiteSpace: "normal", overflowWrap: "anywhere" },
   ".cm-tooltip-autocomplete ul li[aria-selected]": { background: "var(--color-accent)", color: "var(--color-accent-foreground, var(--text))" },
   ".cm-completionDetail": { color: "var(--text-muted)", marginLeft: "0.5em", fontStyle: "normal" },
   ".cm-cql-hover": { padding: "2px 6px", fontSize: "0.75rem" },

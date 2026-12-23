@@ -64,6 +64,8 @@ export function AutomationsOverview({ orgId, projectId, canManageWebhooks }: { o
     members: (members.data ?? []).filter((m) => !m.isBot).map((m) => ({ userId: m.userId, displayName: m.displayName })),
     teams: (teams.data ?? []).map((t) => ({ id: t.id, name: t.name })),
     intervals: (intervals.data ?? []).map((i) => ({ id: i.id, name: i.name })),
+    teamsStatus: teams.status,
+    intervalsStatus: intervals.status,
     webhooks: canManageWebhooks && webhooks.data ? webhooks.data.filter((w) => w.active).map((w) => ({ id: w.id, url: w.url })) : null,
   };
 

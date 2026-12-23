@@ -471,3 +471,27 @@ describe("variant", () => {
     }
   });
 });
+
+// USMCPO-96: below 640px the Filters row takes its own line, so a Team chip
+// capped at 192px has room (sharing the line with the toggle and Clear left it
+// ~145px at 390). Not on a board (`trailing`), whose row is `display: contents`.
+describe("QueryBuilder — the Filters row at phone width (USMCPO-96)", () => {
+  const rowOf = () => screen.getByRole("textbox", { name: "Search work items" }).closest("div.flex-wrap") as HTMLElement;
+  it("off a board, the row takes a full line below 640px", () => {
+    renderBar("assignee = me");
+    expect((rowOf().getAttribute("class") ?? "").split(/\s+/)).toContain("max-sm:basis-full");
+  });
+  it("on a board (trailing), the row stays display: contents", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <QueryBuilder orgId="o1" schema={SCHEMA} cql="assignee = me" onCqlChange={vi.fn()} mode={null} onModeChange={vi.fn()} trailing={<span />} />
+      </QueryClientProvider>,
+    );
+    const box = screen.getByRole("textbox", { name: "Search work items" });
+    for (let el: HTMLElement | null = box; el; el = el.parentElement) {
+      expect((el.getAttribute("class") ?? "").split(/\s+/)).not.toContain("max-sm:basis-full");
+    }
+    expect(document.querySelector(".contents")).not.toBeNull();
+  });
+});

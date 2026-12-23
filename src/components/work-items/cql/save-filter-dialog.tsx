@@ -102,8 +102,10 @@ function SaveFilterForm({ orgId, open, onOpenChange, filter, cql, projects, memb
             {filter ? "Change the name, description and who can see or edit it." : "Save this query so you, or others, can run it again."}
           </DialogDescription>
         </DialogHeader>
+        {/* min-w-0: the form is an item of the dialog's grid, whose column
+            otherwise grows to a long team or project name (USMCPO-96). */}
         <form
-          className="space-y-3"
+          className="min-w-0 space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
             void save();
@@ -154,6 +156,8 @@ function SaveFilterForm({ orgId, open, onOpenChange, filter, cql, projects, memb
                   options={projects.map((p) => ({ value: p.id, label: `${p.key} · ${p.name}` }))}
                   placeholder="Project"
                   aria-label="Project"
+                  className="max-w-full"
+                  longLabels
                 />
               )}
               {visibility === "TEAM" && projectId && (
@@ -164,6 +168,8 @@ function SaveFilterForm({ orgId, open, onOpenChange, filter, cql, projects, memb
                   placeholder={teams.isLoading ? "Loading teams…" : "Team"}
                   emptyText="This project has no teams"
                   aria-label="Team"
+                  className="max-w-full"
+                  longLabels
                 />
               )}
               <div className="space-y-1">

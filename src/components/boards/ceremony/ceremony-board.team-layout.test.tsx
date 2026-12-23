@@ -5,7 +5,7 @@
 // not shown (the header picker decides); a locked board keeps its chip.
 // Inactive: today's select and `resolveCeremonyTeam`.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { EffectiveTeam } from "@/lib/projects/team-layout";
 
@@ -18,7 +18,11 @@ if (!("ResizeObserver" in globalThis)) {
 }
 if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
 
-const h = vi.hoisted(() => ({ eff: { active: false } as EffectiveTeam }));
+const BASE_TEAMS = [
+  { id: "tA", name: "Alpha", members: [{ userId: "u1", isLead: true }] },
+  { id: "tB", name: "Bravo", members: [] as { userId: string; isLead: boolean }[] },
+];
+const h = vi.hoisted(() => ({ eff: { active: false } as EffectiveTeam, teams: null as unknown[] | null }));
 
 vi.mock("@/components/providers/permissions-provider", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
@@ -34,12 +38,7 @@ vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
 vi.mock("@/hooks/use-work-item-realtime", () => ({ useWorkItemRealtime: () => {} }));
 vi.mock("@/hooks/use-realtime-events", () => ({ useRealtimeEvents: () => {} }));
 vi.mock("@/hooks/use-project-teams", () => ({
-  useProjectTeams: () => ({
-    data: [
-      { id: "tA", name: "Alpha", members: [{ userId: "u1", isLead: true }] },
-      { id: "tB", name: "Bravo", members: [] },
-    ],
-  }),
+  useProjectTeams: () => ({ data: h.teams ?? BASE_TEAMS }),
 }));
 vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff }));
 vi.mock("./ceremony-summary", () => ({ CeremonySummary: () => <div>Ceremony summary</div> }));
@@ -71,6 +70,7 @@ const ceremonyUrls = () =>
 
 beforeEach(() => {
   h.eff = { active: false };
+  h.teams = null;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
@@ -124,5 +124,27 @@ describe("CeremonyBoard — Team layout", () => {
     await screen.findByText("Ceremony summary");
     expect(document.getElementById("ceremony-team")).toBeTruthy();
     await waitFor(() => expect(ceremonyUrls().some((u) => u.includes("teamId=tA"))).toBe(true));
+  });
+});
+
+// USMCPO-96: with Team layout off, a long team name must not push the header
+// past the board edge. The select is capped at 192px (its row can shrink) and
+// its tooltip holds the picked team's name.
+describe("CeremonyBoard — long team name, Team layout off (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  it("the Team select is capped, with the name in its tooltip", async () => {
+    h.teams = [...BASE_TEAMS, { id: "tL", name: LONG, members: [] }];
+    renderCeremony();
+    await screen.findByText("Ceremony summary");
+    // Re-read each time: the header re-renders while the new team's ceremony loads.
+    const sel = () => document.getElementById("ceremony-team") as HTMLSelectElement;
+    await waitFor(() => expect(sel()).toHaveAttribute("title", "Alpha"));
+    fireEvent.change(sel(), { target: { value: "tL" } });
+    await waitFor(() => expect(sel()).toHaveAttribute("title", LONG));
+    const select = sel();
+    const c = (select.getAttribute("class") ?? "").split(/\s+/);
+    expect(c).toEqual(expect.arrayContaining(["min-w-0", "max-w-48"]));
+    const row = (select.parentElement!.getAttribute("class") ?? "").split(/\s+/);
+    expect(row).toEqual(expect.arrayContaining(["min-w-0", "max-w-full"]));
   });
 });

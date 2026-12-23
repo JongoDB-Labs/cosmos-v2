@@ -187,3 +187,18 @@ describe("CreateWorkItemDialog — initialTeamId seed (USMCPO-58)", () => {
     await waitFor(() => expect(team.value).toBe("team-cs"));
   });
 });
+
+// USMCPO-96: the closed native select cuts a long name, so its tooltip holds
+// the picked team's name ("No team" when none).
+describe("CreateWorkItemDialog — long team name (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  it("the Team select's tooltip names the picked team", async () => {
+    mockApi([...TEAMS, { id: "team-long", name: LONG, members: [] }]);
+    const user = userEvent.setup();
+    renderDialog();
+    const team = await screen.findByRole("combobox", { name: "Team" });
+    await waitFor(() => expect(team).toHaveAttribute("title", "No team"));
+    await user.selectOptions(team, LONG);
+    expect(team).toHaveAttribute("title", LONG);
+  });
+});

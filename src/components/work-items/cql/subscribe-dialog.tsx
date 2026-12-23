@@ -133,11 +133,11 @@ function SubscribeForm({ orgId, filter, open, onOpenChange }: { orgId: string; f
         </DialogHeader>
 
         {subs.length > 0 && (
-          <ul aria-label="Subscriptions" className="space-y-2 rounded-md border border-[var(--border)] p-2 text-sm">
+          <ul aria-label="Subscriptions" className="min-w-0 space-y-2 rounded-md border border-[var(--border)] p-2 text-sm">
             {subs.map((s) => (
               <li key={s.id} className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0">
-                  <span className="font-medium">{s.recipientTeam ? `Team ${s.recipientTeam.name}` : (s.recipientUser?.displayName ?? "Removed")}</span>
+                  <span className="font-medium [overflow-wrap:anywhere]">{s.recipientTeam ? `Team ${s.recipientTeam.name}` : (s.recipientUser?.displayName ?? "Removed")}</span>
                   {" · "}
                   {describeSchedule(s.cron)} ({s.timezone})
                   <span className="block text-xs text-[var(--text-muted)]">
@@ -158,8 +158,9 @@ function SubscribeForm({ orgId, filter, open, onOpenChange }: { orgId: string; f
           </ul>
         )}
 
+        {/* min-w-0: a long team name must not widen the dialog (USMCPO-96). */}
         <form
-          className="space-y-3"
+          className="min-w-0 space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
             void subscribe();
@@ -172,6 +173,8 @@ function SubscribeForm({ orgId, filter, open, onOpenChange }: { orgId: string; f
               onValueChange={(v) => setRecipient(v ?? "me")}
               options={[{ value: "me", label: "Me" }, ...(list.data?.teams ?? []).map((t) => ({ value: t.id, label: `Team ${t.name}` }))]}
               aria-label="Send to"
+              className="max-w-full"
+              longLabels
             />
           </div>
           <div className="grid grid-cols-2 gap-2">
