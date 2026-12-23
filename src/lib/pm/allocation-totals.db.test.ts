@@ -9,7 +9,7 @@ import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
 import type { AbacRule } from "@/lib/abac/engine";
 import { Permission, type PermissionKey } from "@/lib/rbac/permissions";
-import * as projectRead from "@/lib/rbac/require-project-read";
+import * as readScope from "@/lib/work-items/query/scope";
 import { loadAllocationTotals } from "./allocation-totals.server";
 
 const stamp = Math.random().toString(36).slice(2, 8);
@@ -165,8 +165,18 @@ describe("loadAllocationTotals", () => {
     expect(t.total).toBe(50);
   });
 
-  it("total-only mode names nothing and asks no per-project question", async () => {
-    const spy = vi.spyOn(projectRead, "canReadInProject");
+  it("normal mode asks the access check (the control for the next test)", async () => {
+    const spy = vi.spyOn(readScope, "getReadableProjectIds");
+    try {
+      await load([om.Q]);
+      expect(spy).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("total-only mode names nothing and asks no access question", async () => {
+    const spy = vi.spyOn(readScope, "getReadableProjectIds");
     const m = await load([om.Q, om.Y, om.P], { totalOnly: true });
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
