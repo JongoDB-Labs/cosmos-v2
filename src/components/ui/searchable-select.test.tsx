@@ -124,3 +124,64 @@ describe("SearchableSelect", () => {
     expect(screen.getAllByRole("option")).toHaveLength(OPTIONS.length);
   });
 });
+
+// USMCPO-96: `longLabels` lets a long name (80 characters, maybe no spaces) be
+// read in full: the closed value has a tooltip, the list has a steady width that
+// can be wider than the trigger, and rows wrap. Opt-in: without it nothing changes.
+describe("SearchableSelect longLabels (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  const TEAMS = [
+    { value: "t-alpha", label: "Alpha" },
+    { value: "t-long", label: LONG },
+  ];
+  const cls = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
+
+  function LongHarness({ longLabels, value = "t-long" }: { longLabels?: boolean; value?: string | null }) {
+    const [v, setV] = useState<string | null>(value);
+    return <SearchableSelect value={v} onValueChange={setV} options={TEAMS} aria-label="Team" placeholder="Team" longLabels={longLabels} />;
+  }
+
+  async function openTeam() {
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText("Team"));
+    const option = await screen.findByRole("option", { name: LONG });
+    const popup = screen.getByRole("listbox").parentElement as HTMLElement;
+    return { option, popup };
+  }
+
+  it("with longLabels: the value has the full name as its tooltip", () => {
+    render(<LongHarness longLabels />);
+    const value = screen.getByLabelText("Team").querySelector("span[title]");
+    expect(value).not.toBeNull();
+    expect(value).toHaveAttribute("title", LONG);
+    expect(value).toHaveTextContent(LONG);
+  });
+
+  it("with longLabels: the popup has a steady, wider width and rows wrap", async () => {
+    render(<LongHarness longLabels />);
+    const { option, popup } = await openTeam();
+    const c = cls(popup);
+    expect(c).toContain("w-[max(var(--anchor-width),min(20rem,calc(100vw-2rem)))]");
+    expect(c).toContain("min-w-[12rem]");
+    expect(c).not.toContain("w-(--anchor-width)");
+    const text = [...option.querySelectorAll("span")].filter((s) => s.textContent === LONG).pop();
+    expect(cls(text ?? null)).toEqual(expect.arrayContaining(["min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]"]));
+    expect(cls(text ?? null)).not.toContain("line-clamp-1");
+  });
+
+  it("without longLabels: no tooltip, rows keep line-clamp-1, popup is trigger-wide", async () => {
+    render(<LongHarness />);
+    expect(screen.getByLabelText("Team").querySelector("span[title]")).toBeNull();
+    const { option, popup } = await openTeam();
+    expect(cls(popup)).toContain("w-(--anchor-width)");
+    const text = [...option.querySelectorAll("span")].filter((s) => s.textContent === LONG).pop();
+    expect(cls(text ?? null)).toContain("line-clamp-1");
+  });
+
+  it("with longLabels: an unknown value shows the placeholder and no tooltip", () => {
+    render(<LongHarness longLabels value="t-gone" />);
+    const trigger = screen.getByLabelText("Team");
+    expect(trigger).toHaveTextContent("Team");
+    expect(trigger.querySelector("span[title]")).toBeNull();
+  });
+});

@@ -38,6 +38,7 @@ import { useOrgQueryKey } from "@/lib/query/keys";
 import { filterIdsFromClassic } from "@/lib/assistant/filter-ids";
 import { useFiltersPageContext } from "@/components/assistant/page-context-registrars";
 import type { OrgMember, Interval, CustomField } from "@/types/models";
+import { CutName, LONG_NAME_LIST, LONG_NAME_TEXT, labelFrom } from "@/components/ui/long-name";
 
 /**
  * Axis a Kanban board can be grouped into horizontal swimlanes by. `"none"`
@@ -613,6 +614,11 @@ export function FilterBar({
     return base.filter((t) => present.has(t));
   }, [typeOptions, presentTypeKeys, filters.types]);
   // FR "Assigned to me": one-click filter to the current user on any board view.
+  // The Team filter's labels: its value and its tooltip read from here.
+  const teamLabels: Record<string, string> = {
+    __all__: "All teams",
+    ...Object.fromEntries(teams.map((t) => [t.id, t.name])),
+  };
   const assignedToMe =
     currentUserId !== null && filters.assigneeId === currentUserId;
 
@@ -972,13 +978,13 @@ export function FilterBar({
           )}
 
       {teams.length > 0 && !hideTeamControl && (
-        <div className="flex items-center gap-1">
+        // A long team name (USMCPO-96): the picker stops at 192px with the
+        // name in its tooltip, and the list below it shows the name in full.
+        // A stale `?team=` id reads "Unknown team", so the empty board says why.
+        <div className="flex min-w-0 items-center gap-1">
           <span className="text-xs text-muted-foreground mr-1">Team:</span>
           <Select
-            items={{
-              __all__: "All teams",
-              ...Object.fromEntries(teams.map((t) => [t.id, t.name])),
-            }}
+            items={teamLabels}
             value={filters.teamId ?? "__all__"}
             onValueChange={(v) =>
               onFilterChange({
@@ -987,14 +993,18 @@ export function FilterBar({
               })
             }
           >
-            <SelectTrigger size="sm" aria-label="Filter by team" className="h-7 text-xs">
-              <SelectValue />
+            <SelectTrigger size="sm" aria-label="Filter by team" className="h-7 min-w-0 max-w-48 text-xs">
+              <SelectValue className="min-w-0">
+                {(v: string | null) => <CutName name={labelFrom(teamLabels, v ?? "__all__", "Unknown team")} />}
+              </SelectValue>
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__all__">All teams</SelectItem>
+            <SelectContent alignItemWithTrigger={false} className={LONG_NAME_LIST}>
+              <SelectItem value="__all__">
+                <span className={LONG_NAME_TEXT}>All teams</span>
+              </SelectItem>
               {teams.map((t) => (
                 <SelectItem key={t.id} value={t.id}>
-                  {t.name}
+                  <span className={LONG_NAME_TEXT}>{t.name}</span>
                 </SelectItem>
               ))}
             </SelectContent>

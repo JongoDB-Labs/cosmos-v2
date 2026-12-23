@@ -198,7 +198,10 @@ export function CapacityDialog({
             the whole project asks a lead to size work for people they do not
             run. Only offered when the project HAS teams. */}
         {(teams ?? []).length > 0 ? (
-          <div className="flex items-center gap-2 border-b border-[var(--border)] pb-3">
+          // A long team name must not widen the dialog (USMCPO-96): the row
+          // can shrink in the dialog's grid, the select stops at the row, and
+          // its tooltip holds the picked team.
+          <div className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] pb-3">
             <label htmlFor="capacity-team" className="text-sm text-muted-foreground">
               Team
             </label>
@@ -206,9 +209,15 @@ export function CapacityDialog({
               id="capacity-team"
               value={teamId ?? ALL_TEAMS}
               onChange={(e) => setTeamChoice(e.target.value)}
-              className="h-9 rounded-[calc(var(--radius)-2px)] border border-[var(--border)] bg-[var(--surface)] px-2 text-sm"
+              title={!teamId ? "All teams" : ((teams ?? []).find((t) => t.id === teamId)?.name ?? "Unknown team")}
+              className="h-9 min-w-0 max-w-full rounded-[calc(var(--radius)-2px)] border border-[var(--border)] bg-[var(--surface)] px-2 text-sm"
             >
               <option value={ALL_TEAMS}>All teams</option>
+              {teamId && !(teams ?? []).some((t) => t.id === teamId) && (
+                <option value={teamId} disabled>
+                  Unknown team
+                </option>
+              )}
               {(teams ?? []).map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}

@@ -156,7 +156,8 @@ export function QueryChips({ orgId, schema, chips, matchAny, onChange, excludeFi
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="query-chips">
+    // min-w-0: so a chip's max-w-full has a box to stop at (USMCPO-96).
+    <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="query-chips">
       {!hideMatch && chips.length + drafts.length > 1 && (
         <div className="inline-flex overflow-hidden rounded-md border border-[var(--border)] text-xs" role="group" aria-label="Match">
           {([false, true] as const).map((any) => (
@@ -328,6 +329,10 @@ function ListValue({ orgId, field, label, edit, onChange }: { orgId: string; fie
   }, [local, remote.data, edit.values]);
 
   const byKey = (key: string): CqlValue => edit.values.find((v) => valueKey(v) === key) ?? parseValueText(key) ?? { t: "str", v: key };
+  // Team names can be long (80 characters, maybe no spaces): the picker stops
+  // at 192px with every pick in its tooltip, and its list wraps (USMCPO-96).
+  // The kind check keeps a custom field keyed "team" out.
+  const longLabels = field.field.kind === "sys" && field.field.id === "team";
   return (
     <SearchableMultiSelect
       value={edit.values.map(valueKey)}
@@ -336,7 +341,8 @@ function ListValue({ orgId, field, label, edit, onChange }: { orgId: string; fie
       placeholder="Pick values…"
       size="sm"
       aria-label={`${label} values`}
-      className="h-6 min-w-24 border-0 px-1 text-xs"
+      className={cn("h-6 border-0 px-1 text-xs", longLabels ? "min-w-0 max-w-48" : "min-w-24")}
+      longLabels={longLabels}
     />
   );
 }

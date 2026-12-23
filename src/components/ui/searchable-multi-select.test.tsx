@@ -140,3 +140,58 @@ describe("SearchableMultiSelect", () => {
     expect(screen.getAllByRole("option")).toHaveLength(OPTIONS.length);
   });
 });
+
+// USMCPO-96: `longLabels`, as on <SearchableSelect>. The trigger shows only the
+// first `maxLabels` picks plus "+N", so its tooltip lists every pick.
+describe("SearchableMultiSelect longLabels (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  const TEAMS = [
+    { value: "t-alpha", label: "Alpha" },
+    { value: "t-bravo", label: "Bravo" },
+    { value: "t-long", label: LONG },
+  ];
+  const cls = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
+
+  function LongHarness({ longLabels, value }: { longLabels?: boolean; value: string[] }) {
+    const [v, setV] = useState<string[]>(value);
+    return <SearchableMultiSelect value={v} onValueChange={setV} options={TEAMS} aria-label="Team values" longLabels={longLabels} />;
+  }
+
+  async function openTeam() {
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText("Team values"));
+    const option = await screen.findByRole("option", { name: LONG });
+    const popup = screen.getByRole("listbox").parentElement as HTMLElement;
+    return { option, popup };
+  }
+
+  it("with longLabels: the tooltip holds every pick, the long one included", () => {
+    render(<LongHarness longLabels value={["t-alpha", "t-bravo", "t-long"]} />);
+    const value = screen.getByLabelText("Team values").querySelector("span[title]");
+    expect(value).not.toBeNull();
+    expect(value).toHaveAttribute("title", `Alpha, Bravo, ${LONG}`);
+    // The visible text still stops at maxLabels.
+    expect(value).toHaveTextContent("Alpha, Bravo +1");
+  });
+
+  it("with longLabels: the popup has a steady, wider width and rows wrap", async () => {
+    render(<LongHarness longLabels value={["t-long"]} />);
+    const { option, popup } = await openTeam();
+    const c = cls(popup);
+    expect(c).toContain("w-[max(var(--anchor-width),min(20rem,calc(100vw-2rem)))]");
+    expect(c).toContain("min-w-[12rem]");
+    expect(c).not.toContain("w-(--anchor-width)");
+    const text = [...option.querySelectorAll("span")].filter((s) => s.textContent === LONG).pop();
+    expect(cls(text ?? null)).toEqual(expect.arrayContaining(["min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]"]));
+    expect(cls(text ?? null)).not.toContain("line-clamp-1");
+  });
+
+  it("without longLabels: no tooltip, rows keep line-clamp-1", async () => {
+    render(<LongHarness value={["t-long"]} />);
+    expect(screen.getByLabelText("Team values").querySelector("span[title]")).toBeNull();
+    const { option, popup } = await openTeam();
+    expect(cls(popup)).toContain("w-(--anchor-width)");
+    const text = [...option.querySelectorAll("span")].filter((s) => s.textContent === LONG).pop();
+    expect(cls(text ?? null)).toContain("line-clamp-1");
+  });
+});

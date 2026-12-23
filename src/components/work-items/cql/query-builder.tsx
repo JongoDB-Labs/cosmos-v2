@@ -408,7 +408,9 @@ function BasicMode({
     // under the one above, the spacing the board's band used between the
     // builder and the row these controls came from. 8px there made a board
     // taller at 1024px than before they moved.
-    <div className={trailing !== undefined ? "contents" : "flex min-w-0 flex-1 flex-wrap items-center gap-2"}>
+    // Below 640px (off a board) the row takes its own line: sharing it with
+    // the toggle and Clear left a Team chip ~145px at 390 (USMCPO-96).
+    <div className={trailing !== undefined ? "contents" : "flex min-w-0 flex-1 flex-wrap items-center gap-2 max-sm:basis-full"}>
       {/* As narrow as 200px, as on main. Wider (19rem, for the whole
           placeholder) it took Add filter off the first line wherever the row is
           480-530px, and a board with a full toolbar took a line more than main

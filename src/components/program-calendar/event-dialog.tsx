@@ -252,20 +252,28 @@ function EventForm({
             </div>
           ) : null}
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          {/* min-w-0 down to the Owner select (USMCPO-96): a long team name
+              must not widen the dialog's scrolling grid. */}
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label htmlFor="pc-loc">Location</Label>
               <Input id="pc-loc" value={form.location} onChange={(e) => set("location", e.target.value)} placeholder="Room, base or link" />
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="pc-owner">Owner</Label>
               <select
                 id="pc-owner"
                 value={form.ownerKey}
                 onChange={(e) => set("ownerKey", e.target.value)}
-                className="h-9 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+                title={!form.ownerKey ? "Unassigned" : (owners.find((o) => o.key === form.ownerKey)?.label ?? "Unknown owner")}
+                className="h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
               >
                 <option value="">Unassigned</option>
+                {form.ownerKey && !owners.some((o) => o.key === form.ownerKey) && (
+                  <option value={form.ownerKey} disabled>
+                    Unknown owner
+                  </option>
+                )}
                 {owners.map((o) => (
                   <option key={o.key} value={o.key}>
                     {o.label}

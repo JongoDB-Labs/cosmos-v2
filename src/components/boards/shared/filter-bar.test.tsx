@@ -105,3 +105,74 @@ describe("filter bar — an ACTIVE filter is never hidden", () => {
     ).toBe("true");
   });
 });
+
+// USMCPO-96: a long team name in the Team filter. The closed picker stops at
+// 192px with the full name in its tooltip; the list opens below, wider than the
+// picker, and wraps. A stale `?team=` id (or a property name like
+// `constructor`) reads "Unknown team", not a blank or an inherited value.
+describe("filter bar — long team names (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  const LONG_TEAMS = [{ id: "t1", name: "Alpha" }, { id: "t-long", name: LONG }];
+  const cls = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
+
+  function renderLong(teamId: string | null) {
+    if (!("ResizeObserver" in globalThis)) {
+      globalThis.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+    }
+    if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {};
+    for (const m of ["hasPointerCapture", "setPointerCapture", "releasePointerCapture"] as const) {
+      // @ts-expect-error no-op pointer-capture stubs for jsdom
+      if (!Element.prototype[m]) Element.prototype[m] = () => {};
+    }
+    render(
+      <FilterBar
+        filters={{ ...emptyFilters, teamId }}
+        onFilterChange={vi.fn()}
+        members={[]}
+        intervals={INTERVALS}
+        teams={LONG_TEAMS}
+        orgId={ORG}
+      />,
+    );
+    // A set team filter forces the row open; otherwise open it.
+    const more = screen.queryByRole("button", { name: /more filters/i });
+    if (more) fireEvent.click(more);
+    return screen.getByLabelText(/filter by team/i);
+  }
+
+  it("the closed picker is capped, with the full name in its tooltip", () => {
+    const trigger = renderLong("t-long");
+    expect(trigger).toHaveTextContent(LONG);
+    expect(trigger.querySelector("span[title]")).toHaveAttribute("title", LONG);
+    expect(cls(trigger)).toEqual(expect.arrayContaining(["min-w-0", "max-w-48"]));
+    expect(cls(trigger.parentElement)).toContain("min-w-0");
+  });
+
+  it("an unknown team id reads Unknown team", () => {
+    const trigger = renderLong("t-gone");
+    expect(trigger).toHaveTextContent("Unknown team");
+    expect(trigger.querySelector("span[title]")).toHaveAttribute("title", "Unknown team");
+  });
+
+  it("?team=constructor reads Unknown team, not an inherited property", () => {
+    const trigger = renderLong("constructor");
+    expect(trigger).toHaveTextContent("Unknown team");
+  });
+
+  it("the list opens below, wider than the picker, and the name wraps", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const trigger = renderLong(null);
+    await userEvent.setup().click(trigger);
+    const option = await screen.findByRole("option", { name: LONG });
+    const popup = option.closest("[data-slot=select-content]");
+    expect(popup).toHaveAttribute("data-align-trigger", "false");
+    expect(cls(popup)).toEqual(expect.arrayContaining(["w-max", "min-w-(--anchor-width)", "max-w-[min(20rem,calc(100vw-2rem))]"]));
+    expect(cls(popup)).not.toContain("w-(--anchor-width)");
+    const text = option.querySelector("span.whitespace-normal");
+    expect(cls(text)).toEqual(expect.arrayContaining(["min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]"]));
+  });
+});
