@@ -27,6 +27,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
+import { isWriteConflict } from "@/lib/db/raw-write-errors";
 import { batchCorrelationId } from "@/lib/automation/batch-marker";
 import type { AuthContext } from "@/lib/rbac/check";
 import { ProblemError } from "@/lib/openapi/problem";
@@ -103,10 +104,6 @@ function settled(batchId: string, b: Stored, revision: number): CommitOutcome | 
   return null;
 }
 
-const isDeadlock = (e: unknown) =>
-  e instanceof Prisma.PrismaClientKnownRequestError &&
-  (e.code === "P2034" || (e.code === "P2010" && ["40P01", "40001"].includes(String((e.meta as { code?: unknown } | undefined)?.code))));
-
 export async function commitBatch(
   ctx: AuthContext,
   key: BatchKey,
@@ -116,9 +113,10 @@ export async function commitBatch(
   try {
     return await commitOnce(ctx, key, sent, observer);
   } catch (e) {
-    // A brand-new label added in the other order by a create elsewhere can
-    // deadlock with the batch; Postgres aborts one side. Retry once.
-    if (!isDeadlock(e)) throw e;
+    // Postgres gave the batch up for another transaction's sake (a deadlock
+    // or a serialization failure, from an ORM or a raw statement, e.g. a new
+    // label another writer is adding too) and rolled it back. Retry once.
+    if (!isWriteConflict(e)) throw e;
     return commitOnce(ctx, key, sent, observer);
   }
 }

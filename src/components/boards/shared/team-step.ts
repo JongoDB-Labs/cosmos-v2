@@ -1,6 +1,6 @@
 "use client";
 
-import type { Dispatch, SetStateAction } from "react";
+import { useCallback, useMemo, type Dispatch, type SetStateAction } from "react";
 import { useEffectiveTeam } from "@/components/projects/team-layout-context";
 import type { EffectiveTeam } from "@/lib/projects/team-layout";
 import { itemMatchesTeam, type TeamLike, type TeamOwned } from "@/lib/teams/item-teams";
@@ -30,15 +30,18 @@ export function useTeamStep<F extends { teamId: string | null }>(
   hideTeamControl: boolean;
 } {
   const eff = useEffectiveTeam();
+  // Stable while `filters` / `setFilters` are, so the view's memos keyed on
+  // them are not rebuilt every render (USMCPO-87). Above the early return:
+  // switching Team layout must not change the number of hooks.
+  const stepFilters = useMemo(() => ({ ...filters, teamId: null }), [filters]);
+  const stepChange = useCallback(
+    (next: F) => setFilters((prev) => ({ ...next, teamId: prev.teamId })),
+    [setFilters],
+  );
   if (!eff.active) {
     return { eff, barFilters: filters, onBarChange: setFilters, hideTeamControl: false };
   }
-  return {
-    eff,
-    barFilters: { ...filters, teamId: null },
-    onBarChange: (next) => setFilters((prev) => ({ ...next, teamId: prev.teamId })),
-    hideTeamControl: true,
-  };
+  return { eff, barFilters: stepFilters, onBarChange: stepChange, hideTeamControl: true };
 }
 
 /** Does `item` survive the team step? Inactive or All teams keeps everything. */

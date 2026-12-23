@@ -8,6 +8,7 @@ import {
   resolveLabels,
   setWorkItemLabels,
 } from "./labels";
+import { withLockCycle } from "@/lib/testing/lock-cycle";
 
 describe("normalizeLabelNames", () => {
   it("trims, drops blanks, and folds case-variants to the first spelling seen", () => {
@@ -224,5 +225,52 @@ describe("work-item labels (e2e DB)", () => {
 
     const after = await prisma.workItem.findUniqueOrThrow({ where: { id: item.id } });
     expect(after.tags).toEqual([`Security-${suffix}`]);
+  });
+
+  /** Track every label of the org with one of these names, whatever happened (cleanup). */
+  async function trackNames(orgId: string, names: string[]) {
+    track(await prisma.label.findMany({ where: { orgId, name: { in: names } }, select: { id: true } }));
+  }
+
+  // USMCPO-99: every writer inserts new labels in the database's lower(name)
+  // order, so two writers adding the same new labels in different orders wait
+  // on each other instead of deadlocking.
+  it("crossed orders do not deadlock: new labels are inserted in lower(name) order", async () => {
+    const org = await prisma.organization.findFirstOrThrow({ where: { slug: "test-org" } });
+    const rand = Math.random().toString(36).slice(2, 8);
+    // "p" sorts before "Q" by lower(); byte order ("C") puts "Q" first.
+    const [Q, p] = [`Q-${rand}`, `p-${rand}`];
+    const insert = (tx: Parameters<typeof resolveLabels>[0], name: string) =>
+      tx.$executeRaw`INSERT INTO labels (org_id, name) VALUES (${org.id}::uuid, ${name})`;
+    try {
+      const { result, holderEnd } = await withLockCycle({
+        hold: (tx) => insert(tx, p),
+        then: (tx) => insert(tx, Q),
+        finish: "commit",
+        // Given Q first: with the order, it still inserts p first, waits on the holder, and holds nothing.
+        start: () => prisma.$transaction((tx) => resolveLabels(tx, org.id, [Q, p]), { timeout: 10_000, maxWait: 10_000 }),
+      });
+      expect(holderEnd).toBe("committed");
+      if (result.status === "rejected") throw result.reason;
+      expect(result.value.map((l) => l.name).sort()).toEqual([Q, p].sort());
+      for (const name of [Q, p]) expect(await prisma.label.count({ where: { orgId: org.id, name } })).toBe(1);
+    } finally {
+      await trackNames(org.id, [Q, p]);
+    }
+  }, 20_000);
+
+  it("names equal to Postgres but not to JavaScript: one label, the first spelling given", async () => {
+    const org = await prisma.organization.findFirstOrThrow({ where: { slug: "test-org" } });
+    const rand = Math.random().toString(36).slice(2, 8);
+    // JavaScript folds the final sigma differently, so it keeps both; lower() makes them one.
+    const names = [`ΟΔΟΣ-${rand}`, `οδοσ-${rand}`];
+    try {
+      expect(normalizeLabelNames(names)).toHaveLength(2);
+      const labels = await resolveLabels(prisma, org.id, names);
+      expect(labels.map((l) => l.name)).toEqual([names[0]]);
+      expect(await prisma.label.count({ where: { orgId: org.id, name: { in: names } } })).toBe(1);
+    } finally {
+      await trackNames(org.id, names);
+    }
   });
 });

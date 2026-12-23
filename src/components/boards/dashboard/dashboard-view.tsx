@@ -57,6 +57,7 @@ import { assigneeLabel, workloadBuckets } from "./workload";
 import { WidgetGrid } from "./widget-grid";
 import { FitWidth } from "./fit-width";
 import { TeamPanels } from "./team-panels";
+import { localDayKey } from "./widgets/widget-parts";
 import { sharedMax, splitByTeam, teamPanels } from "./team-split";
 import { isProgramIncrement } from "@/lib/intervals/pi-lifecycle";
 import {
@@ -476,16 +477,32 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const barFilters = teamStep.barFilters;
   // Every filter except the team step (1c builds its Combined/By team views on
   // this list).
+  //
+  // Keyed on the pieces it reads, not on `boardQuery` (a new object each
+  // render), plus a clock key, so the lists and memos below (By team's split
+  // among them) are rebuilt only when something they show changed
+  // (USMCPO-87). Every clock reader below reads the reader's local day, so the
+  // key is the local day. A time-based due filter compares instants (a due
+  // date can carry a time of day), so while one is on the key is the instant.
+  const { enabled: cqlOn, keep } = boardQuery;
+  const clockNow = new Date();
+  const timedDue =
+    !cqlOn && (barFilters.due === "overdue" || barFilters.due === "week" || barFilters.due === "month");
+  const clockKey = timedDue ? String(clockNow.getTime()) : localDayKey(clockNow);
   const preTeamItems = useMemo(() => {
     // One instant for the whole pass, so a due-date filter cannot classify two
-    // items differently because the clock ticked between them.
+    // items differently because the clock ticked between them. Rebuilt when
+    // the items, filters or local day change (`clockKey`); whenever the clock
+    // moves while a time-based due filter is on.
     const now = new Date();
     return items.filter((i) =>
-      boardQuery.enabled
-        ? boardQuery.keep(i)
-        : matchesFilters(i, barFilters, [], teamsByUserId, now, { intervalChildren }),
+      cqlOn ? keep(i) : matchesFilters(i, barFilters, [], teamsByUserId, now, { intervalChildren }),
     );
-  }, [items, barFilters, boardQuery, intervalChildren, teamsByUserId]);
+    // `clockKey` is a cache key only: a new local day, or a moved clock under a
+    // time-based due filter. (This disable also hides future missing deps here:
+    // check this list by hand when the body changes.)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, barFilters, cqlOn, keep, intervalChildren, teamsByUserId, clockKey]);
   // Every filter, the team step included: the other tabs read this.
   const filteredItems = useMemo(
     () => (eff.active ? preTeamItems.filter((i) => passesTeamStep(eff, i, teamsByUserId)) : preTeamItems),
@@ -513,13 +530,13 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
     if (scopeWhere.state === "refused") return { kind: "filter" };
     if (scopeWhere.state !== "ready") return null;
     if (scopeWhere.where) return intervalPick(scopeWhere.where, intervals, preTeamItems);
-    if (boardQuery.enabled) return { kind: "none" };
+    if (cqlOn) return { kind: "none" };
     // The filter bar: one loaded interval that is not a PI. A PI means the PI
     // and its sprints, and an unknown id can't be narrowed on.
     if (!barIntervalId) return { kind: "none" };
     const iv = intervals.find((i) => i.id === barIntervalId);
     return iv && !isProgramIncrement(iv.intervalKind) ? { kind: "pick", id: iv.id } : { kind: "filter" };
-  }, [onCurrent, noAccess, scopeWhere, intervals, preTeamItems, boardQuery.enabled, barIntervalId]);
+  }, [onCurrent, noAccess, scopeWhere, intervals, preTeamItems, cqlOn, barIntervalId]);
   const scope = useMemo(
     () => (!onCurrent ? NO_SCOPE : tabScope({ pick: pick ?? { kind: "none" }, intervals, noAccess })),
     [onCurrent, pick, intervals, noAccess],
@@ -685,7 +702,9 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
   const canSplit = eff.active && !boardLocked && teamsReady && teams.length > 0;
   const splitWanted = canSplit && teamView === "byTeam" && healthView === "current";
   // The list before the team step (the split ignores the header's team),
-  // narrowed to the tab's scope like Combined.
+  // narrowed to the tab's scope like Combined. Built when the items, filters,
+  // scope, teams or local day change (whenever the clock moves while a
+  // time-based due filter is on): see `preTeamItems`.
   const split = useMemo(
     () => (splitWanted ? splitByTeam(inSprint(preTeamItems, scope.sprint?.id ?? null), teams, teamsByUserId) : null),
     [splitWanted, preTeamItems, scope, teams, teamsByUserId],

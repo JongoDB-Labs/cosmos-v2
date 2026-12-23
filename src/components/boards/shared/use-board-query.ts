@@ -17,7 +17,7 @@
  * the server's ids (`POST work-items/query` with `idsOnly`): the board asks
  * about those rows only (`among`), and asks again when one of them changes.
  */
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FetchError, jsonFetch } from "@/lib/query/json-fetcher";
 import { orgQueryKey, useOrgQueryKey, useOrgSlug } from "@/lib/query/keys";
@@ -275,17 +275,22 @@ export function useBoardQuery(opts: {
     for (const [id, v] of verdicts) if (v === true || (v === UNDECIDED && idSet?.has(id))) out.add(id);
     return out;
   }, [baseline.problem, scopePending, effective, verdicts, idSet]);
-  const keep = (row: { id: string }): boolean => {
-    if (kept === "all") return true;
-    if (kept === "none") return false;
-    if (kept.has(row.id)) return true;
-    // A row loaded after the predicate (a new card): judge it on arrival.
-    if (where && !verdicts?.has(row.id)) {
-      const now = matches(where, row as Record<string, unknown>);
-      return now === true || (now === UNDECIDED && !!idSet?.has(row.id));
-    }
-    return false;
-  };
+  // Stable while its inputs are, so a view can key a memo on `keep` rather
+  // than on this hook's whole (new each render) return value (USMCPO-87).
+  const keep = useCallback(
+    (row: { id: string }): boolean => {
+      if (kept === "all") return true;
+      if (kept === "none") return false;
+      if (kept.has(row.id)) return true;
+      // A row loaded after the predicate (a new card): judge it on arrival.
+      if (where && !verdicts?.has(row.id)) {
+        const now = matches(where, row as Record<string, unknown>);
+        return now === true || (now === UNDECIDED && !!idSet?.has(row.id));
+      }
+      return false;
+    },
+    [kept, where, verdicts, idSet],
+  );
 
   const scopeWhere = useMemo((): ScopeWhere => {
     if (cqlSchema.isLoading) return { state: "pending" };

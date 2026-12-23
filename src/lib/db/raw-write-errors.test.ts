@@ -6,7 +6,7 @@
 // adapter gave for real raw statements (captured against Postgres 16).
 import { describe, it, expect } from "vitest";
 import { Prisma } from "@prisma/client";
-import { asOrmWriteError } from "./raw-write-errors";
+import { asOrmWriteError, isWriteConflict } from "./raw-write-errors";
 import { handleApiError } from "@/lib/api-helpers";
 
 const raw = (cause: Record<string, unknown>) =>
@@ -95,5 +95,33 @@ describe("asOrmWriteError", () => {
     expect(await caught(asOrmWriteError("WorkItem", Promise.reject(plain)))).toBe(plain);
     const noMeta = new Prisma.PrismaClientKnownRequestError("x", { code: "P2010", clientVersion: Prisma.prismaVersion.client });
     expect(await caught(asOrmWriteError("WorkItem", Promise.reject(noMeta)))).toBe(noMeta);
+  });
+});
+
+describe("isWriteConflict: a deadlock or serialization failure, from the ORM or a raw statement", () => {
+  const known = (code: string, meta?: Record<string, unknown>) =>
+    new Prisma.PrismaClientKnownRequestError("x", { code, clientVersion: Prisma.prismaVersion.client, meta });
+
+  it("true: P2034, and a raw P2010 deadlock or serialization failure (Prisma 7's real meta)", () => {
+    expect(isWriteConflict(known("P2034"))).toBe(true);
+    expect(isWriteConflict(raw(DEADLOCK))).toBe(true);
+    expect(isWriteConflict(raw({ ...DEADLOCK, originalCode: "40001" }))).toBe(true);
+  });
+
+  it("false: any other raw failure, P2010 with no meta or the old fake meta.code, other codes, non-Prisma values", () => {
+    expect(isWriteConflict(raw(FK_STATUS))).toBe(false);
+    expect(isWriteConflict(raw(UNIQUE))).toBe(false);
+    expect(isWriteConflict(known("P2010"))).toBe(false);
+    expect(isWriteConflict(known("P2010", { code: "40P01" }))).toBe(false);
+    expect(isWriteConflict(known("P2025"))).toBe(false);
+    expect(isWriteConflict(new Error("P2034"))).toBe(false);
+    expect(isWriteConflict({ code: "P2034" })).toBe(false);
+    expect(isWriteConflict(null)).toBe(false);
+  });
+
+  it("handleApiError answers an unwrapped raw deadlock with 409 conflict", async () => {
+    const res = handleApiError(raw(DEADLOCK));
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("conflict");
   });
 });
