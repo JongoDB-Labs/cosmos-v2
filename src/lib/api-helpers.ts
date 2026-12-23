@@ -6,6 +6,7 @@ import { serverReportError } from "./telemetry/server";
 import { problem, problemBody, ProblemError, PROBLEM_CONTENT_TYPE, INVALID_JSON_BODY } from "./openapi/problem";
 import { isNoModelCredentialError } from "./ai/egress/types";
 import { clientIpForRecords } from "./auth/client-ip";
+import { isWriteConflict } from "./db/raw-write-errors";
 import { TransitionError, WorkflowEditError } from "@/lib/workflow/contract";
 
 export function success<T>(data: T, status = 200) {
@@ -96,13 +97,11 @@ export function handleApiError(error: unknown, request?: Request) {
     // instead of a 500 (or, before, a stale env key's raw Anthropic 401).
     return problem(409, "model_not_connected", error.message, opts);
   }
-  if (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    (error.code === "P2034" || (error.code === "P2010" && ["40P01", "40001"].includes(String((error.meta as { code?: unknown } | undefined)?.code))))
-  ) {
+  if (isWriteConflict(error)) {
     // Postgres gave this transaction up for another's sake (a deadlock, or a
-    // serialization failure) and rolled it back: nothing was written, and the
-    // same request will go through when sent again.
+    // serialization failure; from the ORM or a raw statement) and rolled it
+    // back: nothing was written, and the same request will go through when
+    // sent again.
     return problem(409, "conflict", "Conflicting concurrent request — please retry", opts);
   }
   if (

@@ -19,6 +19,7 @@ import { createWorkItemRows, type NewWorkItemRow } from "@/lib/work-items/write.
 import { batchCorrelationId } from "@/lib/automation/batch-marker";
 import { allocateTicketNumbers } from "@/lib/work-items/allocate";
 import { depthOrder } from "./validate";
+import { withLockCycle, type HolderEnd } from "@/lib/testing/lock-cycle";
 
 vi.mock("@/lib/rag/embed", () => ({ storeEmbedding: async () => undefined }));
 
@@ -835,6 +836,150 @@ describe("commit: a deadlock is retried once", () => {
     expect(calls).toBe(1);
     expect(await itemsIn(projectId)).toBe(0);
   });
+
+  // The error Prisma 7 with the pg adapter gives for a raw statement that
+  // deadlocks, unwrapped (captured against Postgres 16): no meta.code.
+  const rawDeadlock = () =>
+    new Prisma.PrismaClientKnownRequestError("Raw query failed.", {
+      code: "P2010",
+      clientVersion: Prisma.prismaVersion.client,
+      meta: {
+        driverAdapterError: {
+          name: "DriverAdapterError",
+          cause: { originalCode: "40P01", originalMessage: "deadlock detected", kind: "TransactionWriteConflict" },
+        },
+      },
+    });
+
+  it("a raw (unwrapped) deadlock on the first attempt is retried: the second commits one set", async () => {
+    const { projectId, sprintId } = await freshProject("retry-raw");
+    const d = await draft(projectId, tree(sprintId));
+    let calls = 0;
+    const out = await commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }, {
+      onTicketLock: () => {
+        if (++calls === 1) throw rawDeadlock();
+      },
+    });
+    expect(calls).toBe(2);
+    expect(out.alreadyCommitted).toBe(false);
+    await oneSetOf(projectId, d.key.batchId, out);
+  });
+
+  it("a raw deadlock on both attempts: that P2010 after exactly two, and the route answers 409", async () => {
+    const { projectId, sprintId } = await freshProject("retry-raw-twice");
+    const d = await draft(projectId, tree(sprintId));
+    let calls = 0;
+    const always = { onTicketLock: () => { calls++; throw rawDeadlock(); } };
+    const e = await refusal(commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }, always));
+    expect((e as unknown as Prisma.PrismaClientKnownRequestError).code).toBe("P2010");
+    expect(calls).toBe(2);
+
+    calls = 0;
+    h.ctx = ctx;
+    h.observer = always;
+    try {
+      const res = await commitRoute(commitRequest({ revision: d.revision, reviewHash: d.reviewHash }), { params: Promise.resolve(d.key) });
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("conflict");
+    } finally {
+      h.observer = undefined;
+    }
+    expect(calls).toBe(2);
+    expect(await itemsIn(projectId)).toBe(0);
+  });
+
+  /**
+   * A real deadlock on the batch's label insert. Two new tags, `dl-a-*` and
+   * `dl-b-*` (fresh each call: this file's org keeps what a test commits). The
+   * holder inserts dl-b; the batch inserts dl-a, then waits on dl-b; the
+   * holder then inserts dl-a, which waits on the batch: Postgres aborts the
+   * batch (see lock-cycle.ts).
+   */
+  function labelDeadlock<T>(names: [string, string], finish: "commit" | "rollback", start: (holderEnd: Promise<HolderEnd>) => Promise<T>) {
+    const insert = (tx: Prisma.TransactionClient, name: string) =>
+      tx.$executeRaw`INSERT INTO labels (org_id, name) VALUES (${w.orgId}::uuid, ${name})`;
+    return withLockCycle({ hold: (tx) => insert(tx, names[1]), then: (tx) => insert(tx, names[0]), finish, start });
+  }
+
+  const newTagNames = (): [string, string] => {
+    const rand = Math.random().toString(36).slice(2, 8);
+    return [`dl-a-${rand}`, `dl-b-${rand}`];
+  };
+
+  /** tree() with only the tags changed: e gets both new tags, s the second, f none. */
+  const taggedTree = (sprintId: string, [a, b]: [string, string]) =>
+    tree(sprintId).map((r) => (r.tempId === "e" ? { ...r, tags: [a, b] } : r.tempId === "s" ? { ...r, tags: [b] } : r));
+
+  it("a real label deadlock, the other side rolls back: retried once, one set committed", async () => {
+    const { projectId, sprintId } = await freshProject("retry-real");
+    let ticketLocks = 0;
+    let refs = 0;
+    const names = newTagNames();
+    const d = await draft(projectId, taggedTree(sprintId, names));
+    const { result, holderEnd } = await labelDeadlock(names, "rollback", (holderEnd) =>
+      commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }, {
+        onTicketLock: () => void ticketLocks++,
+        beforeRefs: async () => {
+          if (++refs === 2) await holderEnd;
+        },
+      }),
+    );
+    expect(holderEnd).toBe("rolledBack");
+    if (result.status === "rejected") throw result.reason;
+    const out = result.value;
+    expect(out.alreadyCommitted).toBe(false);
+    expect(ticketLocks).toBe(2);
+    await oneSetOf(projectId, d.key.batchId, out);
+    for (const name of names) expect(await prisma.label.count({ where: { orgId: w.orgId, name } })).toBe(1);
+    const e = await prisma.workItem.findUniqueOrThrow({ where: { id: out.result.e.id }, include: { labels: { include: { label: true } } } });
+    const s = await prisma.workItem.findUniqueOrThrow({ where: { id: out.result.s.id }, include: { labels: { include: { label: true } } } });
+    expect(e.labels.map((l) => l.label.name).sort()).toEqual(names);
+    expect([...e.tags].sort()).toEqual(names);
+    expect(s.labels.map((l) => l.label.name)).toEqual([names[1]]);
+    expect(s.tags).toEqual([names[1]]);
+  }, 20_000);
+
+  it("a real label deadlock, the other side commits the tags: the route answers 409 'review again', nothing written", async () => {
+    const { projectId, sprintId } = await freshProject("retry-real-route");
+    let ticketLocks = 0;
+    let refs = 0;
+    const names = newTagNames();
+    const before = new Date();
+    const d = await draft(projectId, taggedTree(sprintId, names));
+    const { result, holderEnd } = await labelDeadlock(names, "commit", async (holderEnd) => {
+      h.ctx = ctx;
+      h.observer = {
+        onTicketLock: () => void ticketLocks++,
+        beforeRefs: async () => {
+          if (++refs === 2) await holderEnd;
+        },
+      };
+      try {
+        const res = await commitRoute(commitRequest({ revision: d.revision, reviewHash: d.reviewHash }), { params: Promise.resolve(d.key) });
+        return { status: res.status, body: await res.json() };
+      } finally {
+        h.observer = undefined;
+      }
+    });
+    expect(holderEnd).toBe("committed");
+    if (result.status === "rejected") throw result.reason;
+    expect(result.value.status).toBe(409);
+    expect(result.value.body).toMatchObject({ code: "conflict", detail: "Something changed. Review again." });
+    expect(refs).toBe(2);
+    expect(ticketLocks).toBe(1);
+    expect(await itemsIn(projectId)).toBe(0);
+    const batch = await prisma.workItemBatch.findUniqueOrThrow({ where: { id: d.key.batchId } });
+    expect(batch.status).toBe("DRAFT");
+    expect(batch.result).toBeNull();
+    expect(
+      await prisma.auditLog.count({
+        where: {
+          createdAt: { gte: before },
+          OR: [{ metadata: { path: ["batchId"], equals: d.key.batchId } }, { entity: "work_item_batch", entityId: d.key.batchId }],
+        },
+      }),
+    ).toBe(0);
+  }, 20_000);
 });
 
 describe("commit route only", () => {

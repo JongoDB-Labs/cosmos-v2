@@ -22,6 +22,18 @@ function kindOf(meta: unknown): string | undefined {
 }
 
 /**
+ * Postgres gave this transaction up for another's sake (a deadlock, 40P01, or
+ * a serialization failure, 40001) and rolled it back: the same work can be
+ * run again. From the ORM (or asOrmWriteError) that is P2034; from a raw
+ * statement not wrapped in asOrmWriteError (a lock read, an advisory lock) it
+ * is P2010 with the adapter's kind. Prisma 7 never sets `meta.code` here.
+ */
+export function isWriteConflict(e: unknown): boolean {
+  if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
+  return e.code === "P2034" || (e.code === "P2010" && kindOf(e.meta) === "TransactionWriteConflict");
+}
+
+/**
  * Run a raw write; a foreign-key, unique or deadlock/write-conflict failure is
  * rethrown as the P2003 / P2002 / P2034 the ORM would have raised, with the
  * model's name and the original meta (handleApiError reads the database's
