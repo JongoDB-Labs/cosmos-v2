@@ -5,17 +5,19 @@
 // what is tested here is that the disclosure reaches the screen — because a
 // median cycle time over 3 of 96 finished items renders identically to one over
 // all 96, and the coverage line is the only thing distinguishing them.
-import { describe, it, expect, vi, afterAll } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi, afterAll, afterEach } from "vitest";
+import { act, render, screen } from "@testing-library/react";
 import {
   CarryoverPanel,
   CycleTimePanel,
+  ImpedimentsPanel,
   PiObjectivesPanel,
   ScopeChangePanel,
   ThroughputPanel,
   WorkTypeMixPanel,
 } from "./delivery-panels";
 import type { DeliveryItemLike } from "@/lib/dashboard/delivery-metrics";
+import type { WorkItemLinkLike } from "@/lib/dashboard/impediments";
 import type { Interval } from "@/types/models";
 
 // The snapshots below hold no dates, but pin the zone anyway so nothing in
@@ -295,4 +297,58 @@ describe("scope tag on the team-blind panels", () => {
       }
     });
   }
+});
+
+// USMCPO-87: a block's age is whole days counted from the time of day it was
+// recorded, so on a page left open it must move on its own, not at the next
+// re-render.
+describe("Blocked Work ages while the page sits open", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const block = (victim: string, createdAt: string): WorkItemLinkLike => ({
+    id: `l-${victim}`,
+    type: "BLOCKS",
+    sourceItemId: "blocker",
+    targetItemId: victim,
+    sourceTicketNumber: 1,
+    sourceTitle: "Blocker",
+    targetTicketNumber: victim === "vA" ? 2 : 3,
+    targetTitle: `Victim ${victim}`,
+    createdAt,
+  });
+  const links = [block("vA", "2026-03-10T09:00:00.000Z"), block("vB", "2026-03-10T09:01:00.000Z")];
+  const items = [item({ id: "blocker" }), item({ id: "vA" }), item({ id: "vB" })];
+  const age = (victim: string) => screen.getByTestId(`blocked-${victim}`).textContent;
+  const advance = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+
+  it("re-reads the clock once a minute with no re-render from outside, and stops on unmount", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2026-03-12T08:59:30.000Z"));
+    const { unmount } = render(<ImpedimentsPanel items={items} links={links} />);
+    expect([age("vA"), age("vB")]).toEqual([expect.stringContaining("1 day"), expect.stringContaining("1 day")]);
+    // Not before the minute is up (A is two days old from 09:00:00).
+    advance(59_999);
+    expect(age("vA")).toContain("1 day");
+    advance(1);
+    expect(age("vA")).toContain("2 days");
+    expect(age("vB")).toContain("1 day");
+    advance(60_000);
+    expect([age("vA"), age("vB")]).toEqual([expect.stringContaining("2 days"), expect.stringContaining("2 days")]);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("with `now` given: no timer and a fixed age", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2026-03-12T08:59:30.000Z"));
+    render(<ImpedimentsPanel items={items} links={links} now={new Date("2026-03-12T08:59:30.000Z")} />);
+    expect(vi.getTimerCount()).toBe(0);
+    advance(120_000);
+    expect(age("vA")).toContain("1 day");
+  });
 });
