@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LayoutDashboard, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -51,6 +51,7 @@ export function useBoardActions({
   projectId,
   base,
   onDeletedCurrent,
+  finalFocus,
 }: {
   orgId: string;
   projectId: string;
@@ -58,6 +59,9 @@ export function useBoardActions({
   base: string;
   /** Called when the deleted board is the page being viewed. */
   onDeletedCurrent: (board: ActionBoard) => void;
+  /** Where focus goes when Rename or Delete closes (base-ui's `finalFocus`).
+   *  Left out, base-ui's default applies, as for the old strip. */
+  finalFocus?: ComponentProps<typeof DialogContent>["finalFocus"];
 }): { itemsFor: (board: ActionBoard, gates: BoardActionGates) => BoardActionItems; dialogs: ReactNode } {
   const pathname = usePathname();
   const router = useRouter();
@@ -176,7 +180,7 @@ export function useBoardActions({
           if (!o) setBoardToDelete(null);
         }}
       >
-        <DialogContent>
+        <DialogContent finalFocus={finalFocus}>
           <DialogHeader>
             <DialogTitle>Delete board?</DialogTitle>
             <DialogDescription>
@@ -203,7 +207,7 @@ export function useBoardActions({
           if (!o) setBoardToRename(null);
         }}
       >
-        <DialogContent>
+        <DialogContent finalFocus={finalFocus}>
           <DialogHeader>
             <DialogTitle>Rename board</DialogTitle>
             <DialogDescription>Give this board a new name.</DialogDescription>

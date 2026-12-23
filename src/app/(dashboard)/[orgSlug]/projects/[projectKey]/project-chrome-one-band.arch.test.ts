@@ -35,9 +35,11 @@ const layout = code(readFileSync(LAYOUT, "utf8"));
 const tabs = code(readFileSync(TABS, "utf8"));
 const teamTabs = code(readFileSync(TEAM_TABS, "utf8"));
 
-/** className strings in a file, as whole-token lists. */
+/** className strings in a file, as whole-token lists: string literals, and the
+ *  first string of a `className={cn("…", …)}` call (the Team layout header adds
+ *  its classes that way, USMCPO-98). */
 function classLists(src: string): string[][] {
-  return [...src.matchAll(/className="([^"]+)"/g)].map((m) => m[1].split(/\s+/));
+  return [...src.matchAll(/className=(?:"([^"]+)"|\{cn\(\s*"([^"]+)")/g)].map((m) => (m[1] ?? m[2]).split(/\s+/));
 }
 
 describe("project chrome is one band", () => {
@@ -75,8 +77,10 @@ describe("project chrome is one band", () => {
     for (const c of roots) {
       expect(c).not.toContain("border-b");
       expect(c).not.toContain("px-4");
-      expect(c).toContain("min-w-0");
-      expect(c).toContain("flex-1");
+      // USMCPO-98: at least 240px beside the name (scrolling inside), or its
+      // own line when there is less room. Never squeezed to nothing.
+      expect(c).toContain("min-w-[min(100%,240px)]");
+      expect(c).toContain("flex-[1_1_240px]");
     }
   });
 
@@ -91,7 +95,7 @@ describe("project chrome is one band", () => {
   it("keeps the project name a heading", () => {
     // journey-create-project.spec.ts asserts a heading named after the project,
     // and the board page renders no title of its own -- this is the only one.
-    expect(layout).toMatch(/<h1[^>]*>\{project\.name\}<\/h1>/);
+    expect(layout).toMatch(/<h1[^>]*>\s*\{project\.name\}\s*<\/h1>/);
   });
 
   it("keeps the project actions reachable by their accessible names", () => {

@@ -256,7 +256,10 @@ test("Bob: 7 tabs, C's boards nowhere, and a direct URL to C's board is not foun
   const header = nav(bob);
   await expect(header).toBeVisible({ timeout: 30_000 });
   const TABS = ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Roadmap & Goals", "More", "Members"];
-  const labels = (await header.locator("a, button").allTextContents()).map((l) => l.trim()).filter((l) => TABS.includes(l));
+  // Members shows only its icon (USMCPO-98): its name is its aria-label.
+  const labels = (
+    await header.locator("a, button").evaluateAll((els) => els.map((e) => (e.getAttribute("aria-label") ?? e.textContent ?? "").trim()))
+  ).filter((l) => TABS.includes(l));
   expect(labels).toEqual([
     "Backlog",
     "Sprint",
@@ -303,7 +306,8 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   await expect(sprintTab).toHaveAttribute("href", `${BASE}/boards/${slugs.sprintShared}`);
   await sprintTab.click();
   await onBoard(bob, slugs.sprintShared);
-  await expect(bob.getByText(/No board for|No shared board/)).toHaveCount(0);
+  // The lock and the notes are one button whose name is the text (USMCPO-98).
+  await expect(bob.getByRole("button", { name: /No board for|No shared board/ })).toHaveCount(0);
 
   // A from the Sprint page: the page moves to A's board.
   await pickTeam(bob, "Alpha");
@@ -317,14 +321,14 @@ test("Bob: the picker chooses which boards the slots open", async () => {
   );
   await pickTeam(bob, "Bravo");
   await onBoard(bob, slugs.sprintB);
-  await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible();
+  await expect(bob.getByRole("button", { name: "This board belongs to Bravo" })).toBeVisible();
   // The board still puts its auto-picked sprint in the address bar.
   await bob.waitForURL((u) => u.pathname === `${BASE}/boards/${slugs.sprintB}` && u.searchParams.has("interval"), { timeout: 30_000 });
 
   // Backlog with B: only A's board exists, so it shows with the fallback note.
   await nav(bob).getByRole("link", { name: "Backlog", exact: true }).click();
   await bob.waitForURL(`**${BASE}/boards/${slugs.backlogA}`, { timeout: 30_000 });
-  await expect(bob.getByText("No board for Bravo; showing Alpha's board")).toBeVisible({ timeout: 30_000 });
+  await expect(bob.getByRole("button", { name: /No board for Bravo; showing Alpha's board/ })).toBeVisible({ timeout: 30_000 });
 
   // The choice is saved: a reload keeps B.
   expect((await bravoSaved).ok()).toBe(true);
@@ -432,7 +436,7 @@ test("Alice: Create on the empty Dashboard slot lands on the new board and the t
   await dashTab.click();
   await alice.waitForURL(`**${BASE}/slot/dashboard`, { timeout: 30_000 });
   await expect(alice.getByText("No board you can see for this tab.")).toBeVisible({ timeout: 30_000 });
-  await alice.getByRole("button", { name: "Create Dashboard board" }).click();
+  await alice.getByRole("button", { name: "Set up Dashboard" }).click();
   await alice.waitForURL(new RegExp(`${BASE}/boards/[^/]+$`), { timeout: 30_000 });
   const boardPath = new URL(alice.url()).pathname;
   await expect(dashTab).toHaveAttribute("href", boardPath, { timeout: 30_000 });
@@ -506,7 +510,7 @@ async function teamViewsJourney(cql: boolean) {
 
   // The Review board belongs to B: it keeps its team, and offers no team select.
   await bob.goto(`${BASE}/boards/${slugs.reviewB}`, { waitUntil: "domcontentloaded" });
-  await expect(bob.getByRole("note", { name: "This board belongs to Bravo" })).toBeVisible({ timeout: 30_000 });
+  await expect(bob.getByRole("button", { name: "This board belongs to Bravo" })).toBeVisible({ timeout: 30_000 });
   await expect(bob.locator("#ceremony-team")).toHaveCount(0);
 }
 
@@ -537,7 +541,9 @@ test("Alice: a long team name keeps the tabs in view", async () => {
   await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
   await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
   await pickTeam(alice, long);
-  await expect(alice.getByText(`No board for ${long}; showing Alpha's board`)).toBeVisible({ timeout: 30_000 });
+  await expect(alice.getByRole("button", { name: `This board belongs to Alpha. No board for ${long}; showing Alpha's board` })).toBeVisible({
+    timeout: 30_000,
+  });
   // The picker is capped, so the tab strip keeps room for its tabs. (At the
   // 1280px test width the strip scrolls even with short names, so Members is
   // not the check: the first tab and the strip's own width are.)
@@ -708,8 +714,8 @@ test("Alice: the team list wraps a long team name inside the list (USMCPO-88)", 
         await alice.setViewportSize(size);
         await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
         await expect(pickerValue(alice)).toHaveText(selected ? LONG_W : "All teams", { timeout: 30_000 });
-        // At phone width the header row is wider than the screen for every
-        // project (separate ticket); the picker is at least partly in view.
+        // At phone width the picker may sit on its own line under the name;
+        // it is at least partly in view either way.
         if (size.width === 390) await expect(teamPicker(alice)).toBeInViewport();
         await openListByKeyboard(alice);
         const option = alice.getByRole("option", { name: LONG_W, exact: true });
@@ -740,6 +746,364 @@ test("Alice: the team list wraps a long team name inside the list (USMCPO-88)", 
   } finally {
     await resetTeam(alice);
   }
+});
+
+// ─── USMCPO-98 Phase A: the header row fits and never moves on a tab click ───
+
+/** Start recording, every animation frame, the left edge of the nav and of each
+ *  header control, and the nav's scrollLeft; keep the largest change. */
+async function startHeaderSampler(page: Page) {
+  await page.evaluate(() => {
+    type Geo = Record<string, number>;
+    const w = window as unknown as { __tl98?: { on: boolean; base: Geo | null; max: number; worst: string } };
+    const read = (): Geo => {
+      const n = document.querySelector('nav[aria-label="Project tabs"]') as HTMLElement;
+      const left = (el: Element | null | undefined) => (el ? Math.round(el.getBoundingClientRect().left) : -1);
+      const buttons = [...n.querySelectorAll("button")];
+      const g: Geo = {
+        navLeft: left(n),
+        navTop: Math.round(n.getBoundingClientRect().top),
+        scroll: Math.round(n.scrollLeft),
+        spot: left(n.querySelector('[data-testid="slot-actions"]')),
+        rg: left(buttons.find((b) => /Roadmap & Goals/.test(b.textContent ?? ""))),
+        more: left(buttons.find((b) => /^More/.test((b.textContent ?? "").trim()))),
+      };
+      n.querySelectorAll(":scope > div > a, :scope > a").forEach((a, i) => (g[`link${i}`] = left(a)));
+      return g;
+    };
+    const s = { on: true, base: null as Geo | null, max: 0, worst: "" };
+    w.__tl98 = s;
+    const tick = () => {
+      if (!s.on) return;
+      const g = read();
+      if (!s.base) s.base = g;
+      for (const k of Object.keys(g)) {
+        const d = Math.abs(g[k] - (s.base[k] ?? g[k]));
+        if (d > s.max) {
+          s.max = d;
+          s.worst = `${k}: ${s.base[k]} -> ${g[k]}`;
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+async function stopHeaderSampler(page: Page) {
+  return page.evaluate(() => {
+    const s = (window as unknown as { __tl98: { on: boolean; max: number; worst: string } }).__tl98;
+    s.on = false;
+    return { max: s.max, worst: s.worst };
+  });
+}
+/** Wait until the nav's scrollLeft and left edge read the same for 10 frames in a row (3s at most). */
+async function headerSettled(page: Page) {
+  const ok = await page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        let last = "";
+        let same = 0;
+        const t0 = performance.now();
+        const tick = () => {
+          const n = document.querySelector('nav[aria-label="Project tabs"]') as HTMLElement;
+          const now = `${n.scrollLeft}|${n.getBoundingClientRect().left}`;
+          same = now === last ? same + 1 : 0;
+          last = now;
+          if (same >= 10) return resolve(true);
+          if (performance.now() - t0 > 3000) return resolve(false);
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  expect(ok, "the header settled").toBe(true);
+}
+/** Click each slot, then Members; nothing in the header may move, not even for a frame. */
+async function clickEveryTabWithoutMoving(page: Page, at: string) {
+  for (const name of ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Members"]) {
+    const link = nav(page).getByRole("link", { name, exact: true });
+    await link.scrollIntoViewIfNeeded();
+    await headerSettled(page);
+    await startHeaderSampler(page);
+    const href = (await link.getAttribute("href"))!;
+    await link.click();
+    await page.waitForURL((u) => u.pathname === href, { timeout: 30_000 });
+    await expect(link).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+    await headerSettled(page);
+    await page.waitForTimeout(500);
+    await headerSettled(page);
+    const { max, worst } = await stopHeaderSampler(page);
+    expect(max, `${at}, ${name}: the header moved (${worst})`).toBeLessThanOrEqual(1);
+  }
+}
+const boxOf = async (l: Locator) => {
+  const b = await l.boundingBox();
+  if (!b) throw new Error(`no box (hidden or missing): ${l}`);
+  return { left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height };
+};
+const overlaps = (a: Rect, b: Rect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+
+/**
+ * The header at one width (USMCPO-98): the actions sit on the first line, the
+ * tab row is at least 240px wide or has its own full line, no two controls
+ * overlap, and the last slot and Members can be scrolled into view. Returns
+ * whether the header is one line.
+ */
+async function headerAt(page: Page, width: number, at: string): Promise<boolean> {
+  await page.setViewportSize({ width, height: 900 });
+  await headerSettled(page);
+  const main = page.getByRole("main");
+  const keyChip = main.getByText(KEY, { exact: true }).first();
+  const key = await boxOf(keyChip);
+  const row = await boxOf(nav(page));
+  const line = await boxOf(nav(page).locator("xpath=.."));
+  const settings = await boxOf(page.getByRole("link", { name: "Project settings" }));
+  expect(settings.top < key.bottom && key.top < settings.bottom, `${at}: the actions are on the first line`).toBe(true);
+  const rowW = row.right - row.left;
+  const lineW = line.right - line.left;
+  expect(rowW >= 239 || Math.abs(rowW - lineW) <= 1, `${at}: tab row ${rowW}px wide (its line ${lineW}px)`).toBe(true);
+  const oneLine = row.top < key.bottom - 1;
+  if (!oneLine) expect(row.top, `${at}: the tabs sit below the identity`).toBeGreaterThanOrEqual(key.bottom - 1);
+  const controls = [
+    keyChip,
+    main.getByRole("heading", { level: 1 }).first(),
+    teamPicker(page),
+    page.getByTestId("team-picker-status"),
+    nav(page),
+    page.getByRole("link", { name: "Import" }),
+    page.getByRole("link", { name: "Project settings" }),
+  ];
+  if (await page.getByRole("link", { name: "Intervals" }).count()) controls.push(page.getByRole("link", { name: "Intervals" }));
+  const boxes = await Promise.all(controls.map(boxOf));
+  for (let a = 0; a < boxes.length; a++)
+    for (let b = a + 1; b < boxes.length; b++)
+      expect(overlaps(boxes[a], boxes[b]), `${at}: ${controls[a]} and ${controls[b]} overlap`).toBe(false);
+  // Nothing is squeezed unusable, and the header stays inside the screen.
+  expect(boxes[1].right - boxes[1].left, `${at}: the project name keeps some width`).toBeGreaterThanOrEqual(60);
+  expect(boxes[2].right - boxes[2].left, `${at}: the team picker stays readable`).toBeGreaterThanOrEqual(95);
+  const vw = page.viewportSize()!.width;
+  for (let a = 0; a < boxes.length; a++) expect(boxes[a].right, `${at}: ${controls[a]} inside the screen`).toBeLessThanOrEqual(vw + 1);
+  for (const name of ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Members"]) {
+    const l = nav(page).getByRole("link", { name, exact: true });
+    await l.scrollIntoViewIfNeeded();
+    await headerSettled(page);
+    expect(inside(await boxOf(l), await boxOf(nav(page))), `${at}: ${name} can be scrolled into view`).toBe(true);
+  }
+  await nav(page).evaluate((n) => n.scrollTo({ left: 0, behavior: "instant" }));
+  return oneLine;
+}
+
+test("Alice: at every width the tabs keep at least 240px or get their own line, the actions stay on line 1, and no tab click moves the header (USMCPO-98)", async () => {
+  test.setTimeout(480_000);
+  const P = `/api/v1/orgs/${ids.org}/projects/${ids.project}`;
+  const widths = [768, 1024, 1280, 1440, 1512, 1920];
+  const open = async () => {
+    await alice.setViewportSize({ width: 1920, height: 900 });
+    await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+    await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
+    await expect(alice.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+  };
+  try {
+    await open();
+    expect(await headerAt(alice, 1920, "1920"), "1920: one line").toBe(true);
+    expect(await headerAt(alice, 768, "768"), "768 with the sidebar open: two lines").toBe(false);
+    for (const w of widths) await headerAt(alice, w, `${w}`);
+    await api(alice, "PUT", P, { enabledFeatures: ["goal", "interval"] });
+    await open();
+    await expect(alice.getByRole("link", { name: "Intervals" })).toBeVisible();
+    for (const w of widths) await headerAt(alice, w, `${w} with Intervals`);
+    // A long team name: the switch to two lines comes sooner; at 1280 it is
+    // still one line and the tab row scrolls.
+    const longId = await ensureLongTeam();
+    await pickAndSave(alice, LONG_W, longId);
+    for (const w of widths) await headerAt(alice, w, `${w} with a long team name`);
+    expect(await headerAt(alice, 1280, "1280 long team"), "1280 with a long team name: one line").toBe(true);
+    const fit = await nav(alice).evaluate((n) => ({ scroll: n.scrollWidth, client: n.clientWidth }));
+    expect(fit.scroll, `1280 with a long team name, the tab row scrolls: ${JSON.stringify(fit)}`).toBeGreaterThan(fit.client);
+    // The assistant drawer docked open takes room from the page: at 1024 with
+    // the sidebar open, the team picker moves under the name, nothing overlaps.
+    await alice.setViewportSize({ width: 1024, height: 900 });
+    await alice.getByRole("button", { name: "Open assistant" }).click();
+    try {
+      await expect(alice.getByRole("button", { name: "Close drawer" })).toBeVisible({ timeout: 15_000 });
+      await headerAt(alice, 1024, "1024 with the assistant open and a long team name");
+    } finally {
+      await alice.getByRole("button", { name: "Close drawer" }).click();
+      await expect(alice.getByRole("button", { name: "Close drawer" })).toHaveCount(0);
+    }
+  } finally {
+    try {
+      await api(alice, "PUT", P, { enabledFeatures: ["goal"] });
+    } finally {
+      await resetTeam(alice);
+    }
+  }
+  await open();
+  for (const width of [768, 1024, 1280, 1440, 1512]) {
+    await alice.setViewportSize({ width, height: 900 });
+    await clickEveryTabWithoutMoving(alice, `Alice ${width}`);
+  }
+});
+
+test("Bob (plain member: Sprint with no actions, Dashboard with his own layout, Planning empty): no tab click moves the header (USMCPO-98)", async () => {
+  test.setTimeout(180_000);
+  await bob.setViewportSize({ width: 1512, height: 900 });
+  await bob.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await expect(nav(bob)).toBeVisible({ timeout: 30_000 });
+  const spot = nav(bob).getByTestId("slot-actions");
+  const spotState = async (name: string) => {
+    const link = nav(bob).getByRole("link", { name, exact: true });
+    const href = (await link.getAttribute("href"))!;
+    await link.click();
+    await bob.waitForURL((u) => u.pathname === href, { timeout: 30_000 });
+    return spot.getByRole("button").count();
+  };
+  expect(await spotState("Sprint"), "Sprint: no actions for Bob").toBe(0);
+  expect(await spotState("Dashboard"), "Dashboard: Edit my layout").toBe(1);
+  expect(await spotState("Planning"), "Planning: empty slot").toBe(0);
+  await clickEveryTabWithoutMoving(bob, "Bob 1512");
+});
+
+test("Alice on a phone (touch): tabs on their own line, nothing overlaps, 36px status button and \"⋯\" spot, the lock opens on tap (USMCPO-98)", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const context = await browser.newContext({ baseURL: origin, hasTouch: true, viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  const r = await page.request.post(`${origin}/api/testenv/sign-in`, { data: { email: "alice@test.local" }, headers: { Origin: origin } });
+  expect(r.ok()).toBe(true);
+  const P = `/api/v1/orgs/${ids.org}/projects/${ids.project}`;
+  try {
+    expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    const check = async (at: string, width = 390) => {
+      await page.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+      await expect(nav(page)).toBeVisible({ timeout: 30_000 });
+      // The full header check (actions on line 1, tab row width, no overlaps,
+      // every tab reachable, inside the screen) at this phone width too.
+      expect(await headerAt(page, width, at), `${at}: the tabs are on their own line`).toBe(false);
+      const controls = [
+        page.getByRole("main").getByText(KEY, { exact: true }).first(),
+        page.getByRole("main").getByRole("heading", { level: 1 }).first(),
+        teamPicker(page),
+        page.getByTestId("team-picker-status"),
+        page.getByRole("link", { name: "Import" }),
+        page.getByRole("link", { name: "Project settings" }),
+      ];
+      if (await page.getByRole("link", { name: "Intervals" }).count()) controls.push(page.getByRole("link", { name: "Intervals" }));
+      const boxes = await Promise.all(controls.map(boxOf));
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++)
+          expect(overlaps(boxes[i], boxes[j]), `${at}: header controls ${i} and ${j} overlap`).toBe(false);
+      const navWidth = (await nav(page).boundingBox())!.width;
+      for (const name of ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard"]) {
+        expect(navWidth, `${at}: the nav holds ${name}`).toBeGreaterThanOrEqual((await nav(page).getByRole("link", { name, exact: true }).boundingBox())!.width);
+      }
+    };
+    await check("390");
+    // The status button itself is 36px; the "⋯" is 32px inside a fixed 36px spot (plan).
+    expect((await page.getByTestId("team-picker-status").getByRole("button").boundingBox())!.width).toBeCloseTo(36, 0);
+    expect((await nav(page).getByTestId("slot-actions").boundingBox())!.width).toBeCloseTo(36, 0);
+    const members = (await nav(page).getByRole("link", { name: "Members" }).boundingBox())!;
+    expect(Math.min(members.width, members.height), `Members touch target ${JSON.stringify(members)}`).toBeGreaterThanOrEqual(36);
+    await page.getByRole("button", { name: /^This board belongs to / }).tap();
+    await expect(page.getByRole("dialog", { name: "Board team" })).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    // Tab brings a fully off-screen control into view. (Chrome leaves a
+    // partly visible one where it is, so each case starts fully hidden.)
+    const inRow = async (l: Locator, what: string) => {
+      const box = await boxOf(l);
+      const row = await boxOf(nav(page));
+      const scrollLeft = await nav(page).evaluate((n) => n.scrollLeft);
+      expect(inside(box, row), `${what} ${JSON.stringify(box)} inside the tab row ${JSON.stringify(row)} (scrollLeft ${scrollLeft})`).toBe(true);
+    };
+    const hidden = async (l: Locator) => {
+      const box = await boxOf(l);
+      const row = await boxOf(nav(page));
+      return box.right <= row.left + 1 || box.left >= row.right - 1;
+    };
+    const tabUntil = async (l: Locator, key: "Tab" | "Shift+Tab") => {
+      for (let i = 0; i < 12; i++) {
+        if (await l.evaluate((e) => e === document.activeElement)) break;
+        await page.keyboard.press(key);
+      }
+      await expect(l).toBeFocused();
+      await headerSettled(page);
+    };
+    // Forward: the row at its start, More is out of view on the right.
+    const more = nav(page).getByRole("button", { name: "More" });
+    await nav(page).evaluate((n) => n.scrollTo({ left: 0, behavior: "instant" }));
+    expect(await hidden(more), "More starts out of view").toBe(true);
+    await nav(page).getByRole("link", { name: "Backlog", exact: true }).focus();
+    await tabUntil(more, "Tab");
+    await inRow(more, "More");
+    // Backward: the row at its end, the Backlog slot is out of view on the left.
+    const backlog = nav(page).getByRole("link", { name: "Backlog", exact: true });
+    await nav(page).evaluate((n) => n.scrollTo({ left: n.scrollWidth, behavior: "instant" }));
+    expect(await hidden(backlog), "Backlog starts out of view").toBe(true);
+    await tabUntil(backlog, "Shift+Tab");
+    await inRow(backlog, "Backlog");
+    await clickEveryTabWithoutMoving(page, "390 touch");
+    // Once more with Intervals on (the seed has it off): still nothing overlaps.
+    try {
+      await api(alice, "PUT", P, { enabledFeatures: ["goal", "interval"] });
+      await page.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("link", { name: "Intervals" })).toBeVisible({ timeout: 30_000 });
+      await check("390 with Intervals");
+      await check("320 with Intervals", 320);
+    } finally {
+      await api(alice, "PUT", P, { enabledFeatures: ["goal"] });
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("Alice: Rename from Arrange More keeps focus in the rename box; Escape returns to More; the slot \"⋯\" gets focus back (USMCPO-98)", async () => {
+  test.setTimeout(120_000);
+  await alice.setViewportSize({ width: 1512, height: 900 });
+  await alice.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
+  const more = nav(alice).getByRole("button", { name: /^More/ });
+  // By keyboard, so focus is on More when Arrange opens: a late focus return
+  // from Arrange would then have a live target to pull focus to.
+  await openMore(alice);
+  await alice.getByRole("menuitem", { name: "Arrange More…" }).press("Enter");
+  const arrange = alice.getByRole("dialog", { name: "Arrange More" });
+  const rowMenu = arrange.getByRole("button", { name: /^Board actions for / }).first();
+  await rowMenu.focus();
+  await alice.keyboard.press("Enter");
+  // Record every focus move from here: the rename dialog traps focus, so a
+  // late return from Arrange would be pulled back and only show up here.
+  await alice.evaluate(() => {
+    const w = window as unknown as { __focusLog: string[] };
+    w.__focusLog = [];
+    document.addEventListener("focusin", (e) => {
+      const t = e.target as HTMLElement;
+      w.__focusLog.push(t.getAttribute("placeholder") === "Board name" ? "input" : `${t.tagName}:${t.getAttribute("aria-label") ?? t.textContent?.trim().slice(0, 20)}`);
+    });
+  });
+  await alice.getByRole("menuitem", { name: "Rename board" }).press("Enter");
+  await expect(arrange).toHaveCount(0);
+  await alice.waitForTimeout(300);
+  const input = alice.getByPlaceholder("Board name");
+  await expect(input).toBeFocused();
+  const log = await alice.evaluate(() => (window as unknown as { __focusLog: string[] }).__focusLog);
+  expect(log.slice(log.indexOf("input")), "once in the rename box, focus never left it").toEqual(["input"]);
+  const before = await input.inputValue();
+  await alice.keyboard.type("x");
+  await expect(input).toHaveValue(`${before}x`);
+  await alice.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+
+  const sprint = nav(alice).getByRole("link", { name: "Sprint", exact: true });
+  const href = (await sprint.getAttribute("href"))!;
+  await sprint.click();
+  await alice.waitForURL((u) => u.pathname === href, { timeout: 30_000 });
+  const dots = nav(alice).getByRole("button", { name: "Board actions for Sprint" });
+  await dots.focus();
+  await alice.keyboard.press("Enter");
+  await alice.getByRole("menuitem", { name: "Rename board" }).press("Enter");
+  await expect(alice.getByPlaceholder("Board name")).toBeFocused();
+  await alice.keyboard.press("Escape");
+  await expect(dots).toBeFocused();
 });
 
 test("switch off: Bob's old strip, hidden tab and landing page are back exactly", async () => {

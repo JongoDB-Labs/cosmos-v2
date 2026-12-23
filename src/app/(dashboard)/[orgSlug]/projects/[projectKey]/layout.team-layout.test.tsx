@@ -48,6 +48,7 @@ vi.mock("@/components/assistant/page-context-registrars", () => ({ ProjectPageCo
 import ProjectLayout from "./layout";
 import { ProjectBoardTabs } from "./board-tabs";
 import { TeamLayoutTabs } from "./team-layout-tabs";
+import Link from "next/link";
 import { TeamPicker } from "@/components/projects/team-picker";
 import { TeamLayoutProvider } from "@/components/projects/team-layout-context";
 
@@ -192,5 +193,69 @@ describe("project layout with Team layout on", () => {
     const tree = await layout();
     expect(all(tree, TeamLayoutTabs)).toHaveLength(1);
     expect(all(tree, TeamPicker)).toEqual([]);
+  });
+});
+
+// USMCPO-98: the header changes are Team layout only. Classic gets today's markup.
+describe("project header markup, classic vs Team layout", () => {
+  const ROW = "flex items-center gap-3 border-b px-4 py-1.5";
+  const IDENTITY = "flex shrink-0 items-center gap-3";
+  const parts = (tree: ReactNode) => {
+    const divs = all(tree, "div");
+    const links = all(tree, Link);
+    const text = (el: ReactElement<Record<string, unknown>>) =>
+      ([] as unknown[]).concat(el.props.children as unknown).filter((c) => typeof c === "string").join("");
+    const linkTo = (suffix: string) => links.find((l) => String(l.props.href).endsWith(suffix))!;
+    return {
+      row: divs.find((d) => String(d.props.className).includes("border-b"))!,
+      identity: divs.find((d) => String(d.props.className).includes("items-center gap-3") && !String(d.props.className).includes("border-b"))!,
+      block: divs.find((d) => String(d.props.className).includes("flex-wrap")),
+      actions: divs.find((d) => String(d.props.className).startsWith("flex shrink-0 items-center gap-1"))!,
+      h1: all(tree, "h1")[0],
+      intervals: linkTo("/intervals"),
+      importLink: linkTo("/import"),
+      text,
+    };
+  };
+  it("classic: today's row, identity group, h1 (no title) and labelled Intervals and Import", async () => {
+    seed({});
+    const current = await prisma.project.findFirst();
+    prisma.project.findFirst.mockResolvedValue({ ...current, enabledFeatures: ["goal", "interval"] });
+    const p = parts(await layout());
+    expect(p.row.props.className).toBe(ROW);
+    expect(p.identity.props.className).toBe(IDENTITY);
+    expect(p.block).toBeUndefined();
+    expect(p.actions.props.className).toBe("flex shrink-0 items-center gap-1");
+    expect(p.h1.props.className).toBe("text-lg font-semibold");
+    expect(p.h1.props.title).toBeUndefined();
+    expect(p.text(p.intervals)).toBe("Intervals");
+    expect(p.intervals.props["aria-label"]).toBeUndefined();
+    expect(p.text(p.importLink)).toBe("Import");
+    expect(p.importLink.props["aria-label"]).toBeUndefined();
+  });
+
+  it("Team layout: identity and tabs share a wrapping block, actions stay one line tall, the name is capped with its full text on hover, Intervals and Import are icon buttons", async () => {
+    seed({ teamLayout: true });
+    const current = await prisma.project.findFirst();
+    prisma.project.findFirst.mockResolvedValue({ ...current, enabledFeatures: ["goal", "interval"] });
+    const p = parts(await layout());
+    const cls = (el: ReactElement<Record<string, unknown>>) => String(el.props.className).split(" ");
+    expect(cls(p.row)).toEqual(expect.arrayContaining(["border-b", "items-start"]));
+    expect(cls(p.row)).not.toContain("flex-wrap");
+    expect(cls(p.block!)).toEqual(expect.arrayContaining(["flex-wrap", "flex-1", "min-w-0"]));
+    // Identity and the tabs are inside the block; the actions are not.
+    expect(all(p.block!, "div")).toContain(p.identity);
+    expect(all(p.block!, TeamLayoutTabs)).toHaveLength(1);
+    expect(all(p.block!, "div")).not.toContain(p.actions);
+    expect(cls(p.identity)).toEqual(expect.arrayContaining(["min-h-9", "min-w-0", "shrink", "flex-wrap"]));
+    expect(cls(p.actions)).toContain("h-9");
+    expect(String(p.h1.props.className).split(" ")).toEqual(expect.arrayContaining(["truncate", "max-w-32"]));
+    expect(p.h1.props.title).toBe("Proj");
+    expect(p.intervals.props["aria-label"]).toBe("Intervals");
+    expect(p.intervals.props.title).toBe("Intervals");
+    expect(p.text(p.intervals)).toBe("");
+    expect(p.importLink.props["aria-label"]).toBe("Import");
+    expect(p.importLink.props.title).toBe("Import");
+    expect(p.text(p.importLink)).toBe("");
   });
 });

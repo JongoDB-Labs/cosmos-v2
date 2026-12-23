@@ -207,6 +207,21 @@ export default async function ProjectLayout({
     );
   }
 
+  // Team layout puts identity and tabs in one wrapping block (USMCPO-98);
+  // classic keeps them as direct children of the row, as before.
+  const wrapTeam = (identity: React.ReactNode, tabs: React.ReactNode) =>
+    teamLayout ? (
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        {identity}
+        {tabs}
+      </div>
+    ) : (
+      <>
+        {identity}
+        {tabs}
+      </>
+    );
+
   return (
     // Same tree position whether the switch is on or off, so turning it on or
     // off never remounts the page.
@@ -229,13 +244,22 @@ export default async function ProjectLayout({
             tabs' own `px-4 border-b` beneath -- measured at 53px and 37px on a
             live board, 90px before the board's own chrome even began. The
             identity sits left, the tabs scroll in the middle, the project
-            actions sit right, and the band is one row (ffe324aa).
+            actions sit right, and the band is one row (ffe324aa). Team layout
+            wraps it when space is short (see below).
 
             The tabs keep their own `overflow-x-auto`; `min-w-0 flex-1` on that
             strip is what confines the scroll to it, so a project with many
             boards cannot push "Intervals" and the settings gear off screen. */}
-        <div className="flex items-center gap-3 border-b px-4 py-1.5">
-          <div className="flex shrink-0 items-center gap-3">
+        {/* Team layout only (USMCPO-98): identity and tabs share a wrapping
+            block. The tabs keep at least 240px beside the name and scroll
+            inside; with less room they wrap to their own line under it. The
+            identity wraps the same way: when the key, name and team picker do
+            not fit on one line, the picker moves under the name. The actions
+            stay top right, one line tall (h-9, the tab height), so they line up
+            with the first line either way. */}
+        <div className={cn("flex items-center gap-3 border-b px-4 py-1.5", teamLayout && "items-start")}>
+          {wrapTeam(
+          <div className={cn("flex shrink-0 items-center gap-3", teamLayout && "min-h-9 min-w-0 shrink flex-wrap gap-y-1")}>
             <span className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded text-muted-foreground">
               {project.key}
             </span>
@@ -250,28 +274,39 @@ export default async function ProjectLayout({
                 Fixing that properly needs PageShell to take a heading level so a
                 project page can be an h2 under this h1; that is a change to a
                 component the whole app uses and wants its own pass. */}
-            <h1 className="text-lg font-semibold">{project.name}</h1>
+            {/* Team layout caps the name so the tabs keep their room; the full
+                name is on hover. */}
+            <h1
+              className={cn("text-lg font-semibold", teamLayout && "max-w-32 truncate")}
+              title={teamLayout ? project.name : undefined}
+            >
+              {project.name}
+            </h1>
             {picker}
-          </div>
+          </div>,
+          strip,
+          )}
 
-          {strip}
-
-          <div className="flex shrink-0 items-center gap-1">
+          <div className={cn("flex shrink-0 items-center gap-1", teamLayout && "h-9")}>
             {intervalEnabled && (
               <Link
                 href={`/${orgSlug}/projects/${projectKey}/intervals`}
-                className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "gap-1.5")}
+                aria-label={teamLayout ? "Intervals" : undefined}
+                title={teamLayout ? "Intervals" : undefined}
+                className={cn(buttonVariants({ variant: "ghost", size: teamLayout ? "icon-sm" : "sm" }), !teamLayout && "gap-1.5")}
               >
                 <CalendarClock className="h-4 w-4" />
-                Intervals
+                {!teamLayout && "Intervals"}
               </Link>
             )}
             <Link
               href={`/${orgSlug}/projects/${projectKey}/import`}
-              className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "gap-1.5")}
+              aria-label={teamLayout ? "Import" : undefined}
+              title={teamLayout ? "Import" : undefined}
+              className={cn(buttonVariants({ variant: "ghost", size: teamLayout ? "icon-sm" : "sm" }), !teamLayout && "gap-1.5")}
             >
               <Upload className="h-4 w-4" />
-              Import
+              {!teamLayout && "Import"}
             </Link>
             <Link
               href={`/${orgSlug}/projects/${projectKey}/settings`}
