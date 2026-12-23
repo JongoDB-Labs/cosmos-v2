@@ -41,9 +41,11 @@ export function normalizeLabelNames(names: readonly string[]): string[] {
  * find-then-create would race two concurrent requests into a duplicate-key
  * error. `ON CONFLICT` makes the insert idempotent instead.
  *
- * New rows go in the database's lower(name) order, the same for every writer:
- * two transactions adding the same new labels then wait on each other instead
- * of each holding one and deadlocking (USMCPO-99). The ORDER BY is on the
+ * Within one call, new rows go in the database's lower(name) order: two
+ * transactions that each add the same new labels in one call then wait on
+ * each other instead of each holding one and deadlocking (USMCPO-99). A
+ * transaction that calls this more than once can still deadlock; that comes
+ * back as P2034 (see below). The ORDER BY is on the
  * database's lower(), which is the unique key (JavaScript lower-cases a few
  * letters differently); `ord` keeps the first spelling given when two names
  * are one to Postgres but two to JavaScript. Through asOrmWriteError, so a
