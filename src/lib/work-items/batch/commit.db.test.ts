@@ -7,6 +7,7 @@
 // same status and findings.
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { NextRequest } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import { loadMemberAuthContext } from "@/lib/rbac/effective-permissions";
 import { ensureFixtureStatuses } from "@/lib/testing/db-fixtures";
@@ -14,7 +15,10 @@ import type { BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
 import { ForbiddenError, type AuthContext } from "@/lib/rbac/check";
 import { makeBatchWorld, type BatchWorld } from "./__tests__/world";
 import { processOutboxBatch } from "@/lib/automation/outbox.server";
-import { createWorkItemRows } from "@/lib/work-items/write.server";
+import { createWorkItemRows, type NewWorkItemRow } from "@/lib/work-items/write.server";
+import { batchCorrelationId } from "@/lib/automation/batch-marker";
+import { allocateTicketNumbers } from "@/lib/work-items/allocate";
+import { depthOrder } from "./validate";
 
 vi.mock("@/lib/rag/embed", () => ({ storeEmbedding: async () => undefined }));
 
@@ -23,6 +27,9 @@ const h = vi.hoisted(() => ({
   // The observer a commit through the route gets: read once, when the service is called.
   observer: undefined as import("./commit.server").CommitObserver | undefined,
   rateLimited: false,
+  // Set by the late-rollback test only: the batch's audit insert runs, then this is thrown.
+  auditThrows: null as Error | null,
+  auditReturned: 0,
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthContext: async () => h.ctx, getCurrentUser: async () => null }));
 // The route cannot pass a test's observer; the service it calls picks it up here.
@@ -37,6 +44,21 @@ vi.mock("./commit.server", async (importOriginal) => {
 vi.mock("./http.server", async (importOriginal) => {
   const m = await importOriginal<typeof import("./http.server")>();
   return { ...m, commitRateLimit: (...a: Parameters<typeof m.commitRateLimit>) => (h.rateLimited ? m.commitRateLimit(...a) : null) };
+});
+
+// The real audit insert, then (only while a test sets the flag) a failure after it.
+vi.mock("@/lib/audit", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@/lib/audit")>();
+  return {
+    ...m,
+    logAuditMany: async (...a: Parameters<typeof m.logAuditMany>) => {
+      await m.logAuditMany(...a);
+      if (h.auditThrows) {
+        h.auditReturned++;
+        throw h.auditThrows;
+      }
+    },
+  };
 });
 
 import { createBatch, getBatch, saveBatch, discardBatch } from "./drafts.server";
@@ -597,9 +619,9 @@ describe("createWorkItemRows", () => {
     const other = await freshProject("many-writer-other");
     const status = await prisma.workflowStatus.findFirstOrThrow({ where: { projectId }, select: { key: true } });
     const row = (n: number, intervalId: string) => ({
-      orgId: w.orgId, projectId, workItemTypeId: w.types.epic, title: `Row ${n}`, columnKey: status.key,
-      ticketNumber: 100 + n, sortOrder: n, intervalId, createdById: w.owner,
-    });
+      orgId: w.orgId, projectId, workItemTypeId: w.types.epic, title: `Row ${n}`, description: "", columnKey: status.key,
+      priority: "MEDIUM", ticketNumber: 100 + n, sortOrder: n, intervalId, createdById: w.owner,
+    }) satisfies NewWorkItemRow;
     const e = await refusal(
       prisma.$transaction((tx) => createWorkItemRows(tx, [row(1, sprintId), row(2, other.sprintId)], { actorId: w.owner, source: "IMPORT" })),
     );
@@ -608,6 +630,210 @@ describe("createWorkItemRows", () => {
     const ok = await prisma.$transaction((tx) => createWorkItemRows(tx, [row(1, sprintId), row(2, sprintId)], { actorId: w.owner, source: "IMPORT" }));
     expect(ok).toHaveLength(2);
     expect(await prisma.domainEvent.count({ where: { subjectId: { in: ok }, type: "work_item.created", source: "IMPORT" } })).toBe(2);
+  });
+});
+
+/**
+ * The tags events of one commit are written in plan order since USMCPO-86;
+ * before, in the order of an unordered read, so they were compared as a set.
+ */
+const TAG_EVENTS_IN_PLAN_ORDER = true;
+
+describe("commit: exact events, assignees and activities", () => {
+  it("every event in order (created in plan order, then the tags events), each assignee and activity row exactly", async () => {
+    const { projectId, sprintId } = await freshProject("exact-rows");
+    const [u0, u1] = w.people;
+    const tagC = `cc-${Math.random().toString(36).slice(2, 8)}`;
+    const tagP = `pp-${Math.random().toString(36).slice(2, 8)}`;
+    // Drafted child first, so plan order (parents first) differs from draft order.
+    const rows: BatchRowDraft[] = [
+      { tempId: "C", workItemTypeId: w.types.feature, title: "Child", parent: { tempId: "P" }, intervalId: sprintId, tags: [tagC, "Shared"], assigneeIds: [u0, u1] },
+      { tempId: "P", workItemTypeId: w.types.epic, title: "Parent", tags: [tagP], assigneeIds: [u0] },
+      { tempId: "S", workItemTypeId: w.types.epic, title: "Sibling" },
+    ];
+    const plan = depthOrder(rows.map((r) => ({ ...r, parent: r.parent ?? null }))).map((r) => r.tempId);
+    expect(plan).toEqual(["P", "S", "C"]);
+    const d = await draft(projectId, rows);
+    const out = await commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash });
+    const id = (t: string) => out.result[t].id;
+    const items = new Map((await prisma.workItem.findMany({ where: { projectId } })).map((i) => [i.id, i]));
+    expect(items.size).toBe(3);
+
+    const events = await prisma.domainEvent.findMany({
+      where: { correlationId: batchCorrelationId(d.key.batchId) },
+      orderBy: { id: "asc" },
+    });
+    const shape = (e: (typeof events)[number]) => ({ type: e.type, subjectId: e.subjectId, orgId: e.orgId, projectId: e.projectId, payload: e.payload });
+    const createdEvent = (t: string) => {
+      const i = items.get(id(t))!;
+      return {
+        type: "work_item.created", subjectId: i.id, orgId: w.orgId, projectId,
+        payload: { ticketNumber: i.ticketNumber, columnKey: i.columnKey, workItemTypeId: i.workItemTypeId, parentId: i.parentId },
+      };
+    };
+    const tagsEvent = (t: string) => ({
+      type: "work_item.updated", subjectId: id(t), orgId: w.orgId, projectId, payload: { changes: { tags: { from: null, to: null } } },
+    });
+    expect(events).toHaveLength(5);
+    expect(events.slice(0, 3).map(shape)).toEqual(plan.map(createdEvent));
+    const tagged = plan.filter((t) => t !== "S").map(tagsEvent);
+    if (TAG_EVENTS_IN_PLAN_ORDER) expect(events.slice(3).map(shape)).toEqual(tagged);
+    else expect(events.slice(3).map(shape)).toEqual(expect.arrayContaining(tagged));
+    for (const e of events) {
+      expect({ actorId: e.actorId, source: e.source, depth: e.depth, causedByRuleId: e.causedByRuleId }).toEqual({
+        actorId: w.owner, source: "IMPORT", depth: 0, causedByRuleId: null,
+      });
+    }
+
+    const assignees = await prisma.workItemAssignee.findMany({ where: { workItemId: { in: [...items.keys()] } } });
+    const tuples = assignees.map((a) => [a.workItemId, a.userId, a.sortOrder]);
+    expect(tuples).toHaveLength(3);
+    expect(tuples).toEqual(expect.arrayContaining([[id("C"), u0, 0], [id("C"), u1, 1], [id("P"), u0, 0]]));
+
+    const activities = await prisma.activity.findMany({ where: { workItemId: { in: [...items.keys()] } } });
+    expect(activities).toHaveLength(3);
+    expect(activities.map((a) => Object.fromEntries(Object.entries(a).filter(([k]) => k !== "id" && k !== "createdAt")))).toEqual(
+      expect.arrayContaining(plan.map((t) => ({
+        orgId: w.orgId, workItemId: id(t), userId: w.owner, action: "created",
+        field: null, oldValue: null, newValue: null, subjectType: null, subjectId: null,
+      }))),
+    );
+    expect(new Set(activities.map((a) => a.workItemId)).size).toBe(3);
+  });
+});
+
+/** A failure Prisma reports for a deadlock or one for a foreign key. */
+const prismaError = (code: "P2034" | "P2003") =>
+  new Prisma.PrismaClientKnownRequestError(`test ${code}`, { code, clientVersion: Prisma.prismaVersion.client });
+
+describe("commit: a failure late in the commit rolls everything back", () => {
+  /** Rows the org holds that a rolled-back batch could leave behind, counted. */
+  const orgCounts = async () => ({
+    activities: await prisma.activity.count({ where: { orgId: w.orgId } }),
+    labelRows: await prisma.workItemLabel.count({ where: { orgId: w.orgId } }),
+    assignees: await prisma.workItemAssignee.count({ where: { userId: { in: w.people } } }),
+  });
+
+  async function nothingSurvived(projectId: string, batchId: string, tags: string[], before: Awaited<ReturnType<typeof orgCounts>>) {
+    expect(await itemsIn(projectId)).toBe(0);
+    expect(await orgCounts()).toEqual(before);
+    expect(await prisma.domainEvent.count({ where: { correlationId: batchCorrelationId(batchId) } })).toBe(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { OR: [{ metadata: { path: ["batchId"], equals: batchId } }, { entity: "work_item_batch", entityId: batchId }] },
+      }),
+    ).toBe(0);
+    expect(await prisma.label.count({ where: { orgId: w.orgId, name: { in: tags } } })).toBe(0);
+    const batch = await prisma.workItemBatch.findUniqueOrThrow({ where: { id: batchId } });
+    expect(batch.status).toBe("DRAFT");
+    expect(batch.result).toBeNull();
+    // The ticket numbers rolled back too: the next create gets 1.
+    expect(await prisma.$transaction((tx) => allocateTicketNumbers(tx, { orgId: w.orgId, projectId }, 1))).toBe(1);
+  }
+
+  const lateRows = (sprintId: string, tags: string[]) =>
+    tree(sprintId, { tags }).map((r, i) => ({ ...r, assigneeIds: i === 2 ? [w.people[0], w.people[1]] : [w.people[0]] }));
+
+  it("the audit hook throws (before the audit insert): the exact error comes out, nothing is left", async () => {
+    const { projectId, sprintId } = await freshProject("late-hook");
+    const tags = [`late-a-${Math.random().toString(36).slice(2, 8)}`];
+    const d = await draft(projectId, lateRows(sprintId, tags));
+    const before = await orgCounts();
+    const sentinel = new Error("sentinel: audit hook");
+    let calls = 0;
+    const e = await refusal(commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }, {
+      onAuditStart: () => {
+        calls++;
+        throw sentinel;
+      },
+    }));
+    expect(e).toBe(sentinel);
+    expect(calls).toBe(1);
+    await nothingSurvived(projectId, d.key.batchId, tags, before);
+  });
+
+  it("the audit insert went through, then a failure: the exact error comes out, nothing is left", async () => {
+    const { projectId, sprintId } = await freshProject("late-audit");
+    const tags = [`late-b-${Math.random().toString(36).slice(2, 8)}`];
+    const d = await draft(projectId, lateRows(sprintId, tags));
+    const before = await orgCounts();
+    const sentinel = new Error("sentinel: after audit");
+    h.auditThrows = sentinel;
+    h.auditReturned = 0;
+    try {
+      const e = await refusal(commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }));
+      expect(e).toBe(sentinel);
+      expect(h.auditReturned).toBe(1);
+    } finally {
+      h.auditThrows = null;
+    }
+    await nothingSurvived(projectId, d.key.batchId, tags, before);
+  });
+});
+
+describe("commit: a deadlock is retried once", () => {
+  async function oneSetOf(projectId: string, batchId: string, out: Outcome) {
+    const ids = Object.values(out.result).map((r) => r.id);
+    expect(ids).toHaveLength(3);
+    expect(await itemsIn(projectId)).toBe(3);
+    expect(await prisma.activity.count({ where: { workItemId: { in: ids } } })).toBe(3);
+    // 3 created, and a tags event for each of the 2 tagged items (tree()).
+    expect(await prisma.domainEvent.count({ where: { correlationId: batchCorrelationId(batchId) } })).toBe(5);
+    expect(
+      await prisma.auditLog.count({
+        where: { OR: [{ metadata: { path: ["batchId"], equals: batchId } }, { entity: "work_item_batch", entityId: batchId }] },
+      }),
+    ).toBe(4);
+  }
+
+  it("a deadlock on the first attempt: the second commits one set", async () => {
+    const { projectId, sprintId } = await freshProject("retry-once");
+    const d = await draft(projectId, tree(sprintId));
+    let calls = 0;
+    const out = await commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }, {
+      onAuditStart: () => {
+        if (++calls === 1) throw prismaError("P2034");
+      },
+    });
+    expect(calls).toBe(2);
+    expect(out.alreadyCommitted).toBe(false);
+    await oneSetOf(projectId, d.key.batchId, out);
+  });
+
+  it("a deadlock on both attempts: P2034 after exactly two, and the route answers 409", async () => {
+    const { projectId, sprintId } = await freshProject("retry-twice");
+    const d = await draft(projectId, tree(sprintId));
+    let calls = 0;
+    const always = { onAuditStart: () => { calls++; throw prismaError("P2034"); } };
+    const e = await refusal(commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }, always));
+    expect((e as unknown as Prisma.PrismaClientKnownRequestError).code).toBe("P2034");
+    expect(calls).toBe(2);
+    expect(await itemsIn(projectId)).toBe(0);
+
+    calls = 0;
+    h.ctx = ctx;
+    h.observer = always;
+    try {
+      const res = await commitRoute(commitRequest({ revision: d.revision, reviewHash: d.reviewHash }), { params: Promise.resolve(d.key) });
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("conflict");
+    } finally {
+      h.observer = undefined;
+    }
+    expect(calls).toBe(2);
+    expect(await itemsIn(projectId)).toBe(0);
+  });
+
+  it("any other error is not retried", async () => {
+    const { projectId, sprintId } = await freshProject("no-retry");
+    const d = await draft(projectId, tree(sprintId));
+    let calls = 0;
+    const e = await refusal(commitBatch(ctx, d.key, { revision: d.revision, reviewHash: d.reviewHash }, {
+      onAuditStart: () => { calls++; throw prismaError("P2003"); },
+    }));
+    expect((e as unknown as Prisma.PrismaClientKnownRequestError).code).toBe("P2003");
+    expect(calls).toBe(1);
+    expect(await itemsIn(projectId)).toBe(0);
   });
 });
 

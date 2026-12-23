@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.3",
+    date: "2026-12-22",
+    title: "Creating many items from a plan holds others up for less time",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Creating many items at once from a plan no longer holds up other people adding tickets to the same project for as long.",
+      },
+    ],
+  },
+  {
     version: "2.591.2",
     date: "2026-12-22",
     title: "Steadier sprint numbers",

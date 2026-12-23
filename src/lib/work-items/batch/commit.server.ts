@@ -18,6 +18,8 @@
  *    resolved once, right after it, in sorted order.
  *  - The audit rows go last, in one insert: the audit chain's lock is
  *    instance-wide and held to the commit, so it is taken as late as possible.
+ *  - The bulk writes under the lock are each one SQL statement, so the lock
+ *    waits on the database, not on building statements in Node (USMCPO-86).
  *
  * Nothing under src/lib/ai may import this module (batch-commit.arch.test.ts):
  * only a person's click commits a batch.
@@ -31,7 +33,7 @@ import { ProblemError } from "@/lib/openapi/problem";
 import { requireAccessForEach } from "@/lib/abac/require-access";
 import { itemCreateRows } from "@/lib/work-items/create-access";
 import { allocateSortOrder, allocateTicketNumbers } from "@/lib/work-items/allocate";
-import { createWorkItemRows } from "@/lib/work-items/write.server";
+import { createWorkItemRows, type NewWorkItemRow } from "@/lib/work-items/write.server";
 import { addLabelsToNewItems, resolveLabels } from "@/lib/work-items/labels";
 import { assertAssigneesInOrg, assigneeSetData } from "@/lib/work-items/apply-change.server";
 import { logAuditMany, type AuditEntry } from "@/lib/audit";
@@ -40,6 +42,7 @@ import { storeEmbedding } from "@/lib/rag/embed";
 import type { BatchFinding, BatchRowDraft } from "@/lib/openapi/schemas/work-item-batch";
 import type { WriteMeta } from "@/lib/work-items/events.server";
 import { loadBatchRefs } from "./refs.server";
+import { insertAssigneeRows, insertCreatedActivities } from "./rows.server";
 import { reviewHash } from "./review-hash.server";
 import { depthOrder, tagFold, validateBatch, type BatchCheck } from "./validate";
 import { batchGate, loadOwnBatch, type BatchKey } from "./access.server";
@@ -212,7 +215,7 @@ async function commitOnce(
       const now = new Date();
       await createWorkItemRows(
         tx,
-        plan.map((r) => {
+        plan.map((r): NewWorkItemRow => {
           const sortOrder = nextSort.get(r.columnKey!)!;
           nextSort.set(r.columnKey!, sortOrder + 1);
           return {
@@ -236,15 +239,14 @@ async function commitOnce(
             startDate: r.startDate ? new Date(`${r.startDate}T00:00:00Z`) : null,
             dueDate: r.dueDate ? new Date(`${r.dueDate}T00:00:00Z`) : null,
             columnEnteredAt: now,
-            // addLabelsToNewItems below is the only writer of this array.
-            tags: [],
+            // No tags here: the writer stores none, and addLabelsToNewItems below sets them.
             createdById: ctx.userId,
           };
         }),
         meta,
       );
       const assignees = plan.flatMap((r) => assigneeSetData(r.assigneeIds).assignees.create.map((a) => ({ ...a, workItemId: created.get(r.tempId)!.id })));
-      if (assignees.length > 0) await tx.workItemAssignee.createMany({ data: assignees });
+      await insertAssigneeRows(tx, assignees);
 
       // 6. Labels for every item in a fixed number of statements (and each
       // tagged item's tags event, as single create records); activity in one insert.
@@ -254,9 +256,7 @@ async function commitOnce(
         plan.map((r) => ({ workItemId: created.get(r.tempId)!.id, names: r.tags })),
         meta,
       );
-      await tx.activity.createMany({
-        data: plan.map((r) => ({ orgId, workItemId: created.get(r.tempId)!.id, userId: ctx.userId, action: "created" })),
-      });
+      await insertCreatedActivities(tx, orgId, ctx.userId, plan.map((r) => created.get(r.tempId)!.id));
 
       // 7. The batch is done; its result answers any retry.
       const result: BatchResult = Object.fromEntries(created);
