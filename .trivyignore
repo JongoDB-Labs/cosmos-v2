@@ -1,9 +1,14 @@
 # .trivyignore — accepted-risk register for the Trivy vulnerability gates.
 #
-# Each entry below is a CRITICAL with NO upstream fix available (as of
-# 2026-06-09). Retained as a POA&M item (NIST 800-171 3.12.2), reviewed when a
+# Each entry below is a CRITICAL with NO fix available to us (as of the date on
+# the entry). Retained as a POA&M item (NIST 800-171 3.12.2), reviewed when a
 # fix ships. CRITICALs that ARE fixable are deliberately NOT listed here — they
 # are remediated by rebuilding on a patched base image, not suppressed.
+# One exception: CVE-2025-68121 is fixed upstream (Go), but not in the official
+# postgres/pgvector base image we use (see its entry).
+#
+# A bare ID here applies to EVERY trivy scan that reads this file: the runtime
+# image and fs scans in security.yml too, not only the image named on the entry.
 #
 # CVE-2026-42496  perl-base / perl-archive-tar — path traversal. Debian status:
 #                 fix_deferred (no fixed version). The app does not extract
@@ -17,8 +22,30 @@
 #                 at runtime by the application; base-image package only.
 # CVE-2026-57433  perl-base / Storable (< 3.41) — signed integer overflow. No fix.
 #                 perl/Storable is not invoked at runtime by the application.
+#
+# Added 2026-12-23 (USMCPO-105), postgres image (compose/postgres/Dockerfile).
+# Noa approved 2026-12-23. Review by 2027-03-31.
+# CVE-2025-7458   libsqlite3-0 — trivy status: affected (no fixed Debian package).
+#                 Base-image package; its only installed user is gpg. Postgres and
+#                 the app do not use SQLite.
+# CVE-2026-6653   libxml2 — remote DoS through crafted XML. trivy status:
+#                 fix_deferred (no fixed Debian package). Used by pgBackRest to read
+#                 MinIO's S3 replies, and linked by postgres for its XML functions.
+#                 MinIO is in-boundary, on the internal compose network only, but
+#                 pgBackRest does not verify its certificate (repo1-storage-verify-
+#                 tls=n). The app calls no XML functions. If hit: failed backups /
+#                 WAL archiving; if archiving keeps failing, Postgres keeps WAL and
+#                 the disk fills, so a database outage is possible.
+# CVE-2025-68121  Go stdlib 1.24.6 in /usr/local/bin/gosu — fixed in Go 1.24.13,
+#                 but the official postgres/pgvector images still ship gosu built
+#                 with 1.24.6; rebuilding gosu ourselves is out of scope. gosu only
+#                 switches from root to postgres (container start, and in
+#                 cosmos-backup.sh to run pgBackRest); it opens no network connections.
 CVE-2026-42496
 CVE-2026-8376
 CVE-2023-45853
 CVE-2026-13221
 CVE-2026-57433
+CVE-2025-7458
+CVE-2026-6653
+CVE-2025-68121
