@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
 import type { AbacRule } from "@/lib/abac/engine";
-import { Permission, RolePermissions, type PermissionKey } from "@/lib/rbac/permissions";
+import { RolePermissions, type PermissionKey } from "@/lib/rbac/permissions";
 import { getVisibleProjectIds } from "@/lib/rbac/project-access";
 import { canReadInProject } from "@/lib/rbac/require-project-read";
 import { scopeMask } from "@/lib/auth/api-key-scopes";

@@ -18,6 +18,10 @@ const NOW = new Date("2026-03-05T12:00:00.000Z");
 const PAST = new Date("2026-02-01T00:00:00.000Z");
 
 let orgId = "", viewer = "", typeId = "", creator = "";
+// USMCPO-93: a second org. `org2` is a normal org the viewer is also in, with
+// the same project keys and team names; its hand-made rows below point at org
+// 1's projects, which the schema allows (separate orgId and projectId keys).
+let org2 = "", org2Proj = "", foreignTeam = "", org2Team = "";
 const users: string[] = [];
 const om: Record<string, string> = {};
 const proj: Record<string, string> = {};
@@ -177,11 +181,61 @@ beforeAll(async () => {
   await on("RB", om.P2, 20);
   team.RA = (await prisma.team.create({ data: { orgId, projectId: proj.RA, name: "RA team" } })).id;
   await prisma.teamMember.create({ data: { teamId: team.RA, projectMemberId: p2a, allocationPercent: 40 } });
+
+  // ── USMCPO-93: 0 points and the sort ──
+  // ZP is created last but sorts between RB and S by name.
+  await project("ZP");
+  await prisma.project.update({ where: { id: proj.ZP }, data: { name: `Proj RC ${stamp}` } });
+  await status("ZP", "todo", "TODO");
+  const szp = await interval("ZP", 1, "Sprint ZP");
+  await item("ZP", "todo", { intervalId: szp, storyPoints: 0 }); // estimated at 0: points 0 of 0, not "no estimates"
+
+  // ── USMCPO-93: a second org ──
+  org2 = (await prisma.organization.create({ data: { name: `pf2 ${stamp}`, slug: `pf2-${stamp}` } })).id;
+  await prisma.orgMember.create({ data: { orgId: org2, userId: viewer, role: "MEMBER", permissions: "0" } });
+  const type2 = (await prisma.workItemType.create({ data: { orgId: org2, key: `task-${stamp}`, name: "Task" } })).id;
+  // A normal org-2 project with org 1's A key, a todo status, an overdue item and an Engineering team.
+  org2Proj = (await prisma.project.create({ data: { orgId: org2, name: `Org2 A ${stamp}`, key: key.A } })).id;
+  await prisma.workflowStatus.create({ data: { orgId: org2, projectId: org2Proj, key: "todo", name: "todo", category: "TODO" } });
+  org2Team = (await prisma.team.create({ data: { orgId: org2, projectId: org2Proj, name: "Engineering" } })).id;
+  const foreignItem = (projectId: string, columnKey: string, extra: { dueDate?: Date; intervalId?: string; storyPoints?: number } = {}) =>
+    prisma.workItem.create({
+      data: {
+        orgId: org2, projectId, workItemTypeId: type2, createdById: creator,
+        title: `foreign ${++ticket}`, columnKey, ticketNumber: ticket, ...extra,
+      },
+    });
+  await foreignItem(org2Proj, "todo", { dueDate: PAST });
+  // Hand-made rows with org 2's orgId on org 1's project A:
+  await foreignItem(proj.A, "todo", { dueDate: PAST }); // would add 1 open and 1 overdue to A
+  await foreignItem(proj.A, "todo", { intervalId: sa, storyPoints: 34 }); // would join A's sprint
+  const fPi = (
+    await prisma.interval.create({
+      data: {
+        orgId: org2, projectId: proj.A, number: 8, name: `Foreign PI ${stamp}`, intervalKind: "PROGRAM_INCREMENT", status: "ACTIVE",
+        startDate: new Date("2026-03-02T00:00:00.000Z"), endDate: new Date("2026-03-15T00:00:00.000Z"),
+      },
+    })
+  ).id;
+  await prisma.interval.create({
+    data: {
+      orgId: org2, projectId: proj.A, number: 9, name: `Foreign sprint ${stamp}`, intervalKind: "SPRINT", status: "ACTIVE", parentId: fPi,
+      startDate: new Date("2026-03-02T00:00:00.000Z"), endDate: new Date("2026-03-15T00:00:00.000Z"),
+    },
+  });
+  foreignTeam = (await prisma.team.create({ data: { orgId: org2, projectId: proj.A, name: `Foreign team ${stamp}` } })).id;
+  await prisma.teamMember.create({ data: { teamId: foreignTeam, projectMemberId: pA, allocationPercent: 25 } });
+  // An org-2 status `zz` on org 1's project ZZ, and an org-1 item in column
+  // `zz`: read without the org filter, that item flips from Open to In progress.
+  await project("ZZ");
+  await status("ZZ", "todo", "TODO");
+  await prisma.workflowStatus.create({ data: { orgId: org2, projectId: proj.ZZ, key: "zz", name: "zz", category: "IN_PROGRESS" } });
+  await item("ZZ", "zz");
 });
 
 afterAll(async () => {
   vi.restoreAllMocks();
-  await prisma.organization.deleteMany({ where: { id: orgId } }).catch(() => undefined);
+  await prisma.organization.deleteMany({ where: { id: { in: [orgId, org2] } } }).catch(() => undefined);
   await prisma.user.deleteMany({ where: { id: { in: users } } }).catch(() => undefined);
 });
 
@@ -354,5 +408,75 @@ describe("staffing regression: the loader refactor keeps THIS project named", ()
     const row = (await peopleOf(ctx)).people.find((p) => p.orgMemberId === om.P2)!;
     expect(row).toMatchObject({ total: 80, other: 60 });
     expect(row.projects.map((p) => [p.key, p.percent])).toEqual([[key.RB, 20]]);
+  });
+});
+
+describe("USMCPO-93: another org's rows never show", () => {
+  const foreign = () => [org2Proj, foreignTeam, org2Team, `Org2 A ${stamp}`, `Foreign PI ${stamp}`, `Foreign sprint ${stamp}`, `Foreign team ${stamp}`, "foreign "];
+
+  it("scope: only org 1's projects, though org 2 has a project with A's key", async () => {
+    const scope = await portfolioScope(viewerCtx(), key.A);
+    expect(scope.selected?.id).toBe(proj.A);
+    const all = await portfolioScope(viewerCtx(), null);
+    expect(all.nameable.map((p) => p.id)).not.toContain(org2Proj);
+    const org1 = new Set(Object.values(proj));
+    for (const p of all.nameable) expect(org1.has(p.id)).toBe(true);
+  });
+
+  it("A's counts ignore org 2's items on A (both count queries)", async () => {
+    const a = (await cards()).get(key.A)!;
+    expect(a.counts).toEqual({ open: 3, inProgress: 1, done: 4, cancelled: 2, overdue: 1 });
+  });
+
+  it("a status of org 2 on an org-1 project does not change how an org-1 item counts", async () => {
+    const zz = (await cards()).get(key.ZZ)!;
+    expect(zz.counts).toEqual({ open: 1, inProgress: 0, done: 0, cancelled: 0, overdue: 0 });
+  });
+
+  it("A's sprint and PI: org 2's higher-numbered sprint and PI on A, and its item in A's sprint, are ignored", async () => {
+    const a = (await cards()).get(key.A)!;
+    expect(a.sprint).toMatchObject({ name: `Sprint A ${stamp}`, total: 4, done: 2, points: { done: 5, total: 13 } });
+    expect(a.pi).toMatchObject({ name: `PI one ${stamp}`, moreActive: 1 });
+  });
+
+  it("people and teams: org 2's team on A is not P's team, not a filter option, and not in staffing", async () => {
+    const { people, teams } = await peopleOf();
+    expect(people.find((p) => p.orgMemberId === om.P)!.teamIds).toEqual([team.A]);
+    expect(teams.map((t) => t.teamId)).not.toContain(foreignTeam);
+    expect(teams.map((t) => t.teamId)).not.toContain(org2Team);
+    const t = (await loadAllocationTotals(viewerCtx(), proj.A, [om.P])).get(om.P)!;
+    expect(t.teams).toEqual([{ teamId: team.A, name: "Engineering", percent: null }]);
+    expect(t.teamSum).toBe(0);
+  });
+
+  it("nothing of org 2 anywhere in the page's data", async () => {
+    const scope = await portfolioScope(viewerCtx(), null);
+    const { people, teams } = await loadPortfolioPeople(viewerCtx(), scope);
+    const cardList = await loadProjectCards(viewerCtx(), scope, people, NOW);
+    const blob = JSON.stringify({ scope: scope.nameable, people, teams, cardList });
+    for (const f of foreign()) expect(blob).not.toContain(f);
+  });
+});
+
+describe("USMCPO-93: planned tests that were missing", () => {
+  it("a 0-point item counts as estimated: points 0 of 0, not null", async () => {
+    const zp = (await cards()).get(key.ZP)!;
+    expect(zp.sprint).toMatchObject({ total: 1, done: 0, points: { done: 0, total: 0 } });
+  });
+
+  it("cards come back sorted by name, whatever order the projects were made in", async () => {
+    const list = [...(await cards()).values()];
+    const byName = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    expect(list.map((c) => c.key)).toEqual(byName.map((c) => c.key));
+    // The fixture really is out of order: S was made before RB and ZP, yet comes after them by name.
+    const at = (k: string) => list.findIndex((c) => c.key === key[k]);
+    expect(at("PRD")).toBe(-1); // denied, so no card; use the ones that have one
+    expect(at("S")).toBeGreaterThan(at("RB"));
+    expect(at("S")).toBeGreaterThan(at("ZP"));
+  });
+
+  it("?project= narrows the cards to exactly that project", async () => {
+    const only = await cards(viewerCtx(), key.A);
+    expect([...only.keys()]).toEqual([key.A]);
   });
 });

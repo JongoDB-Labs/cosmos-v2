@@ -37,7 +37,32 @@ const KEY = process.env.E2E_PROJECT_KEY ?? "test";
  * browser somewhere else. Those need an extra wait before anything inspects the
  * page; see the note at the goto below.
  */
-const PAGES: Array<{ name: string; path: string; redirects?: true }> = [
+/**
+ * A Portfolio view's own "ready" check (USMCPO-93): the view switch marks THAT
+ * view as the current page, so a wrong view can't pass for it. Called before
+ * the goto, so the Calendar can listen for its two data requests and then wait
+ * for an event chip: an empty grid scans clean and proves nothing.
+ */
+const portfolioView = (label: string, opts: { calendar?: true } = {}) => (page: Page) => {
+  const data = opts.calendar
+    ? [
+        page.waitForResponse((r) => /\/program-events\?/.test(r.url()) && r.ok(), { timeout: 30_000 }),
+        page.waitForResponse((r) => /\/event-categories\?/.test(r.url()) && r.ok(), { timeout: 30_000 }),
+      ]
+    : [];
+  return async () => {
+    await expect(
+      page.getByRole("navigation", { name: "Portfolio views" }).getByRole("link", { name: label }),
+      `Portfolio did not open on its ${label} view`,
+    ).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+    await Promise.all(data);
+    if (opts.calendar) {
+      await expect(page.locator(".pc-chip").first(), "the Portfolio calendar drew no events").toBeVisible({ timeout: 30_000 });
+    }
+  };
+};
+
+const PAGES: Array<{ name: string; path: string; redirects?: true; ready?: (page: Page) => () => Promise<void> }> = [
   { name: "overview", path: "" },
   // Top-level sidebar nav.
   { name: "projects", path: "/projects" },
@@ -72,7 +97,10 @@ const PAGES: Array<{ name: string; path: string; redirects?: true }> = [
   { name: "assistant (redirects to overview)", path: "/assistant", redirects: true },
   // Scheduled assistant checks (duplicates, stale items).
   { name: "assistant/routines", path: "/assistant/routines" },
-  { name: "portfolio", path: "/portfolio" },
+  { name: "portfolio", path: "/portfolio", ready: portfolioView("Projects") },
+  { name: "portfolio (overview)", path: "/portfolio?view=overview", ready: portfolioView("Overview") },
+  { name: "portfolio (people)", path: "/portfolio?view=people", ready: portfolioView("People") },
+  { name: "portfolio (calendar)", path: "/portfolio?view=calendar", ready: portfolioView("Calendar", { calendar: true }) },
   // Settings.
   // /settings is now a redirect to the viewer's first accessible page (profile
   // for the e2e admin). Kept as a surface to guard that the redirect lands on
@@ -101,7 +129,7 @@ const PAGES: Array<{ name: string; path: string; redirects?: true }> = [
 ];
 
 test.describe("a11y — WCAG 2 A/AA across key surfaces", () => {
-  for (const { name, path, redirects } of PAGES) {
+  for (const { name, path, redirects, ready } of PAGES) {
     test(`${name} has no serious/critical axe violations`, async ({
       page,
       signInAs,
@@ -117,6 +145,7 @@ test.describe("a11y — WCAG 2 A/AA across key surfaces", () => {
       // and the job flakes/retries across many surfaces until it times out.
       await page.emulateMedia({ reducedMotion: "reduce" });
 
+      const isReady = ready?.(page);
       await page.goto(`/${ORG}${path}`, { waitUntil: "domcontentloaded" });
 
       // A redirect route's goto() returns BEFORE the redirect runs. Measured on
@@ -182,6 +211,7 @@ test.describe("a11y — WCAG 2 A/AA across key surfaces", () => {
         page.locator('[data-slot="skeleton"]'),
         `${name} still had loading skeletons on screen — axe would have scanned the loading state, which always passes`,
       ).toHaveCount(0, { timeout: 20_000 });
+      await isReady?.();
       await page.waitForTimeout(500);
 
       // Don't scan a route error boundary — its trivially-accessible UI has no

@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.7",
+    date: "2026-12-23",
+    title: "Portfolio and staffing load faster",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Portfolio and the staffing screen now check which projects you can see in one step, so they stay fast as an org adds projects. What you see does not change.",
+      },
+    ],
+  },
+  {
     version: "2.591.6",
     date: "2026-12-23",
     title: "A board named \"New\" opens from its tab",

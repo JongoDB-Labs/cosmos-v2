@@ -146,12 +146,31 @@ test("People: Carol is over 100%, A named, B only as Other; her A link opens A's
   await expect(row.getByRole("img", { name: "Over 100%" })).toBeVisible();
   await expect(bob.locator("body")).not.toContainText(NAMES.B);
 
-  // Bob is on A with no % set, so not over: the filter must hide him.
+  // The filter's own rule (USMCPO-93): every row with the "Over 100%" icon
+  // stays, every row without it hides. Not "Bob hides": other specs can put
+  // Bob over 100% on a reused database. Carol is always over (60% + 50% on
+  // this spec's own projects), so some row always stays.
+  const rows = bob.locator('[data-testid^="portfolio-person-"]');
   const bobRow = bob.getByTestId(`portfolio-person-${bobUserId}`);
   await expect(bobRow).toBeVisible();
+  const before = await rows.evaluateAll((els) =>
+    els.map((el) => ({ id: el.getAttribute("data-testid")!, over: !!el.querySelector('[role="img"][aria-label="Over 100%"]') })),
+  );
+  expect(before.find((r) => r.id === `portfolio-person-${carolUserId}`)?.over).toBe(true);
+  // Bob's shown total decides what his row must do; "not set" or 100% or less is not over.
+  const bobBar = await bobRow.getByRole("img", { name: /in total$/ }).getAttribute("aria-label");
+  const bobPct = /: (\d+)% in total$/.exec(bobBar ?? "")?.[1];
+  const bobOver = bobPct != null && Number(bobPct) > 100;
+  expect(before.find((r) => r.id === `portfolio-person-${bobUserId}`)?.over).toBe(bobOver);
+
   await bob.getByRole("checkbox", { name: "Over 100% only" }).check();
-  await expect(bobRow).toBeHidden();
-  await expect(row).toBeVisible();
+  for (const r of before) {
+    const el = bob.getByTestId(r.id);
+    if (r.over) await expect(el, `${r.id} is over 100% and must stay`).toBeVisible();
+    else await expect(el, `${r.id} is not over 100% and must hide`).toBeHidden();
+  }
+  if (bobOver) await expect(bobRow).toBeVisible();
+  else await expect(bobRow).toBeHidden();
   await bob.getByRole("checkbox", { name: "Over 100% only" }).uncheck();
 
   await row.getByRole("link", { name: `${NAMES.A} 60%` }).click();
