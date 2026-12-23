@@ -72,7 +72,8 @@ describe("handleApiError keeps every legacy body", () => {
     ["Conflict", new ConflictError("payment exceeds balance"), 409, "conflict", "payment exceeds balance"],
     ["NoModelCredential", new NoModelCredentialError(), 409, "model_not_connected", new NoModelCredentialError().message],
     ["P2002", p2002, 409, "conflict", "Conflicting concurrent request — please retry"],
-    ["deadlock", new Prisma.PrismaClientKnownRequestError("deadlock", { code: "P2010", clientVersion: "x", meta: { code: "40P01" } }), 409, "conflict", "Conflicting concurrent request — please retry"],
+    // Prisma 7 with the pg adapter: a raw statement's deadlock (no meta.code).
+    ["deadlock", new Prisma.PrismaClientKnownRequestError("deadlock", { code: "P2010", clientVersion: "x", meta: { driverAdapterError: { name: "DriverAdapterError", cause: { originalCode: "40P01", originalMessage: "deadlock detected", kind: "TransactionWriteConflict" } } } }), 409, "conflict", "Conflicting concurrent request — please retry"],
     ["write conflict", new Prisma.PrismaClientKnownRequestError("conflict", { code: "P2034", clientVersion: "x" }), 409, "conflict", "Conflicting concurrent request — please retry"],
     ["transaction start timeout", p2028(START_TIMEOUT), 503, "server_busy", "The server was too busy to finish this request. Try again in a moment."],
     ["transaction expired", p2028(EXPIRED), 503, "server_busy", "The server was too busy to finish this request. Try again in a moment."],

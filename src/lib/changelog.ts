@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
     ],
   },
   {
+    version: "2.591.4",
+    date: "2026-12-23",
+    title: "Plans save when someone adds the same new tags",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Creating many items from a plan no longer fails with a server error when someone else adds the same new tags at the same moment.",
+      },
+    ],
+  },
+  {
     version: "2.591.3",
     date: "2026-12-22",
     title: "Creating many items from a plan holds others up for less time",
