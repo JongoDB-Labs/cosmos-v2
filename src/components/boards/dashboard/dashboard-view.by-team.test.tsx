@@ -111,6 +111,33 @@ vi.mock("./widgets/status-chart", () => ({ StatusChart: chartMock("status") }));
 vi.mock("./widgets/priority-chart", () => ({ PriorityChart: chartMock("priority") }));
 vi.mock("./widgets/workload-chart", () => ({ WorkloadChart: chartMock("workload", true) }));
 vi.mock("./widgets/burndown-chart", () => ({ BurndownChart: chartMock("burndown", true) }));
+// USMCPO-87: count the split's builds. The real functions run; only the calls
+// are counted, so a test can tell "rebuilt" from "reused".
+const spy = vi.hoisted(() => ({ split: 0, panels: 0, burndown: [] as Array<{ unit?: string; today: Date }> }));
+vi.mock("./team-split", async (orig) => {
+  const m = (await orig()) as typeof import("./team-split");
+  return {
+    ...m,
+    splitByTeam: (...a: Parameters<typeof m.splitByTeam>) => {
+      spy.split += 1;
+      return m.splitByTeam(...a);
+    },
+    teamPanels: (...a: Parameters<typeof m.teamPanels>) => {
+      spy.panels += 1;
+      return m.teamPanels(...a);
+    },
+  };
+});
+vi.mock("@/lib/intervals/burndown", async (orig) => {
+  const m = (await orig()) as typeof import("@/lib/intervals/burndown");
+  return {
+    ...m,
+    burndown: (...a: Parameters<typeof m.burndown>) => {
+      spy.burndown.push({ unit: a[0].unit, today: a[0].today });
+      return m.burndown(...a);
+    },
+  };
+});
 
 import { DashboardView } from "./dashboard-view";
 import { LayoutBoardProvider, TeamLayoutProvider } from "@/components/projects/team-layout-context";
@@ -133,6 +160,7 @@ import {
   type FixtureReplies,
 } from "./__tests__/by-team-fixture";
 import { activeBurndown, categoryMapOf } from "./dashboard-derive";
+import { localDayKey } from "./widgets/widget-parts";
 import type { Interval, WorkItem } from "@/types/models";
 
 // ── Harness ───────────────────────────────────────────────────────────────
@@ -1239,5 +1267,234 @@ describe("the Current sprint scope (USMCPO-64)", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /^In Progress/ })[0]);
     await screen.findByRole("dialog");
     expect(dialogRows()).toEqual(["i4"]);
+  });
+});
+
+// ── USMCPO-87: the split is built only when data, filters or the day change ──
+
+describe("the team split is built only when its inputs change (USMCPO-87)", () => {
+  const resetSpy = () => {
+    spy.split = 0;
+    spy.panels = 0;
+    spy.burndown = [];
+  };
+  const at = (iso: string) => vi.setSystemTime(new Date(iso));
+  /**
+   * Renders that change nothing the split reads, with the clock moving inside
+   * the same local day between them (the file freezes `Date`, so a key on the
+   * instant would pass without the moves).
+   */
+  const quietRenders = async (update: (o: Opts) => void, drill: string) => {
+    at("2026-03-12T12:01:00.000Z");
+    fireEvent.click(screen.getByRole("button", { name: drill }));
+    await screen.findByRole("dialog");
+    at("2026-03-12T12:02:00.000Z");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    at("2026-03-12T13:00:00.000Z");
+    update({});
+    at("2026-03-12T13:30:00.000Z");
+    update({});
+  };
+  /** Pick a FilterBar due preset through the real select. */
+  async function pickDue(label: string) {
+    const more = screen.queryByRole("button", { name: /More filters/ });
+    if (more) fireEvent.click(more);
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("combobox", { name: "Filter by due date" })[0]);
+    await user.click(await screen.findByRole("option", { name: label }));
+  }
+
+  it("query language off: unrelated re-renders do not rebuild it; new items do", async () => {
+    const { qc, update } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    await settle(qc);
+    resetSpy();
+    await quietRenders(update, "Bravo: Completed 1");
+    expect({ split: spy.split, panels: spy.panels }).toEqual({ split: 0, panels: 0 });
+
+    // Control: a real change still reaches the panels.
+    replies.items = ITEMS.map((i) => (i.id === "i5" ? { ...i, teamId: "tA" } : i));
+    await invalidate(qc, "work-items", "p1");
+    await waitFor(() => expect(metric(region("Bravo"), "Completed")).toBe("0"));
+    expect(spy.split).toBeGreaterThan(0);
+    expect(spy.panels).toBeGreaterThan(0);
+  });
+
+  it("query language off, due = No due date: unrelated re-renders do not rebuild it", async () => {
+    const { qc, update } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    await pickDue("No due date");
+    // Bravo's S items with no due date: i4 only, so i5 (done) leaves.
+    await waitFor(() => expect(metric(region("Bravo"), "Completed")).toBe("0"));
+    await settle(qc);
+    resetSpy();
+    at("2026-03-12T12:01:00.000Z");
+    update({});
+    at("2026-03-12T13:00:00.000Z");
+    update({});
+    at("2026-03-12T13:30:00.000Z");
+    update({});
+    expect({ split: spy.split, panels: spy.panels }).toEqual({ split: 0, panels: 0 });
+  });
+
+  it("query language on: unrelated re-renders do not rebuild it; new items do", async () => {
+    cql = { on: true, where: { priority: { in: ["HIGH", "CRITICAL"] } } };
+    replies.board = mkBoard({ config: { query: fromWorkItemFilter({ priorities: ["HIGH", "CRITICAL"] }) } });
+    const { qc, update } = setup();
+    await ready(qc);
+    await screen.findByRole("group", { name: "How to filter" });
+    await chooseByTeam();
+    await waitFor(() => expect(metric(region("Alpha"), "Total Items")).toBe("1"));
+    await settle(qc);
+    resetSpy();
+    await quietRenders(update, "Alpha: Total Items 1");
+    expect({ split: spy.split, panels: spy.panels }).toEqual({ split: 0, panels: 0 });
+
+    // Control: i3 (CRITICAL, Bravo) moves to Alpha.
+    replies.items = ITEMS.map((i) => (i.id === "i3" ? { ...i, teamId: "tA" } : i));
+    await invalidate(qc, "work-items", "p1");
+    await waitFor(() => expect(metric(region("Alpha"), "Total Items")).toBe("2"));
+    expect(metric(region("Bravo"), "Total Items")).toBe("0");
+    expect(spy.split).toBeGreaterThan(0);
+    expect(spy.panels).toBeGreaterThan(0);
+  });
+
+  // USMCPO-76 3d: `splitWanted` needs the Current sprint tab.
+  it("Across time does not build the split", async () => {
+    const { qc, update } = setup();
+    await ready(qc);
+    await chooseByTeam();
+    await settle(qc);
+    resetSpy();
+    fireEvent.click(screen.getByRole("tab", { name: "Across time" }));
+    await screen.findByRole("heading", { name: "Commitment and scope change" });
+    update({});
+    expect(spy.split).toBe(0);
+  });
+
+  describe("a new day reaches every reader with no refetch", () => {
+    // Due 03-12, no team, u1 (Alpha and Bravo): late from 03-13 on.
+    const i99 = mkItem({
+      id: "i99",
+      ticketNumber: 99,
+      title: "due today",
+      assigneeId: "u1",
+      columnKey: "todo",
+      priority: "LOW",
+      intervalId: "S",
+      dueDate: "2026-03-12T00:00:00.000Z",
+      updatedAt: "2026-03-09T08:00:00.000Z",
+    });
+    beforeEach(() => {
+      replies.items = [...ITEMS, i99];
+    });
+
+    it("Combined Schedule Slippage", async () => {
+      const { qc, update } = setup();
+      await ready(qc);
+      const before = Number(combinedCounts()[3]);
+      at("2026-03-13T12:00:00.000Z");
+      update({});
+      expect(Number(combinedCounts()[3])).toBe(before + 1);
+    });
+
+    it("Combined Schedule Slippage at local midnight (America/New_York, same UTC day)", async () => {
+      process.env.TZ = "America/New_York";
+      try {
+        // 03-12 22:59 in New York; 03-13 in UTC.
+        at("2026-03-13T03:59:00.000Z");
+        const { qc, update } = setup();
+        await ready(qc);
+        const before = Number(combinedCounts()[3]);
+        // 03-13 00:01 in New York; still 03-13 in UTC.
+        at("2026-03-13T04:01:00.000Z");
+        update({});
+        expect(Number(combinedCounts()[3])).toBe(before + 1);
+      } finally {
+        process.env.TZ = "UTC";
+      }
+    });
+
+    it("the Burndown tab's series", async () => {
+      const { qc, update } = setup();
+      await ready(qc);
+      fireEvent.click(screen.getByRole("tab", { name: "Burndown" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Story points" }));
+      const points = () => spy.burndown.filter((c) => c.unit === "points");
+      await waitFor(() => expect(points().length).toBeGreaterThan(0));
+      expect(points().every((c) => localDayKey(c.today) === "2026-03-12")).toBe(true);
+      resetSpy();
+      at("2026-03-13T12:00:00.000Z");
+      update({});
+      expect(points().length).toBeGreaterThan(0);
+      expect(points().map((c) => localDayKey(c.today))).toEqual(points().map(() => "2026-03-13"));
+    });
+
+    it("By team: Bravo's Schedule Slippage and burn-down", async () => {
+      const { qc, update } = setup();
+      await ready(qc);
+      await chooseByTeam();
+      const slip = Number(metric(region("Bravo"), "Schedule Slippage"));
+      const days = (await chartData(region("Bravo"), "burndown")).length;
+      at("2026-03-13T12:00:00.000Z");
+      update({});
+      expect(Number(metric(region("Bravo"), "Schedule Slippage"))).toBe(slip + 1);
+      await waitFor(async () => expect((await chartData(region("Bravo"), "burndown")).length).toBe(days + 1));
+    });
+  });
+
+  it("Blocked Work ages follow the clock on a re-render", async () => {
+    at("2026-03-12T08:00:00.000Z");
+    const { qc, update } = setup();
+    await ready(qc);
+    await waitFor(() => expect(screen.getAllByTestId("blocked-i10")[0].textContent).toContain("1 day"));
+    at("2026-03-12T10:00:00.000Z");
+    update({});
+    for (const el of screen.getAllByTestId("blocked-i10")) expect(el.textContent).toContain("2 days");
+  });
+
+  describe("a time-based due filter re-checks when the clock moves", () => {
+    // Bravo, due at 14:00 on 03-12: a due date with a time of day.
+    const i98 = mkItem({
+      id: "i98",
+      ticketNumber: 98,
+      title: "due at two",
+      teamId: "tB",
+      columnKey: "todo",
+      priority: "LOW",
+      intervalId: "S",
+      dueDate: "2026-03-12T14:00:00.000Z",
+      updatedAt: "2026-03-09T08:00:00.000Z",
+    });
+    const cases: Array<[string, number]> = [
+      ["Overdue", +1],
+      ["Due this week", -1],
+      ["Due this month", -1],
+    ];
+    for (const [label, delta] of cases) {
+      it(`${label}: i98 ${delta > 0 ? "enters" : "leaves"} at 14:00`, async () => {
+        replies.items = [...ITEMS, i98];
+        at("2026-03-12T13:59:00.000Z");
+        const { qc, update } = setup();
+        await ready(qc);
+        await chooseByTeam();
+        await pickDue(label);
+        await settle(qc);
+        await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+        const before = Number(metric(region("Bravo"), "Total Items"));
+        at("2026-03-12T14:01:00.000Z");
+        update({});
+        expect(Number(metric(region("Bravo"), "Total Items"))).toBe(before + delta);
+        // The accepted cost: with the filter on, any move of the clock rebuilds.
+        resetSpy();
+        at("2026-03-12T14:01:00.001Z");
+        update({});
+        expect(spy.split).toBeGreaterThan(0);
+        expect(spy.panels).toBeGreaterThan(0);
+      });
+    }
   });
 });
