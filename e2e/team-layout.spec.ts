@@ -771,10 +771,28 @@ async function startHeaderSampler(page: Page) {
       n.querySelectorAll(":scope > div > a, :scope > a").forEach((a, i) => (g[`link${i}`] = left(a)));
       return g;
     };
-    const s = { on: true, base: null as Geo | null, max: 0, worst: "" };
+    const s = { on: true, base: null as Geo | null, max: 0, worst: "", events: [] as string[] };
     w.__tl98 = s;
+    // Diagnostics for a failure (USMCPO-98, CI only): what scrolled or focused
+    // during the click, and whether the nav element was replaced.
+    const t0 = performance.now();
+    const label = (e: Element | null) => (e ? `${e.tagName}:${e.getAttribute("aria-label") ?? (e.textContent ?? "").trim().slice(0, 18)}` : "none");
+    const nav0 = document.querySelector('nav[aria-label="Project tabs"]') as HTMLElement;
+    const log = (m: string) => s.events.length < 25 && s.events.push(`${Math.round(performance.now() - t0)}ms ${m}`);
+    const onScroll = (e: Event) => {
+      const n = e.target as HTMLElement;
+      if (n.matches?.('nav[aria-label="Project tabs"]')) log(`scroll ${Math.round(n.scrollLeft)} active=${label(document.activeElement)}`);
+    };
+    const onFocus = (e: FocusEvent) => log(`focus ${label(e.target as Element)}`);
+    document.addEventListener("scroll", onScroll, true);
+    document.addEventListener("focusin", onFocus, true);
     const tick = () => {
-      if (!s.on) return;
+      if (!s.on) {
+        document.removeEventListener("scroll", onScroll, true);
+        document.removeEventListener("focusin", onFocus, true);
+        return;
+      }
+      if (document.querySelector('nav[aria-label="Project tabs"]') !== nav0) log("nav element replaced");
       const g = read();
       if (!s.base) s.base = g;
       for (const k of Object.keys(g)) {
@@ -791,9 +809,9 @@ async function startHeaderSampler(page: Page) {
 }
 async function stopHeaderSampler(page: Page) {
   return page.evaluate(() => {
-    const s = (window as unknown as { __tl98: { on: boolean; max: number; worst: string } }).__tl98;
+    const s = (window as unknown as { __tl98: { on: boolean; max: number; worst: string; events: string[] } }).__tl98;
     s.on = false;
-    return { max: s.max, worst: s.worst };
+    return { max: s.max, worst: s.worst, events: s.events };
   });
 }
 /** Wait until the nav's scrollLeft and left edge read the same for 10 frames in a row (3s at most). */
@@ -841,8 +859,9 @@ async function clickEveryTabWithoutMoving(page: Page, at: string) {
     await headerSettled(page);
     await page.waitForTimeout(500);
     await headerSettled(page);
-    const { max, worst } = await stopHeaderSampler(page);
-    expect(max, `${at}, ${name}: the header moved (${worst})`).toBeLessThanOrEqual(1);
+    const { max, worst, events } = await stopHeaderSampler(page);
+    const extra = max > 1 ? ` | events: ${events.join("; ")} | ${await headerDiag(page)}` : "";
+    expect(max, `${at}, ${name}: the header moved (${worst})${extra}`).toBeLessThanOrEqual(1);
   }
 }
 const boxOf = async (l: Locator) => {
@@ -851,6 +870,29 @@ const boxOf = async (l: Locator) => {
   return { left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height };
 };
 const overlaps = (a: Rect, b: Rect) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+
+/** One line of facts about the header for a failure message (CI-only failures, USMCPO-98). */
+async function headerDiag(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const n = document.querySelector('nav[aria-label="Project tabs"]') as HTMLElement | null;
+    if (!n) return "diag: no nav";
+    const r = (e: Element) => {
+      const b = e.getBoundingClientRect();
+      return `${Math.round(b.left)},${Math.round(b.top)} ${Math.round(b.width)}x${Math.round(b.height)}`;
+    };
+    const cs = getComputedStyle(n);
+    const block = n.parentElement!;
+    const kids = [...block.children].map((c) => `<${c.tagName.toLowerCase()} class="${c.className}"> ${r(c)}`);
+    const rule = [...document.styleSheets].some((sh) => {
+      try {
+        return [...sh.cssRules].some((x) => x.cssText.includes("240px"));
+      } catch {
+        return false;
+      }
+    });
+    return `diag: viewport ${innerWidth}x${innerHeight}; nav ${r(n)} minWidth=${cs.minWidth} flex=${cs.flex} scroll=${Math.round(n.scrollLeft)}/${n.scrollWidth - n.clientWidth} class="${n.className}"; block <${block.tagName.toLowerCase()} class="${block.className}"> ${r(block)}; kids: ${kids.join(" || ")}; 240px rule in CSS: ${rule}; active=${document.activeElement?.tagName}:${document.activeElement?.getAttribute("aria-label") ?? (document.activeElement?.textContent ?? "").trim().slice(0, 18)}`;
+  });
+}
 
 /**
  * The header at one width (USMCPO-98): the actions sit on the first line, the
@@ -870,7 +912,8 @@ async function headerAt(page: Page, width: number, at: string): Promise<boolean>
   expect(settings.top < key.bottom && key.top < settings.bottom, `${at}: the actions are on the first line`).toBe(true);
   const rowW = row.right - row.left;
   const lineW = line.right - line.left;
-  expect(rowW >= 239 || Math.abs(rowW - lineW) <= 1, `${at}: tab row ${rowW}px wide (its line ${lineW}px)`).toBe(true);
+  const diag = await headerDiag(page);
+  expect(rowW >= 239 || Math.abs(rowW - lineW) <= 1, `${at}: tab row ${rowW}px wide (its line ${lineW}px) | ${diag}`).toBe(true);
   const oneLine = row.top < key.bottom - 1;
   if (!oneLine) expect(row.top, `${at}: the tabs sit below the identity`).toBeGreaterThanOrEqual(key.bottom - 1);
   const controls = [
@@ -886,7 +929,7 @@ async function headerAt(page: Page, width: number, at: string): Promise<boolean>
   const boxes = await Promise.all(controls.map(boxOf));
   for (let a = 0; a < boxes.length; a++)
     for (let b = a + 1; b < boxes.length; b++)
-      expect(overlaps(boxes[a], boxes[b]), `${at}: ${controls[a]} ${JSON.stringify(boxes[a])} and ${controls[b]} ${JSON.stringify(boxes[b])} overlap`).toBe(false);
+      expect(overlaps(boxes[a], boxes[b]), `${at}: ${controls[a]} ${JSON.stringify(boxes[a])} and ${controls[b]} ${JSON.stringify(boxes[b])} overlap | ${diag}`).toBe(false);
   // Nothing is squeezed unusable, and the header stays inside the screen.
   expect(boxes[1].right - boxes[1].left, `${at}: the project name keeps some width`).toBeGreaterThanOrEqual(60);
   expect(boxes[2].right - boxes[2].left, `${at}: the team picker stays readable`).toBeGreaterThanOrEqual(95);
