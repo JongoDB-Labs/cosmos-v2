@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.4",
+    date: "2026-12-23",
+    title: "Blocked Work stays current on an open dashboard",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Dashboard: Blocked Work ages now stay current while the page is left open.",
+      },
+    ],
+  },
+  {
     version: "2.591.3",
     date: "2026-12-22",
     title: "Creating many items from a plan holds others up for less time",

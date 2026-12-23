@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { useMinuteTick } from "./use-minute-tick";
 import {
   ResponsiveContainer,
   BarChart,
@@ -721,10 +722,12 @@ export function ImpedimentsPanel({
   );
   const visibleIds = useMemo(() => new Set(items.map((i) => i.id)), [items]);
 
-  const result = useMemo(
-    () => impediments(links, doneIds, now ?? new Date()),
-    [links, doneIds, now],
-  );
+  // Ages flip at the time of day a block was recorded, not at midnight, so
+  // they are read from the clock on every render, and a page left open
+  // re-renders this panel once a minute (USMCPO-87). An injected `now` is
+  // fixed, so it needs no timer.
+  useMinuteTick(now === undefined);
+  const result = impediments(links, doneIds, now ?? new Date());
 
   // Honour the board filters: a blocked item outside the current filter is not
   // this reader's problem right now, and showing it would make the filter a lie.
