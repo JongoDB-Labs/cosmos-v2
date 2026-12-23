@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
-import { canReadInProject } from "@/lib/rbac/require-project-read";
+import { getReadableProjectIds } from "@/lib/work-items/query/scope";
 import { countsInSprint } from "@/lib/intervals/sprint-items";
 import { nameableProjectIds, readAllocations, sumAllocations } from "./allocation-totals.server";
 import { classifyStatus, emptyCounts, isOpenBucket, type PortfolioCounts, type PortfolioStatus } from "./portfolio-counts";
@@ -43,20 +43,24 @@ export interface PortfolioScope {
  * on every server page.
  */
 export async function portfolioScope(ctx: AuthContext, requestedKey: string | null): Promise<PortfolioScope> {
-  // SCOPING NOTE — narrowed on the next line: `nameableProjectIds` keeps only
-  // projects that pass getVisibleProjectIds plus PROJECT_READ and ANALYTICS_READ.
+  // SCOPING NOTE — narrowed below: `nameableProjectIds` keeps only projects
+  // that pass PROJECT_READ and ANALYTICS_READ (visibility and team scoping
+  // included), asked once per action for the whole org, not per project.
   const all = await prisma.project.findMany({
     where: { orgId: ctx.orgId, archived: false },
     select: { id: true, key: true, name: true },
     orderBy: { name: "asc" },
   });
-  const nameableIds = await nameableProjectIds(
-    ctx,
-    all.map((p) => p.id),
-  );
+  const [nameableIds, sprintIds] = await Promise.all([
+    nameableProjectIds(
+      ctx,
+      all.map((p) => p.id),
+    ),
+    getReadableProjectIds(ctx, "SPRINT_READ"),
+  ]);
   const nameable = all.filter((p) => nameableIds.has(p.id));
-  const sprintFlags = await Promise.all(nameable.map((p) => canReadInProject(ctx, p.id, "SPRINT_READ")));
-  const sprintReadable = new Set(nameable.filter((_, i) => sprintFlags[i]).map((p) => p.id));
+  const sprintOk = new Set(sprintIds);
+  const sprintReadable = new Set(nameable.filter((p) => sprintOk.has(p.id)).map((p) => p.id));
   const selected = requestedKey ? (nameable.find((p) => p.key === requestedKey) ?? null) : null;
   return {
     nameable,

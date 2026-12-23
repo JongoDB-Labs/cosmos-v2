@@ -347,7 +347,8 @@ export async function PortfolioContent({ params, searchParams }: PageParams) {
 
 /**
  * `key` when it names a project the reader may name (the Projects and People
- * rule), else null. One targeted read, for the outside dashboard's view switch.
+ * rule), else null. For the outside dashboard's view switch: one read for the
+ * project, then the same org-wide access check the Projects view makes.
  */
 async function nameableKey(ctx: AuthContext, key: string): Promise<string | null> {
   const project = await prisma.project.findFirst({

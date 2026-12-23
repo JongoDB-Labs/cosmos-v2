@@ -1,8 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
-import { getVisibleProjectIds } from "@/lib/rbac/project-access";
-import { canReadInProject } from "@/lib/rbac/require-project-read";
+import { getReadableProjectIds } from "@/lib/work-items/query/scope";
 import type { AllocationProject, AllocationTeam, AllocationTotal, AllocationTotalOnly } from "./allocation";
 
 /**
@@ -39,8 +38,8 @@ export async function loadAllocationTotals(
   const { valid, membershipRows } = await readAllocations(ctx, ids, [projectId]);
 
   // Which other projects may be named. Total-only callers name nothing, so they
-  // skip the per-project checks entirely. THIS project is always named: the
-  // route already checked the caller reads it.
+  // skip the access checks entirely. THIS project is always named: the route
+  // already checked the caller reads it.
   const nameable = new Set<string>([projectId]);
   if (!opts.totalOnly) {
     const others = [...new Set(membershipRows.map((m) => m.projectId))].filter((id) => id !== projectId);
@@ -79,7 +78,9 @@ export async function readAllocations(ctx: AuthContext, orgMemberIds: string[], 
           allocationPercent: true,
           project: { select: { name: true, key: true } },
           teamMembers: {
-            where: { team: { projectId: { in: teamProjectIds } } },
+            // orgId too: a hand-made team with another org's id on this org's
+            // project must not lend its name or % to this org's people.
+            where: { team: { orgId: ctx.orgId, projectId: { in: teamProjectIds } } },
             select: {
               allocationPercent: true,
               team: { select: { id: true, name: true, projectId: true } },
@@ -94,27 +95,29 @@ export async function readAllocations(ctx: AuthContext, orgMemberIds: string[], 
 }
 
 /**
- * Of `projectIds`, the ones this caller may see by name: visible to them AND
- * passing the policy-aware PROJECT_READ and ANALYTICS_READ checks, the same
- * checks the project's own detail API and staffing screen make.
+ * Of `projectIds`, the ones this caller may see by name: passing the
+ * policy-aware PROJECT_READ and ANALYTICS_READ checks, the same checks the
+ * project's own detail API and staffing screen make.
+ *
+ * Asked once for the whole org per action (USMCPO-89), not once per project:
+ * `getReadableProjectIds` applies the key's project limit, the action's bit,
+ * owner break-glass, team scoping and deny rules (with `in_project`) in one
+ * pass: the same checks `canReadInProject` makes for one project. (It checks
+ * the bit before the owner shortcut; an owner session holds every bit, so the
+ * order changes nothing.) PROJECT_READ
+ * through it also covers what `getVisibleProjectIds` checks, so that is not
+ * asked separately.
  */
 export async function nameableProjectIds(ctx: AuthContext, projectIds: string[]): Promise<Set<string>> {
-  const out = new Set<string>();
   const ids = [...new Set(projectIds)];
-  if (ids.length === 0) return out;
-  const visible = await getVisibleProjectIds(ctx, ids);
-  const ok = await Promise.all(
-    ids.map(
-      async (id) =>
-        visible.has(id) &&
-        (await canReadInProject(ctx, id, "PROJECT_READ")) &&
-        (await canReadInProject(ctx, id, "ANALYTICS_READ")),
-    ),
-  );
-  ids.forEach((id, i) => {
-    if (ok[i]) out.add(id);
-  });
-  return out;
+  if (ids.length === 0) return new Set();
+  const [projectRead, analyticsRead] = await Promise.all([
+    getReadableProjectIds(ctx, "PROJECT_READ"),
+    getReadableProjectIds(ctx, "ANALYTICS_READ"),
+  ]);
+  const readable = new Set(projectRead);
+  const analytics = new Set(analyticsRead);
+  return new Set(ids.filter((id) => readable.has(id) && analytics.has(id)));
 }
 
 /**
