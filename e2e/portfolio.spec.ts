@@ -7,7 +7,8 @@ import type { Browser, Page } from "@playwright/test";
  * Seeded through the v1 API as Alice (org ADMIN). Bob (MEMBER) is the viewer,
  * MANAGER of project A only.
  *  - A has an active PI and an active sprint with two items.
- *  - Carol: 60% on A, 50% on B. Bob has no % on A, so he is not over 100%. B is team-scoped and Bob is not on it, so to
+ *  - Carol: 60% on A, 50% on B, so always over 100%. Bob has no % on A, but other specs may give him %s elsewhere,
+ *    so the "Over 100% only" check follows each row's own icon. B is team-scoped and Bob is not on it, so to
  *    him it is "Other", never named.
  *
  * Other specs give the same seeded people %s on their own projects, and may

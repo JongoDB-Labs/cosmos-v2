@@ -28,6 +28,36 @@ const EMAIL = process.env.E2E_EMAIL ?? "alice@test.local";
 // The seeded "TEST" project (test-fixtures.ts); matched case-insensitively.
 const KEY = process.env.E2E_PROJECT_KEY ?? "test";
 
+/**
+ * A Portfolio view's own "ready" check (USMCPO-93): the view switch marks THAT
+ * view as the current page, so a wrong view can't pass for it. Called before
+ * the goto, so the Calendar can listen for its two data requests and then wait
+ * for an EVENT chip: an empty grid scans clean and proves nothing. `[title]`
+ * because the overlay legend also draws a `.pc-chip` swatch, with no title,
+ * even when there are no events.
+ */
+const portfolioView = (label: string, opts: { calendar?: true } = {}) => (page: Page) => {
+  const data = opts.calendar
+    ? [
+        page.waitForResponse((r) => /\/program-events\?/.test(r.url()) && r.ok(), { timeout: 30_000 }),
+        page.waitForResponse((r) => /\/event-categories\?/.test(r.url()) && r.ok(), { timeout: 30_000 }),
+      ]
+    : [];
+  // Awaited below; this only keeps an early test failure from also reporting
+  // these as unhandled rejections.
+  for (const d of data) d.catch(() => undefined);
+  return async () => {
+    await expect(
+      page.getByRole("navigation", { name: "Portfolio views" }).getByRole("link", { name: label }),
+      `Portfolio did not open on its ${label} view`,
+    ).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
+    await Promise.all(data);
+    if (opts.calendar) {
+      await expect(page.locator(".pc-chip[title]").first(), "the Portfolio calendar drew no events").toBeVisible({ timeout: 30_000 });
+    }
+  };
+};
+
 // Routes that render for the seeded CI org (org + ADMIN + the "TEST" project &
 // its default KANBAN board). The kanban board is reached via a STATIC path:
 // /projects/{key} server-redirects to /projects/{key}/boards/{id}, so no
@@ -37,31 +67,6 @@ const KEY = process.env.E2E_PROJECT_KEY ?? "test";
  * browser somewhere else. Those need an extra wait before anything inspects the
  * page; see the note at the goto below.
  */
-/**
- * A Portfolio view's own "ready" check (USMCPO-93): the view switch marks THAT
- * view as the current page, so a wrong view can't pass for it. Called before
- * the goto, so the Calendar can listen for its two data requests and then wait
- * for an event chip: an empty grid scans clean and proves nothing.
- */
-const portfolioView = (label: string, opts: { calendar?: true } = {}) => (page: Page) => {
-  const data = opts.calendar
-    ? [
-        page.waitForResponse((r) => /\/program-events\?/.test(r.url()) && r.ok(), { timeout: 30_000 }),
-        page.waitForResponse((r) => /\/event-categories\?/.test(r.url()) && r.ok(), { timeout: 30_000 }),
-      ]
-    : [];
-  return async () => {
-    await expect(
-      page.getByRole("navigation", { name: "Portfolio views" }).getByRole("link", { name: label }),
-      `Portfolio did not open on its ${label} view`,
-    ).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
-    await Promise.all(data);
-    if (opts.calendar) {
-      await expect(page.locator(".pc-chip").first(), "the Portfolio calendar drew no events").toBeVisible({ timeout: 30_000 });
-    }
-  };
-};
-
 const PAGES: Array<{ name: string; path: string; redirects?: true; ready?: (page: Page) => () => Promise<void> }> = [
   { name: "overview", path: "" },
   // Top-level sidebar nav.

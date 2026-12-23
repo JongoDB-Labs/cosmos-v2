@@ -38,8 +38,8 @@ export async function loadAllocationTotals(
   const { valid, membershipRows } = await readAllocations(ctx, ids, [projectId]);
 
   // Which other projects may be named. Total-only callers name nothing, so they
-  // skip the per-project checks entirely. THIS project is always named: the
-  // route already checked the caller reads it.
+  // skip the access checks entirely. THIS project is always named: the route
+  // already checked the caller reads it.
   const nameable = new Set<string>([projectId]);
   if (!opts.totalOnly) {
     const others = [...new Set(membershipRows.map((m) => m.projectId))].filter((id) => id !== projectId);
@@ -102,7 +102,9 @@ export async function readAllocations(ctx: AuthContext, orgMemberIds: string[], 
  * Asked once for the whole org per action (USMCPO-89), not once per project:
  * `getReadableProjectIds` applies the key's project limit, the action's bit,
  * owner break-glass, team scoping and deny rules (with `in_project`) in one
- * pass, the same steps `canReadInProject` takes for one project. PROJECT_READ
+ * pass: the same checks `canReadInProject` makes for one project. (It checks
+ * the bit before the owner shortcut; an owner session holds every bit, so the
+ * order changes nothing.) PROJECT_READ
  * through it also covers what `getVisibleProjectIds` checks, so that is not
  * asked separately.
  */
@@ -113,8 +115,9 @@ export async function nameableProjectIds(ctx: AuthContext, projectIds: string[])
     getReadableProjectIds(ctx, "PROJECT_READ"),
     getReadableProjectIds(ctx, "ANALYTICS_READ"),
   ]);
-  const both = new Set(projectRead.filter((id) => analyticsRead.includes(id)));
-  return new Set(ids.filter((id) => both.has(id)));
+  const readable = new Set(projectRead);
+  const analytics = new Set(analyticsRead);
+  return new Set(ids.filter((id) => readable.has(id) && analytics.has(id)));
 }
 
 /**

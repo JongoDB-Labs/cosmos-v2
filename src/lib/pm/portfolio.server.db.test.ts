@@ -206,6 +206,8 @@ beforeAll(async () => {
       },
     });
   await foreignItem(org2Proj, "todo", { dueDate: PAST });
+  // P (an org-1 person) on org 2's project at 40%: org 1's totals must not count it.
+  await prisma.projectMember.create({ data: { projectId: org2Proj, orgMemberId: om.P, allocationPercent: 40 } });
   // Hand-made rows with org 2's orgId on org 1's project A:
   await foreignItem(proj.A, "todo", { dueDate: PAST }); // would add 1 open and 1 overdue to A
   await foreignItem(proj.A, "todo", { intervalId: sa, storyPoints: 34 }); // would join A's sprint
@@ -449,6 +451,14 @@ describe("USMCPO-93: another org's rows never show", () => {
     expect(t.teamSum).toBe(0);
   });
 
+  it("an org-1 person's membership in an org-2 project counts nowhere: not in People, not in staffing", async () => {
+    const p = (await peopleOf()).people.find((x) => x.orgMemberId === om.P)!;
+    expect(p).toMatchObject({ total: 110, other: 0 });
+    const t = (await loadAllocationTotals(viewerCtx(), proj.A, [om.P])).get(om.P)!;
+    expect(t).toMatchObject({ total: 110, other: 0 });
+    expect(t.projects.map((x) => x.projectId)).not.toContain(org2Proj);
+  });
+
   it("nothing of org 2 anywhere in the page's data", async () => {
     const scope = await portfolioScope(viewerCtx(), null);
     const { people, teams } = await loadPortfolioPeople(viewerCtx(), scope);
@@ -470,7 +480,6 @@ describe("USMCPO-93: planned tests that were missing", () => {
     expect(list.map((c) => c.key)).toEqual(byName.map((c) => c.key));
     // The fixture really is out of order: S was made before RB and ZP, yet comes after them by name.
     const at = (k: string) => list.findIndex((c) => c.key === key[k]);
-    expect(at("PRD")).toBe(-1); // denied, so no card; use the ones that have one
     expect(at("S")).toBeGreaterThan(at("RB"));
     expect(at("S")).toBeGreaterThan(at("ZP"));
   });

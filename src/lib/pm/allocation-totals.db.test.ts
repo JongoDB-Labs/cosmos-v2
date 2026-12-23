@@ -177,9 +177,13 @@ describe("loadAllocationTotals", () => {
 
   it("total-only mode names nothing and asks no access question", async () => {
     const spy = vi.spyOn(readScope, "getReadableProjectIds");
-    const m = await load([om.Q, om.Y, om.P], { totalOnly: true });
-    expect(spy).not.toHaveBeenCalled();
-    spy.mockRestore();
+    let m!: Awaited<ReturnType<typeof load>>;
+    try {
+      m = await load([om.Q, om.Y, om.P], { totalOnly: true });
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
     expect(m.get(om.Q)).toMatchObject({ total: 80, anySet: true, projects: [] });
     expect(m.get(om.Y)!.anySet).toBe(false);
     expect(m.get(om.P)!.total).toBe(130);

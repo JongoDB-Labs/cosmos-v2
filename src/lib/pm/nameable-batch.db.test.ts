@@ -221,7 +221,8 @@ describe("nameableProjectIds and sprintReadable: same answer as the per-project 
 /**
  * One org of `n` projects, the same shape at every size: one team-scoped
  * project the viewer is on (so the membership reads run), an in_project rule,
- * and a person on EVERY project (so staffing's per-project checks grow today).
+ * and a person on EVERY project (so a per-project check in staffing would grow
+ * with the org, as it did before USMCPO-89).
  */
 async function sizedOrg(n: number) {
   const org = await newOrg(`qc${n}`);
