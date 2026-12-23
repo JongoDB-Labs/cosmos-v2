@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.4",
+    date: "2026-12-23",
+    title: "A board named \"New\" opens from its tab",
+    highlights: [
+      {
+        kind: "fix",
+        text: "A board named \"New\" now opens from its tab. Before, its tab opened the new-board page instead.",
+      },
+    ],
+  },
+  {
     version: "2.591.3",
     date: "2026-12-22",
     title: "Creating many items from a plan holds others up for less time",
