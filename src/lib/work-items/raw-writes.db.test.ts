@@ -15,6 +15,7 @@ import { createWorkItemRows, rebuildTagMirror, setTagMirrorOfNewItems } from "./
 import { RECORDED_BY_CALLER, recordEvents, recordEventsInOneStatement, type DomainEventInput, type WriteMeta } from "./events.server";
 import { insertAssigneeRows, insertCreatedActivities } from "./batch/rows.server";
 import { makeBatchWorld, type BatchWorld } from "./batch/__tests__/world";
+import { addLabelsToNewItems, resolveLabels, setLabelsForMany } from "./labels";
 
 let w: BatchWorld;
 let status = "";
@@ -266,6 +267,47 @@ describe("each raw writer's foreign-key failure is the ORM's P2003 (a 400), neve
     const [a] = await newItems(1);
     expect(await failure(insertAssigneeRows(prisma, [{ workItemId: a, userId: nobody(), sortOrder: 0 }]))).toEqual({ code: "P2003", status: 400 });
   });
+  it("resolveLabels, an unknown org", async () => {
+    expect(await failure(resolveLabels(prisma, nobody(), [`fk-${randomUUID()}`]))).toEqual({ code: "P2003", status: 400 });
+  });
+  it("addLabelsToNewItems, a tag that exists and an unknown item", async () => {
+    const tag = `fk-${randomUUID()}`;
+    await resolveLabels(prisma, w.orgId, [tag]);
+    expect(await failure(addLabelsToNewItems(prisma, w.orgId, [{ workItemId: nobody(), names: [tag] }], META))).toEqual({ code: "P2003", status: 400 });
+  });
+  it("setLabelsForMany, a tag and an unknown item", async () => {
+    expect(await failure(setLabelsForMany(prisma, w.orgId, [nobody()], [`fk-${randomUUID()}`], META))).toEqual({ code: "P2003", status: 400 });
+  });
+});
+
+describe("resolveLabels in a real deadlock", () => {
+  it("the loser gets P2034 (which the commit retries, and is a 409), the other commits", async () => {
+    // Each side adds a new label, waits for the other, then adds the other's:
+    // the unique check waits on the other's uncommitted row, both ways.
+    const [a, b] = [`dl-a-${randomUUID()}`, `dl-b-${randomUUID()}`];
+    let arrived = 0;
+    let open!: () => void;
+    const barrier = new Promise<void>((r) => (open = r));
+    const arrive = () => {
+      if (++arrived === 2) open();
+      return barrier;
+    };
+    const side = (first: string, second: string) =>
+      prisma.$transaction(
+        async (tx) => {
+          await resolveLabels(tx, w.orgId, [first]);
+          await arrive();
+          return resolveLabels(tx, w.orgId, [second]);
+        },
+        { timeout: 10_000, maxWait: 10_000 },
+      );
+    const settled = await Promise.allSettled([side(a, b), side(b, a)]);
+    expect(settled.filter((s) => s.status === "fulfilled")).toHaveLength(1);
+    const lost = settled.find((s) => s.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+    expect((lost.reason as Prisma.PrismaClientKnownRequestError).code).toBe("P2034");
+    expect(handleApiError(lost.reason).status).toBe(409);
+  }, 15_000);
 });
 
 describe("logAuditMany's raw insert carries the ORM's error codes", () => {

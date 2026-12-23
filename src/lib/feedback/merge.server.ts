@@ -1,4 +1,5 @@
 import type { FeedbackStatus, Prisma } from "@prisma/client";
+import { isWriteConflict } from "@/lib/db/raw-write-errors";
 
 /**
  * Merging one feedback item (the duplicate) into another (the survivor), and
@@ -249,9 +250,9 @@ export async function undoMerge(
 
 /**
  * Postgres gave up on a transaction because another one held what it needed
- * (a deadlock, or a serialization failure). The caller answers "try again".
+ * (a deadlock, or a serialization failure; from the ORM or a raw statement
+ * such as this file's FOR UPDATE). The caller answers "try again".
  */
 export function isTxConflict(e: unknown): boolean {
-  const err = e as { code?: string; meta?: { code?: string } } | null;
-  return err?.code === "P2034" || (err?.code === "P2010" && (err.meta?.code === "40P01" || err.meta?.code === "40001"));
+  return (e as { code?: string } | null)?.code === "P2034" || isWriteConflict(e);
 }
