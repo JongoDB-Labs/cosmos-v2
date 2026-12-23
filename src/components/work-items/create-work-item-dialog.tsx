@@ -858,14 +858,23 @@ export function CreateWorkItemDialog({
             {teams.length > 0 && (
               <div className="space-y-1">
                 <Label className="text-xs">Team</Label>
+                {/* The closed select cuts a long name (USMCPO-96): its
+                    tooltip holds the picked team. A team no longer in the
+                    list reads "Unknown team", not the first option. */}
                 <select
                   aria-label="Team"
                   value={teamId ?? ""}
                   onChange={(e) => setTeamId(e.target.value || null)}
                   className={fieldClass}
                   disabled={submitting}
+                  title={!teamId ? "No team" : (teams.find((t) => t.id === teamId)?.name ?? "Unknown team")}
                 >
                   <option value="">No team</option>
+                  {teamId && !teams.some((t) => t.id === teamId) && (
+                    <option value={teamId} disabled>
+                      Unknown team
+                    </option>
+                  )}
                   {teams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}

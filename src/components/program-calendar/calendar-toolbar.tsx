@@ -16,6 +16,7 @@ import {
 import type { ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LONG_NAME_TEXT } from "@/components/ui/long-name";
 import type { ChipCategory } from "./event-chip";
 
 export type CalendarViewMode = "day" | "week" | "month";
@@ -152,7 +153,8 @@ export function CalendarToolbar({
                 checked={selectedOwners.includes(o.key)}
                 onCheckedChange={() => onToggleOwner(o.key)}
               >
-                <span className="flex-1 truncate">{o.label}</span>
+                {/* A long owner (a team name) wraps, not cut (USMCPO-96). */}
+                <span className={cn("flex-1", LONG_NAME_TEXT)}>{o.label}</span>
                 <span className="ml-2 tabular-nums text-xs text-muted-foreground">{o.count}</span>
               </DropdownMenuCheckboxItem>
             ))}

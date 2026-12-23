@@ -6,6 +6,7 @@ import { ChevronDownIcon, CheckIcon, SearchIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { optionMatches, type SearchableOption } from "@/components/ui/searchable-select";
+import { LONG_NAME_SEARCH_LIST, LONG_NAME_TEXT } from "@/components/ui/long-name";
 
 /**
  * The multi-select sibling of <SearchableSelect>: a dropdown with a built-in
@@ -36,6 +37,7 @@ export function SearchableMultiSelect({
   className,
   contentClassName,
   disabled,
+  longLabels = false,
   id,
   name,
   "aria-label": ariaLabel,
@@ -57,6 +59,12 @@ export function SearchableMultiSelect({
   /** Classes for the popup container. */
   contentClassName?: string;
   disabled?: boolean;
+  /**
+   * As on <SearchableSelect> (USMCPO-96): for lists of long names. The
+   * trigger's tooltip lists EVERY pick (its text stops at `maxLabels`), the
+   * popup gets a steady width that can be wider than the trigger, and rows wrap.
+   */
+  longLabels?: boolean;
   id?: string;
   name?: string;
   "aria-label"?: string;
@@ -120,7 +128,10 @@ export function SearchableMultiSelect({
                 {placeholder}
               </span>
             ) : (
-              <span className="line-clamp-1 flex-1 text-left">
+              <span
+                className="line-clamp-1 flex-1 text-left"
+                title={longLabels ? vals.map((v) => v.label).join(", ") : undefined}
+              >
                 {vals
                   .slice(0, maxLabels)
                   .map((v) => v.label)
@@ -141,6 +152,7 @@ export function SearchableMultiSelect({
           <Combobox.Popup
             className={cn(
               "relative isolate z-50 max-h-(--available-height) w-(--anchor-width) min-w-[12rem] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+              longLabels && LONG_NAME_SEARCH_LIST,
               contentClassName,
             )}
           >
@@ -171,13 +183,13 @@ export function SearchableMultiSelect({
                 >
                   {item.description ? (
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="line-clamp-1">{item.label}</span>
+                      <span className={longLabels ? LONG_NAME_TEXT : "line-clamp-1"}>{item.label}</span>
                       <span id={`${descId}-${item.value}`} aria-hidden="true" className="line-clamp-2 text-xs text-muted-foreground">
                         {item.description}
                       </span>
                     </span>
                   ) : (
-                    <span className="line-clamp-1 flex-1">{item.label}</span>
+                    <span className={cn("flex-1", longLabels ? LONG_NAME_TEXT : "line-clamp-1")}>{item.label}</span>
                   )}
                   <Combobox.ItemIndicator
                     render={

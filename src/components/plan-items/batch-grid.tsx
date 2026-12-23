@@ -366,6 +366,7 @@ export function BatchGrid({
                       options={teamOptions}
                       className="w-full"
                       disabled={!refs.projectAccess}
+                      longLabels
                     />
                   </td>
                   <td className="px-2 py-1.5">
@@ -500,6 +501,7 @@ export function DefaultTeam({
         }}
         options={refs.teams.map((t) => ({ value: t.id, label: t.name }))}
         className="w-64"
+        longLabels
       />
       {missing > 0 ? (
         <span className="text-xs text-muted-foreground">

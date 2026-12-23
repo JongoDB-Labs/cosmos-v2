@@ -3,6 +3,7 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SYSTEM_FIELDS, type FieldRef } from "@/lib/workflow/definition";
 import { cn } from "@/lib/utils";
+import { CutName, LONG_NAME_LIST, LONG_NAME_TEXT, labelFrom } from "@/components/ui/long-name";
 
 /** A labelled single choice; `value` "" shows the placeholder. */
 export function Pick({
@@ -13,6 +14,8 @@ export function Pick({
   placeholder = "Choose…",
   className,
   disabled,
+  longLabels = false,
+  unknownLabel = "",
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -21,7 +24,37 @@ export function Pick({
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  /**
+   * For long labels (team or sprint names: up to 80 characters, maybe with no
+   * spaces). The closed value is cut with "…" and the full label in its
+   * tooltip, the trigger stops at its box, and the list opens below, as wide as
+   * its longest label up to a cap, with labels wrapping. Opt-in (USMCPO-96).
+   */
+  longLabels?: boolean;
+  /** With `longLabels`: what a value missing from `options` reads as. */
+  unknownLabel?: string;
 }) {
+  if (longLabels) {
+    // An explicit map: the shared derivation skips the <span> children below
+    // and would show the raw value (a team or sprint id).
+    const labels: Record<string, string> = Object.fromEntries(options.map((o) => [o.value, o.label]));
+    return (
+      <Select items={labels} value={value || null} onValueChange={(v) => v && onChange(String(v))} disabled={disabled}>
+        <SelectTrigger aria-label={label} size="sm" className={cn("min-w-32 max-w-full", className)}>
+          <SelectValue className="min-w-0" placeholder={placeholder}>
+            {(v: string | null) => (v ? <CutName name={labelFrom(labels, v, unknownLabel)} /> : placeholder)}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false} className={LONG_NAME_LIST}>
+          {options.map((o) => (
+            <SelectItem key={o.value} value={o.value}>
+              <span className={LONG_NAME_TEXT}>{o.label}</span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
   return (
     <Select value={value || null} onValueChange={(v) => v && onChange(String(v))} disabled={disabled}>
       <SelectTrigger aria-label={label} size="sm" className={cn("min-w-32", className)}>

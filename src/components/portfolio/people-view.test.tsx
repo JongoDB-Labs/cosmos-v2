@@ -143,3 +143,18 @@ describe("PeopleView (USMCPO-60)", () => {
     expect(legend.textContent).toBe("AlphaBravoOther");
   });
 });
+
+// USMCPO-96: a long team name must not push the row. The select is capped at
+// 192px (its label can shrink) and its tooltip holds the picked option's text.
+describe("PeopleView — long team name (USMCPO-96)", () => {
+  const LONG = "W".repeat(80);
+  it("the Team select is capped, with the option text in its tooltip", () => {
+    render(<PeopleView orgSlug="acme" projects={projects} people={people} teams={[...teams, { teamId: "t-long", name: LONG, projectKey: "A" }]} />);
+    const team = screen.getByRole("combobox");
+    expect(team).toHaveAttribute("title", "All teams");
+    fireEvent.change(team, { target: { value: "t-long" } });
+    expect(team).toHaveAttribute("title", `${LONG} (A)`);
+    expect((team.getAttribute("class") ?? "").split(/\s+/)).toEqual(expect.arrayContaining(["min-w-0", "max-w-48"]));
+    expect((team.closest("label")!.getAttribute("class") ?? "").split(/\s+/)).toContain("min-w-0");
+  });
+});
