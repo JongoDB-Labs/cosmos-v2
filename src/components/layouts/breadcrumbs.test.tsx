@@ -109,3 +109,63 @@ describe("every built-in board name survives the breadcrumb round-trip", () => {
     expect(wrong).toEqual([]);
   });
 });
+
+// USMCPO-98 item 1: the Team layout header publishes exact href → tab name.
+describe("buildCrumbs with a tab-name map", () => {
+  const orgs = [{ slug: "acme", name: "Acme" }];
+  const P = "/acme/projects/TLDEMO";
+  const head = [
+    { label: "Acme", href: "/acme" },
+    { label: "Projects", href: "/acme/projects" },
+    { label: "TLDEMO", href: P },
+  ];
+  const ID = "50a5fcbb-b7a0-4aaf-98dd-04815f829144";
+
+  it("a slug board URL in the map ends with its tab name", () => {
+    expect(buildCrumbs(`${P}/boards/main-sprint`, orgs, { [`${P}/boards/main-sprint`]: "Sprint" })).toEqual([
+      ...head,
+      { label: "Sprint", href: `${P}/boards/main-sprint` },
+    ]);
+  });
+
+  it("an id board URL in the map ends with its tab name (the id segment is dropped today)", () => {
+    expect(buildCrumbs(`${P}/boards/${ID}`, orgs, { [`${P}/boards/${ID}`]: "Dashboard" })).toEqual([
+      ...head,
+      { label: "Dashboard", href: `${P}/boards/${ID}` },
+    ]);
+  });
+
+  it("a slot page in the map shows the tab name, with no 'Slot' crumb", () => {
+    expect(buildCrumbs(`${P}/slot/planning`, orgs, { [`${P}/slot/planning`]: "Planning" })).toEqual([
+      ...head,
+      { label: "Planning", href: `${P}/slot/planning` },
+    ]);
+  });
+
+  it("a page under a mapped board keeps today's crumbs", () => {
+    const labels = { [`${P}/boards/team-dash`]: "Dashboard" };
+    expect(buildCrumbs(`${P}/boards/team-dash/builder`, orgs, labels)).toEqual(buildCrumbs(`${P}/boards/team-dash/builder`, orgs));
+  });
+
+  it("another project's map does not match", () => {
+    const labels = { "/acme/projects/OTHER/boards/main-sprint": "Sprint" };
+    expect(buildCrumbs(`${P}/boards/main-sprint`, orgs, labels)).toEqual(buildCrumbs(`${P}/boards/main-sprint`, orgs));
+  });
+
+  it("an exact map hit on a page outside a project is ignored", () => {
+    const labels = { "/acme/settings/members": "Members tab" };
+    expect(buildCrumbs("/acme/settings/members", orgs, labels)).toEqual([
+      { label: "Acme", href: "/acme" },
+      { label: "Settings", href: "/acme/settings" },
+      { label: "Members", href: "/acme/settings/members" },
+    ]);
+  });
+
+  it("with no map, a slot page keeps today's output", () => {
+    expect(buildCrumbs(`${P}/slot/planning`, orgs)).toEqual([
+      ...head,
+      { label: "Slot", href: `${P}/slot` },
+      { label: "Planning", href: `${P}/slot/planning` },
+    ]);
+  });
+});

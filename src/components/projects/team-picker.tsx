@@ -2,7 +2,8 @@
 
 import { useEffect, useId, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Lock } from "lucide-react";
+import { Popover } from "@base-ui/react/popover";
+import { Info, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useTeamLayout } from "@/components/projects/team-layout-context";
@@ -16,7 +17,7 @@ import {
   type SlotKey,
 } from "@/lib/projects/team-layout";
 
-/** The picker's help, shown when pointing at it (and under the team name in its tooltip). */
+/** The picker's help, in the picked team name's tooltip, under the name. */
 const PICKER_HELP = "Filters the five board tabs. It does not change who can see what.";
 /** List labels may wrap anywhere, so a long name with no spaces still fits (USMCPO-88). */
 const ITEM_TEXT = "min-w-0 whitespace-normal [overflow-wrap:anywhere]";
@@ -106,6 +107,11 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
   // or the builder. (A board URL the list does not hold: unknown, no note.)
   const unused = !page.slotPage && !slotOfBoard && !(page.boardUrl && !page.board);
   const labels: Record<string, string> = { [ALL_TEAMS]: "All teams", ...Object.fromEntries(teams.map((t) => [t.id, t.name])) };
+  const statusText = locked
+    ? `This board belongs to ${teamName(locked.teamId)}${fallbackNote ? `. ${fallbackNote}` : ""}`
+    : unused
+      ? "Team filter not used on this page"
+      : null;
 
   return (
     // Long team names must not push the tabs and the settings button out of
@@ -114,11 +120,7 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
     // projects, so the cap lives here, not there. A cut-off name can still be
     // read in full (USMCPO-88): the picked team's tooltip holds it, and the
     // list wraps it.
-    <div
-      data-testid="team-picker"
-      className="flex min-w-0 max-w-sm items-center gap-2"
-      title={PICKER_HELP}
-    >
+    <div data-testid="team-picker" className="flex min-w-35 max-w-sm items-center gap-2">
       <Select
         items={labels}
         value={headerTeamId ?? ALL_TEAMS}
@@ -128,7 +130,7 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
           size="sm"
           aria-label="Team"
           aria-describedby={unused ? noteId : undefined}
-          className={cn("h-7 min-w-0 max-w-40 text-xs", unused && "opacity-60")}
+          className={cn("h-7 min-w-24 max-w-40 text-xs", unused && "opacity-60")}
         >
           <SelectValue className="min-w-0">
             {(v: string | null) => {
@@ -159,24 +161,45 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
           ))}
         </SelectContent>
       </Select>
-      {locked && (
-        <span
-          role="note"
-          className="flex min-w-0 max-w-32 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
-          aria-label={`This board belongs to ${teamName(locked.teamId)}`}
-          title={teamName(locked.teamId)}
-        >
-          <Lock className="h-3 w-3 shrink-0" aria-hidden />
-          <span className="truncate">{teamName(locked.teamId)}</span>
-        </span>
-      )}
-      {fallbackNote && (
-        <span className="min-w-0 truncate text-xs text-muted-foreground" title={fallbackNote}>
-          {fallbackNote}
-        </span>
-      )}
+      {/* One fixed spot for the lock and the notes (USMCPO-98): it is always
+          there and never changes width, so the tabs after the picker never
+          move between pages. The text is the button's name and opens in a
+          small popup on click, tap, Enter/Space or mouse hover. */}
+      <span
+        data-testid="team-picker-status"
+        className="flex size-6 shrink-0 items-center justify-center [@media(pointer:coarse)]:size-9"
+      >
+        {statusText && (
+          <Popover.Root key={statusText}>
+            <Popover.Trigger
+              openOnHover
+              render={
+                <button
+                  type="button"
+                  aria-label={statusText}
+                  // No dimming: the icon is the button's only visible cue, so it keeps 3:1 contrast.
+                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground [@media(pointer:coarse)]:size-9"
+                />
+              }
+            >
+              {locked ? <Lock className="h-3.5 w-3.5" aria-hidden /> : <Info className="h-3.5 w-3.5" aria-hidden />}
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner side="bottom" align="start" sideOffset={4} className="isolate z-50">
+                <Popover.Popup className="z-50 max-w-xs rounded-lg bg-popover p-3 text-xs break-words text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none">
+                  {/* A paragraph, not base-ui's default <h2>: a hover must not add a heading. */}
+                  <Popover.Title render={<p />} className="mb-1 font-medium">
+                    {locked ? "Board team" : "Team filter"}
+                  </Popover.Title>
+                  <Popover.Description className="text-muted-foreground">{statusText}</Popover.Description>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+      </span>
       {unused && (
-        <span id={noteId} className="min-w-0 truncate text-xs text-muted-foreground">
+        <span id={noteId} className="sr-only">
           Team filter not used on this page
         </span>
       )}

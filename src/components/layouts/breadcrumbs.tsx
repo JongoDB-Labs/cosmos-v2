@@ -3,15 +3,28 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useCrumbTail } from "@/lib/navigation/crumb-tail-store";
 
 export type Crumb = { label: string; href: string };
 
+/**
+ * `labels` maps exact hrefs to tab names; the Team layout header publishes it
+ * (USMCPO-98). On a project page it names, the trail is org › Projects › key ›
+ * that name. Everything else is built from the URL as before.
+ */
 export function buildCrumbs(
   pathname: string,
   orgs: { slug: string; name: string }[],
+  labels?: Record<string, string>,
 ): Crumb[] {
   const segments = pathname.split("/").filter(Boolean);
   if (segments.length === 0) return [];
+
+  const tabName = labels?.[pathname];
+  if (tabName && segments[1] === "projects" && segments.length >= 4) {
+    const head = buildCrumbs("/" + segments.slice(0, 3).join("/"), orgs);
+    return [...head, { label: tabName, href: pathname }];
+  }
 
   const orgSlug = segments[0];
   const org = orgs.find((o) => o.slug === orgSlug);
@@ -81,7 +94,8 @@ export function Breadcrumbs({
   orgs: { slug: string; name: string }[];
 }) {
   const pathname = usePathname();
-  const crumbs = buildCrumbs(pathname, orgs);
+  const labels = useCrumbTail((s) => s.tail?.labels);
+  const crumbs = buildCrumbs(pathname, orgs, labels);
   if (crumbs.length === 0) return null;
 
   return (

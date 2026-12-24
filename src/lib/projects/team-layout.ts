@@ -139,8 +139,11 @@ export interface LayoutTabs {
   /** Always 5, in SLOTS order. */
   slots: SlotTab[];
   roadmapGoals: { href: string; links: RoadmapGoalsLink[] } | null;
-  /** Ordered, not hidden. */
+  /** Ordered, not hidden; without the roadmap boards below. */
   more: MoreEntry[];
+  /** ROADMAP boards, ordered, not hidden, when the roadmap feature is on: they
+   *  sit in Roadmap & Goals instead of More (USMCPO-98). */
+  roadmapBoards: MoreEntry[];
   /** Every More token, visible and hidden, in resolved order. */
   moreSequence: string[];
   hidden: MoreEntry[];
@@ -256,13 +259,20 @@ export function layoutTabs(input: LayoutTabsInput): LayoutTabs {
     })
     .map((x) => x.entry);
   const hiddenSet = new Set(input.layoutHiddenIds);
-  const more = ordered.filter((e) => !hiddenSet.has(e.token));
+  // A roadmap board moves to Roadmap & Goals only while the feature is on, so
+  // that menu (which then always holds the Roadmap link) is there to hold it.
+  // It keeps its place in moreSequence, so saved order survives a toggle.
+  const roadmapOn = enabledFeatures.includes("roadmap");
+  const isRoadmapBoard = (e: MoreEntry) => roadmapOn && e.board?.type === "ROADMAP";
+  const more = ordered.filter((e) => !hiddenSet.has(e.token) && !isRoadmapBoard(e));
+  const roadmapBoards = ordered.filter((e) => !hiddenSet.has(e.token) && isRoadmapBoard(e));
   const hidden = ordered.filter((e) => hiddenSet.has(e.token));
 
   return {
     slots,
     roadmapGoals,
     more,
+    roadmapBoards,
     moreSequence: ordered.map((e) => e.token),
     hidden,
     defaultHref: defaultHref(input, slots),
