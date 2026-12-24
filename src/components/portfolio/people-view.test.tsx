@@ -158,3 +158,52 @@ describe("PeopleView — long team name (USMCPO-96)", () => {
     expect((team.closest("label")!.getAttribute("class") ?? "").split(/\s+/)).toContain("min-w-0");
   });
 });
+
+// USMCPO-90: the summary, the empty state and the legend match what is shown.
+describe("PeopleView — summary, empty state and legend (USMCPO-90)", () => {
+  const status = () => screen.getByRole("status").textContent;
+
+  it("the over-100% count follows the team and name filters (shown rows only)", () => {
+    setup();
+    expect(status()).toContain("2 people over 100%");
+    // Engineering (B) hides Big (230%): only Just over is shown and over.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "t-eng-b" } });
+    expect(status()).toContain("1 person over 100%");
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
+    // "ful" shows only Full (100%): nobody shown is over.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search by name" }), { target: { value: "ful" } });
+    expect(status()).toContain("0 people over 100%");
+    expect(screen.getByRole("status").style.color).toBe("");
+  });
+
+  it("with nobody at all, says no one is on these projects yet", () => {
+    render(<PeopleView orgSlug="acme" projects={projects} people={[]} teams={teams} />);
+    expect(screen.getByText("No people to show")).toBeTruthy();
+    expect(screen.getByText("No one is on these projects yet.")).toBeTruthy();
+    expect(screen.queryByText("No one here matches these filters.")).toBeNull();
+  });
+
+  it("with people hidden by the filters, says no one matches", () => {
+    setup();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search by name" }), { target: { value: "nobody-by-this-name" } });
+    expect(screen.getByText("No one here matches these filters.")).toBeTruthy();
+    expect(screen.queryByText("No one is on these projects yet.")).toBeNull();
+  });
+
+  it("legend has no Other when nobody has an Other share", () => {
+    const noOther = people.map((p) => ({ ...p, other: 0 }));
+    render(<PeopleView orgSlug="acme" projects={projects} people={noOther} teams={teams} />);
+    expect(screen.getByRole("list", { name: "Legend" }).textContent).toBe("AlphaBravo");
+  });
+
+  it("legend keeps Other while a search hides the person who has it", () => {
+    setup();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search by name" }), { target: { value: "ful" } });
+    expect(screen.getByRole("list", { name: "Legend" }).textContent).toBe("AlphaBravoOther");
+  });
+
+  it("legend shows Other alone when no project can be named but someone has an Other share", () => {
+    render(<PeopleView orgSlug="acme" projects={[]} people={[person({ userId: "o", name: "O", total: 50, anySet: true, other: 50 })]} teams={[]} />);
+    expect(screen.getByRole("list", { name: "Legend" }).textContent).toBe("Other");
+  });
+});

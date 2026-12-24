@@ -10,6 +10,9 @@ describe("sprintHealth (Portfolio cards, USMCPO-60)", () => {
   it("before the start: not started", () => {
     const h = sprintHealth({ ...sprint, total: 4, done: 0, now: at("2026-03-01T23:59:00Z") });
     expect(h.health).toBe("not_started");
+    // USMCPO-91: no "Day 1 of 14" before day 1.
+    expect(h.day).toBeNull();
+    expect(h.days).toBe(14);
   });
 
   it("the last day at noon is not ended: Day 14 of 14", () => {

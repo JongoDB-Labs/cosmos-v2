@@ -67,7 +67,9 @@ export function PeopleView({
   const colourIndex = useMemo(() => new Map(projects.map((p, i) => [p.projectId, i])), [projects]);
   const isOver = (p: PortfolioPerson) => p.anySet && allocationStatus(p.total) === "over";
   const scale = Math.max(150, ...people.map((p) => p.total));
-  const overCount = people.filter(isOver).length;
+  // "Other" is in the legend only when someone has an Other share. Based on
+  // everyone, not the shown rows, so the legend stays put while typing a search.
+  const anyOther = people.some((p) => p.other > 0);
 
   const shown = people.filter((p) => {
     if (team && !p.teamIds.includes(team)) return false;
@@ -75,6 +77,8 @@ export function PeopleView({
     if (search && !p.name.toLowerCase().includes(search.trim().toLowerCase())) return false;
     return true;
   });
+  // Counts the shown rows (USMCPO-90), so the line agrees with the list under it.
+  const overCount = shown.filter(isOver).length;
 
   const teamsByProject = useMemo(() => {
     const m = new Map<string, PortfolioTeam[]>();
@@ -138,7 +142,7 @@ export function PeopleView({
         {overCount} {overCount === 1 ? "person" : "people"} over 100%
       </p>
 
-      {projects.length > 0 && (
+      {(projects.length > 0 || anyOther) && (
         <ul aria-label="Legend" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--text-muted)]">
           {projects.map((p, i) => (
             <li key={p.projectId} className="flex items-center gap-1.5">
@@ -146,15 +150,20 @@ export function PeopleView({
               {p.name}
             </li>
           ))}
-          <li className="flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: OTHER_COLOUR }} aria-hidden />
-            Other
-          </li>
+          {anyOther && (
+            <li className="flex items-center gap-1.5">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: OTHER_COLOUR }} aria-hidden />
+              Other
+            </li>
+          )}
         </ul>
       )}
 
       {shown.length === 0 ? (
-        <EmptyState title="No people to show" description="No one here matches these filters." />
+        <EmptyState
+          title="No people to show"
+          description={people.length === 0 ? "No one is on these projects yet." : "No one here matches these filters."}
+        />
       ) : (
         <ul className="flex flex-col gap-3" aria-label="People">
           {shown.map((p) => {

@@ -420,7 +420,8 @@ async function portfolioView(
 
 /**
  * The projects in scope for Overview and Calendar, shared by both so they
- * cannot disagree about what the reader may see.
+ * cannot disagree about what the reader may see. (Named from when this page
+ * was Program Management; not renamed, to keep the diff small.)
  */
 async function programScope(ctx: AuthContext, requestedKey: string | null) {
   // Every project the viewer may see, narrowed exactly as the Projects list

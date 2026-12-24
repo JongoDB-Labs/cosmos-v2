@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.591.9",
+    date: "2026-12-24",
+    title: "Portfolio People and cards are clearer, and red text is readable in every theme",
+    highlights: [
+      {
+        kind: "fix",
+        text: "On Portfolio People, the \"over 100%\" count now matches the people shown after filters. With no one on the projects yet, it says so instead of \"No one here matches these filters\". The legend shows \"Other\" only when someone has an Other share.",
+      },
+      {
+        kind: "fix",
+        text: "Portfolio project cards no longer show \"Day 1\" before a sprint starts. Cancelled items no longer count toward a card's sprint progress or health.",
+      },
+      {
+        kind: "fix",
+        text: "Red warning text is now easy to read in dark mode and in every skin. This covers Portfolio, the staffing tracker's red pills and over-100% totals, and the vendor tracker's over-budget bar.",
+      },
+    ],
+  },
+  {
     version: "2.591.8",
     date: "2026-12-23",
     title: "Portfolio and staffing load faster",

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineRoute } from "@/lib/openapi/contract";
 
-// The Outlook overlay on Program Management's calendar: the caller's own main
+// The Outlook overlay on the Portfolio page's calendar: the caller's own main
 // Outlook calendar, through the caller's own Outlook Calendar connection.
 //
 // Internal, and `scopes: []`: no API key reaches it. It reads a person's
