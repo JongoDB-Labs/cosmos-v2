@@ -778,6 +778,7 @@ async function startHeaderSampler(page: Page) {
     const t0 = performance.now();
     const label = (e: Element | null) => (e ? `${e.tagName}:${e.getAttribute("aria-label") ?? (e.textContent ?? "").trim().slice(0, 18)}` : "none");
     const nav0 = document.querySelector('nav[aria-label="Project tabs"]') as HTMLElement;
+    let lastShell = "";
     const log = (m: string) => s.events.length < 25 && s.events.push(`${Math.round(performance.now() - t0)}ms ${m}`);
     const onScroll = (e: Event) => {
       const n = e.target as HTMLElement;
@@ -793,6 +794,12 @@ async function startHeaderSampler(page: Page) {
         return;
       }
       if (document.querySelector('nav[aria-label="Project tabs"]') !== nav0) log("nav element replaced");
+      // What sits left of the header: the sidebar's width and <main>'s left edge.
+      const aside = document.querySelector("aside")?.getBoundingClientRect();
+      const mainL = document.querySelector("main")?.getBoundingClientRect().left;
+      const shell = `aside=${aside ? `${Math.round(aside.left)}+${Math.round(aside.width)}` : "-"} main=${mainL === undefined ? "-" : Math.round(mainL)}`;
+      if (shell !== lastShell) log(shell);
+      lastShell = shell;
       const g = read();
       if (!s.base) s.base = g;
       for (const k of Object.keys(g)) {
