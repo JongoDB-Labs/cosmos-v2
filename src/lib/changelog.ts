@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.592.2",
+    date: "2026-12-24",
+    title: "Team picker tidy-up",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "The team picker in the project header now shares its long-name style with the other team pickers. How it looks does not change.",
+      },
+    ],
+  },
+  {
     version: "2.592.0",
     date: "2026-12-23",
     title: "A tidier Team layout project header",

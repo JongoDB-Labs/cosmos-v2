@@ -6,6 +6,7 @@ import { Popover } from "@base-ui/react/popover";
 import { Info, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { LONG_NAME_LIST, LONG_NAME_TEXT } from "@/components/ui/long-name";
 import { useTeamLayout } from "@/components/projects/team-layout-context";
 import { ALL_TEAMS } from "@/lib/teams/ceremony-team-scope";
 import {
@@ -19,8 +20,6 @@ import {
 
 /** The picker's help, in the picked team name's tooltip, under the name. */
 const PICKER_HELP = "Filters the five board tabs. It does not change who can see what.";
-/** List labels may wrap anywhere, so a long name with no spaces still fits (USMCPO-88). */
-const ITEM_TEXT = "min-w-0 whitespace-normal [overflow-wrap:anywhere]";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -147,16 +146,13 @@ export function TeamPicker({ base, boards }: TeamPickerProps) {
             below the picker for every input: the shared default lays the
             picked item over the trigger, which base-ui already turns off for
             touch, and a wrapped name is taller than the trigger. */}
-        <SelectContent
-          alignItemWithTrigger={false}
-          className="w-max min-w-(--anchor-width) max-w-[min(20rem,calc(100vw-2rem))]"
-        >
+        <SelectContent alignItemWithTrigger={false} className={LONG_NAME_LIST}>
           <SelectItem value={ALL_TEAMS}>
-            <span className={ITEM_TEXT}>All teams</span>
+            <span className={LONG_NAME_TEXT}>All teams</span>
           </SelectItem>
           {teams.map((t) => (
             <SelectItem key={t.id} value={t.id}>
-              <span className={ITEM_TEXT}>{t.name}</span>
+              <span className={LONG_NAME_TEXT}>{t.name}</span>
             </SelectItem>
           ))}
         </SelectContent>
