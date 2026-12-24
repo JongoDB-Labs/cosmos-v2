@@ -148,3 +148,34 @@ describe("CeremonyBoard — long team name, Team layout off (USMCPO-96)", () => 
     expect(row).toEqual(expect.arrayContaining(["min-w-0", "max-w-full"]));
   });
 });
+
+// USMCPO-107: on a team's own board the header shows a team chip, not the
+// select. With a long name the chip is capped like the select (192px), can
+// shrink, and its text is cut with "…", the full name in its tooltip. Two
+// paths reach the chip: Team layout on (locked) and off (board team).
+describe("CeremonyBoard — long team name, locked chip (USMCPO-107)", () => {
+  const LONG = "W".repeat(80);
+  function expectCappedChip() {
+    const text = screen.getByText(LONG);
+    expect(text).toHaveAttribute("title", LONG);
+    expect((text.getAttribute("class") ?? "").split(/\s+/)).toContain("truncate");
+    const chip = (text.parentElement!.getAttribute("class") ?? "").split(/\s+/);
+    expect(chip).toEqual(expect.arrayContaining(["rounded-full", "min-w-0", "max-w-48"]));
+    expect(document.getElementById("ceremony-team")).toBeNull();
+  }
+
+  it("Team layout on, locked board: the chip is capped, with the name in its tooltip", async () => {
+    h.teams = [...BASE_TEAMS, { id: "tL", name: LONG, members: [] }];
+    h.eff = { active: true, teamId: "tL", locked: true };
+    renderCeremony("tL");
+    await screen.findByText("Ceremony summary");
+    expectCappedChip();
+  });
+
+  it("Team layout off, board team: the chip is capped, with the name in its tooltip", async () => {
+    h.teams = [...BASE_TEAMS, { id: "tL", name: LONG, members: [] }];
+    renderCeremony("tL");
+    await screen.findByText("Ceremony summary");
+    expectCappedChip();
+  });
+});

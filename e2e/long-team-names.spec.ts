@@ -52,6 +52,7 @@ let KEY = "";
 let P = "";
 const ids: Record<string, string> = {};
 let boardSlug = "";
+let reviewSlug = "";
 let sprintName = "";
 
 test.beforeAll(async ({ browser, baseURL }) => {
@@ -70,6 +71,10 @@ test.beforeAll(async ({ browser, baseURL }) => {
   ids.long = (await api<{ id: string }>(alice, "POST", `${P}/teams`, { name: LONG })).id;
   const board = await api<{ id: string; slug: string }>(alice, "POST", `${P}/boards`, { name: `Kanban ${STAMP}`, type: "KANBAN" });
   boardSlug = board.slug;
+  // H: a Review board that belongs to team LONG (its header shows the team chip).
+  const review = await api<{ id: string; slug: string }>(alice, "POST", `${P}/boards`, { name: `Review ${STAMP}`, type: "SPRINT_REVIEW" });
+  reviewSlug = review.slug;
+  await api(alice, "PUT", `${P}/boards/${review.id}`, { teamId: ids.long });
   const day = 24 * 3600 * 1000;
   sprintName = `Sprint ${STAMP}`;
   ids.sprint = (
@@ -262,6 +267,32 @@ test.describe("long team names, query language off", () => {
       const t = await rect(team);
       const main = await rect(page.locator("#main"));
       expect.soft(t.right, `${at}: select right edge inside the main area (${t.right} <= ${main.right})`).toBeLessThanOrEqual(main.right + 1);
+    }
+  });
+
+  test("H. ceremony board team chip: capped, inside the header (USMCPO-107)", async () => {
+    test.setTimeout(180_000);
+    const page = alice;
+    for (const size of SIZES) {
+      const at = `${size.width}px`;
+      await page.setViewportSize(size);
+      await page.goto(`/${ORG}/projects/${KEY}/boards/${reviewSlug}`, { waitUntil: "domcontentloaded" });
+      const header = page.locator("#main header");
+      await expect(header.getByText(LONG, { exact: true })).toBeVisible({ timeout: 30_000 });
+      // The chip itself, not its text (after the fix the text is an inner span).
+      const chip = header.locator("span.rounded-full").filter({ hasText: LONG });
+      await expect(chip).toHaveCount(1);
+      const c = await rect(chip);
+      expect.soft(c.right - c.left, `${at}: chip width <= 193px`).toBeLessThanOrEqual(193);
+      // The sprint select can still load and move the header: poll the edge.
+      await expect
+        .configure({ soft: true })
+        .poll(async () => (await rect(chip)).right - (await rect(page.locator("#main"))).right, { message: `${at}: chip inside #main`, timeout: 10_000 })
+        .toBeLessThanOrEqual(1);
+      // Up to the ceremony header, not #main: at 390px the project header's
+      // own buttons already make #main wider than the screen, on every board.
+      expect.soft(await noSidewaysOverflow(chip, "header"), `${at}: no box up to the header scrolls sideways`).toEqual([]);
+      await expect.soft(chip.locator("span[title]"), `${at}: chip tooltip`).toHaveAttribute("title", LONG);
     }
   });
 });
