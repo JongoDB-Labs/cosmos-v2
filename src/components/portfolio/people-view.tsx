@@ -162,7 +162,13 @@ export function PeopleView({
       {shown.length === 0 ? (
         <EmptyState
           title="No people to show"
-          description={people.length === 0 ? "No one is on these projects yet." : "No one here matches these filters."}
+          description={
+            projects.length === 0 && people.length === 0
+              ? "There are no projects here you can see."
+              : people.length === 0
+                ? "No one is on these projects yet."
+                : "No one here matches these filters."
+          }
         />
       ) : (
         <ul className="flex flex-col gap-3" aria-label="People">

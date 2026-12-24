@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { contrastRatio } from "./contrast";
-import { SKIN_PRESETS, allSkinsCss } from "./skins";
+import { DANGER, SKIN_PRESETS, allSkinsCss } from "./skins";
 
 /**
  * `--danger` (red text: over-100% people, overdue counts, staffing pills) must
@@ -19,6 +21,7 @@ import { SKIN_PRESETS, allSkinsCss } from "./skins";
 type Mode = { name: string; cls: "light" | "dark" | null; osDark: boolean };
 const MODES: Mode[] = [
   { name: "light cookie", cls: "light", osDark: false },
+  { name: "light cookie, OS dark", cls: "light", osDark: true },
   { name: "dark cookie", cls: "dark", osDark: false },
   { name: "System, OS light", cls: null, osDark: false },
   { name: "System, OS dark", cls: null, osDark: true },
@@ -85,9 +88,15 @@ describe("--danger contrast (USMCPO-92)", () => {
   }
 
   it("Atelier in System mode with a dark OS stays light, with the light red", () => {
-    const t = resolve("atelier", MODES[3]);
+    const t = resolve("atelier", { name: "System, OS dark", cls: null, osDark: true });
     expect(t["--surface"].toLowerCase()).toBe("#edeae2");
     expect(t["--danger"]).toBeTruthy();
     expect(t["--danger"]).toBe(resolve("atelier", MODES[0])["--danger"]);
+  });
+
+  it("globals.css's fallback --danger is the same pair: light in :root, dark in both dark blocks", () => {
+    const css = readFileSync(join(process.cwd(), "src/app/globals.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const values = [...css.matchAll(/--danger:\s*(#[0-9a-f]{6})/gi)].map((m) => m[1].toUpperCase());
+    expect(values).toEqual([DANGER.light, DANGER.dark, DANGER.dark]);
   });
 });

@@ -98,7 +98,7 @@
      muted text clears 4.5:1. Dark mode already passes, so only light changes. */
   --text-muted: #5A6678;
   /* Red text (USMCPO-92). Each skin block sets it too, per mode (skins.ts);
-     this is the fallback for a page with no skin class. */
+     this is the fallback if a skin block ever lacks it. */
   --danger: #B91C1C;
 
   --primary: #0F172A;

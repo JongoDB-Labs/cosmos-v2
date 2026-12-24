@@ -1,6 +1,6 @@
 // @vitest-environment node
 //
-// The Agile overlay on Program Management's calendar reads sprints, Program
+// The Agile overlay on the Portfolio page's calendar reads sprints, Program
 // Increments, releases and work-item due dates across every project in the
 // org. Each is a record another API already serves under its own rule, and the
 // calendar must not become a way around it:

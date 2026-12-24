@@ -192,19 +192,20 @@ beforeAll(async () => {
 
   // ── USMCPO-91: cancelled items stay out of the card's sprint ──
   // CX: one done item and one cancelled item, both with points. CA: a running
-  // sprint whose only items are cancelled.
+  // sprint whose only items are cancelled. The cancelled column has a custom
+  // key, so only its CANCELLED category (not the seeded "cancelled" key) marks it.
   await project("CX");
   await project("CA");
   for (const p of ["CX", "CA"]) {
     await status(p, "done", "DONE");
-    await status(p, "cancelled", "CANCELLED");
+    await status(p, "dropped", "CANCELLED");
   }
   const scx = await interval("CX", 1, "Sprint CX");
   await item("CX", "done", { intervalId: scx, storyPoints: 3 });
-  await item("CX", "cancelled", { intervalId: scx, storyPoints: 5 });
+  await item("CX", "dropped", { intervalId: scx, storyPoints: 5 });
   const sca = await interval("CA", 1, "Sprint CA");
-  await item("CA", "cancelled", { intervalId: sca, storyPoints: 2 });
-  await item("CA", "cancelled", { intervalId: sca });
+  await item("CA", "dropped", { intervalId: sca, storyPoints: 2 });
+  await item("CA", "dropped", { intervalId: sca });
 
   // ── USMCPO-93: a second org ──
   org2 = (await prisma.organization.create({ data: { name: `pf2 ${stamp}`, slug: `pf2-${stamp}` } })).id;
@@ -360,7 +361,7 @@ describe("Projects view: cancelled items in the sprint (USMCPO-91)", () => {
     expect(ca.sprint).toMatchObject({ total: 0, done: 0, points: null, health: "empty" });
   });
 
-  it("the project's own counts still show the cancelled items", async () => {
+  it("the project's own counts still count the cancelled items", async () => {
     const cx = (await cardsAt(DAY11)).get(key.CX)!;
     expect(cx.counts).toMatchObject({ done: 1, cancelled: 1 });
   });

@@ -183,6 +183,13 @@ describe("PeopleView — summary, empty state and legend (USMCPO-90)", () => {
     expect(screen.queryByText("No one here matches these filters.")).toBeNull();
   });
 
+  it("with no projects the viewer can see, says so (not that the projects are empty)", () => {
+    render(<PeopleView orgSlug="acme" projects={[]} people={[]} teams={[]} />);
+    expect(screen.getByText("No people to show")).toBeTruthy();
+    expect(screen.getByText("There are no projects here you can see.")).toBeTruthy();
+    expect(screen.queryByText("No one is on these projects yet.")).toBeNull();
+  });
+
   it("with people hidden by the filters, says no one matches", () => {
     setup();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search by name" }), { target: { value: "nobody-by-this-name" } });
