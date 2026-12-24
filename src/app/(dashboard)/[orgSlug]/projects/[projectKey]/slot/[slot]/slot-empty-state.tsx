@@ -20,6 +20,15 @@ export interface SlotEmptyStateProps {
   canCreate: boolean;
 }
 
+/** What each tab is for, shown when it has no board yet (USMCPO-98). */
+const SLOT_BLURB: Record<SlotKey, string> = {
+  backlog: "Everything the team might work on, in priority order.",
+  sprint: "The work in the current sprint, by status.",
+  planning: "Pull work from the backlog into the next sprint and check it fits the team.",
+  review: "Look back on the sprint: what got done, what didn't, and what to change.",
+  dashboard: "Charts of the sprint's progress and the team's workload.",
+};
+
 /** A Team layout slot with no board the viewer can see, and (with the right) a Create button. */
 export function SlotEmptyState({ base, orgId, projectId, slot, type, canCreate }: SlotEmptyStateProps) {
   const router = useRouter();
@@ -68,11 +77,11 @@ export function SlotEmptyState({ base, orgId, projectId, slot, type, canCreate }
     <EmptyState
       icon={LayoutGrid}
       title={label}
-      description="No board you can see for this tab."
+      description={`${SLOT_BLURB[slot]} No board you can see for this tab.`}
       action={
         canCreate ? (
           <Button onClick={create} disabled={busy}>
-            <Plus className="h-4 w-4" /> Create {label} board
+            <Plus className="h-4 w-4" /> Set up {label}
           </Button>
         ) : undefined
       }
