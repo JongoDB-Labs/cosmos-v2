@@ -190,6 +190,23 @@ beforeAll(async () => {
   const szp = await interval("ZP", 1, "Sprint ZP");
   await item("ZP", "todo", { intervalId: szp, storyPoints: 0 }); // estimated at 0: points 0 of 0, not "no estimates"
 
+  // ── USMCPO-91: cancelled items stay out of the card's sprint ──
+  // CX: one done item and one cancelled item, both with points. CA: a running
+  // sprint whose only items are cancelled. The cancelled column has a custom
+  // key, so only its CANCELLED category (not the seeded "cancelled" key) marks it.
+  await project("CX");
+  await project("CA");
+  for (const p of ["CX", "CA"]) {
+    await status(p, "done", "DONE");
+    await status(p, "dropped", "CANCELLED");
+  }
+  const scx = await interval("CX", 1, "Sprint CX");
+  await item("CX", "done", { intervalId: scx, storyPoints: 3 });
+  await item("CX", "dropped", { intervalId: scx, storyPoints: 5 });
+  const sca = await interval("CA", 1, "Sprint CA");
+  await item("CA", "dropped", { intervalId: sca, storyPoints: 2 });
+  await item("CA", "dropped", { intervalId: sca });
+
   // ── USMCPO-93: a second org ──
   org2 = (await prisma.organization.create({ data: { name: `pf2 ${stamp}`, slug: `pf2-${stamp}` } })).id;
   await prisma.orgMember.create({ data: { orgId: org2, userId: viewer, role: "MEMBER", permissions: "0" } });
@@ -320,6 +337,33 @@ describe("Projects view: PI and sprint", () => {
     expect(s.sprint).toBeNull();
     expect(s.counts.open).toBe(1);
     expect(JSON.stringify(s)).not.toContain(`Sprint S ${stamp}`);
+  });
+});
+
+describe("Projects view: cancelled items in the sprint (USMCPO-91)", () => {
+  // Noon of day 11 of the 14-day sprint: 75% of the time gone.
+  const DAY11 = new Date("2026-03-12T12:00:00.000Z");
+  async function cardsAt(now: Date) {
+    const ctx = viewerCtx();
+    const scope = await portfolioScope(ctx, null);
+    const { people } = await loadPortfolioPeople(ctx, scope);
+    return new Map((await loadProjectCards(ctx, scope, people, now)).map((c) => [c.key, c]));
+  }
+
+  it("a cancelled item is out of the total, done count, points and health", async () => {
+    const cx = (await cardsAt(DAY11)).get(key.CX)!;
+    // With the cancelled item: 1 of 2 done (50%) < 75% → Behind. Without: 1 of 1.
+    expect(cx.sprint).toMatchObject({ day: 11, days: 14, total: 1, done: 1, points: { done: 3, total: 3 }, health: "on_track" });
+  });
+
+  it("a running sprint whose items are all cancelled reads No items", async () => {
+    const ca = (await cardsAt(DAY11)).get(key.CA)!;
+    expect(ca.sprint).toMatchObject({ total: 0, done: 0, points: null, health: "empty" });
+  });
+
+  it("the project's own counts still count the cancelled items", async () => {
+    const cx = (await cardsAt(DAY11)).get(key.CX)!;
+    expect(cx.counts).toMatchObject({ done: 1, cancelled: 1 });
   });
 });
 

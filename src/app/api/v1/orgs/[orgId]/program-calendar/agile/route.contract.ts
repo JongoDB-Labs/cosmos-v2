@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineRoute } from "@/lib/openapi/contract";
 import { AgilePayload } from "@/lib/openapi/schemas/program-calendar";
 
-// The Agile overlay on Program Management's calendar: Program Increments,
+// The Agile overlay on the Portfolio page's calendar: Program Increments,
 // sprints, releases and work-item due dates in one window.
 //
 // Internal, and `scopes: []`, like the rest of the program calendar: no API key

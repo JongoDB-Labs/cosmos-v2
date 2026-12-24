@@ -15,7 +15,7 @@ export type SprintHealth = "not_started" | "on_track" | "behind" | "ended" | "em
 
 export interface SprintHealthResult {
   health: SprintHealth;
-  /** "Day d of D"; null when the dates are inverted. */
+  /** "Day d of D"; null when the dates are inverted or the sprint hasn't started (USMCPO-91). */
   day: number | null;
   days: number | null;
   /** Rounded %s; null when they don't apply (inverted dates, empty sprint). */
@@ -51,7 +51,7 @@ export function sprintHealth(input: {
   const timePct = Math.min(100, Math.max(0, Math.round((100 * (now - startAt)) / (endAt - startAt))));
   const donePct = input.total > 0 ? Math.round((100 * input.done) / input.total) : null;
 
-  if (now < startAt) return { health: "not_started", day, days, timePct: 0, donePct };
+  if (now < startAt) return { health: "not_started", day: null, days, timePct: 0, donePct };
   if (now >= endAt) return { health: "ended", day, days, timePct: 100, donePct };
   if (input.total === 0) return { health: "empty", day, days, timePct, donePct: null };
   return { health: (donePct ?? 0) >= timePct ? "on_track" : "behind", day, days, timePct, donePct };

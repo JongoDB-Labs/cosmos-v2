@@ -1,5 +1,5 @@
 /**
- * The overlays on Program Management's calendar, as data.
+ * The overlays on the Portfolio page's calendar, as data.
  *
  * The calendar draws program events, and on top of them, each switched on or
  * off by the viewer, the records other parts of Cosmos already keep on a date:

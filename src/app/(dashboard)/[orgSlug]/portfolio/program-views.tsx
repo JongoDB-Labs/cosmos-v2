@@ -1,3 +1,5 @@
+// The Portfolio page's view switch and link builder. The file name is from when
+// the page was Program Management (not renamed, to keep the diff small).
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
