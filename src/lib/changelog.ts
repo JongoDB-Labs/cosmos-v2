@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.592.2",
+    date: "2026-12-24",
+    title: "Security updates to the database and web-proxy images",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Security updates to the database and web-proxy images. Nothing changes in how Cosmos works.",
+      },
+    ],
+  },
+  {
     version: "2.592.1",
     date: "2026-12-24",
     title: "Portfolio People and cards are clearer, and red text is readable in every theme",
