@@ -298,6 +298,49 @@ describe("Arrange More writes", () => {
   });
 });
 
+// USMCPO-98 item 4: roadmap boards sit in Roadmap & Goals while the feature is on.
+describe("roadmap boards", () => {
+  it("feature on: a ROADMAP board is in roadmapBoards, not in more, and keeps its place in moreSequence", () => {
+    const k1 = mk("KANBAN", null);
+    const rm = mk("ROADMAP", null);
+    const k2 = mk("TABLE", null);
+    const lt = layoutTabs(input({ boards: [k1, rm, k2], enabledFeatures: ["roadmap"] }));
+    expect(lt.roadmapBoards.map((e) => [e.token, e.label, e.href])).toEqual([[`board:${rm.id}`, rm.name, href(rm)]]);
+    expect(lt.more.map((e) => e.token)).toEqual([`board:${k1.id}`, `board:${k2.id}`]);
+    expect(lt.moreSequence).toEqual([`board:${k1.id}`, `board:${rm.id}`, `board:${k2.id}`]);
+  });
+
+  it("feature off: the ROADMAP board stays in more and roadmapBoards is empty", () => {
+    const k1 = mk("KANBAN", null);
+    const rm = mk("ROADMAP", null);
+    const lt = layoutTabs(input({ boards: [k1, rm] }));
+    expect(lt.more.map((e) => e.token)).toEqual([`board:${k1.id}`, `board:${rm.id}`]);
+    expect(lt.roadmapBoards).toEqual([]);
+  });
+
+  it("a hidden ROADMAP board is in hidden, not in roadmapBoards", () => {
+    const rm = mk("ROADMAP", null);
+    const lt = layoutTabs(input({ boards: [rm], enabledFeatures: ["roadmap"], layoutHiddenIds: [`board:${rm.id}`] }));
+    expect(lt.hidden.map((e) => e.token)).toEqual([`board:${rm.id}`]);
+    expect(lt.roadmapBoards).toEqual([]);
+    expect(lt.more).toEqual([]);
+  });
+
+  it("round trip: a move with the feature on keeps the roadmap board's place when the feature goes off", () => {
+    const a = mk("KANBAN", null);
+    const rm = mk("ROADMAP", null);
+    const b = mk("TABLE", null);
+    const saved = [`board:${a.id}`, `board:${rm.id}`, `board:${b.id}`];
+    const on = input({ boards: [a, rm, b], enabledFeatures: ["roadmap"], layoutMoreOrder: saved });
+    expect(layoutTabs(on).more.map((e) => e.token)).toEqual([`board:${a.id}`, `board:${b.id}`]);
+    const written = moreOrderAfterMove(on, `board:${b.id}`, "up")!;
+    expect(written).toEqual([`board:${b.id}`, `board:${rm.id}`, `board:${a.id}`]);
+    expect(layoutTabs({ ...on, layoutMoreOrder: written }).more.map((e) => e.token)).toEqual([`board:${b.id}`, `board:${a.id}`]);
+    const off = layoutTabs({ ...on, enabledFeatures: [], layoutMoreOrder: written });
+    expect(off.more.map((e) => e.token)).toEqual([`board:${b.id}`, `board:${rm.id}`, `board:${a.id}`]);
+  });
+});
+
 describe("effectiveTeam", () => {
   const on = { teamLayout: true, boardType: "SCRUM", boardTeamId: null, headerTeamId: A };
   it.each([

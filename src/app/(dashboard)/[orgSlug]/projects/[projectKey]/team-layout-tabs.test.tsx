@@ -4,7 +4,7 @@
 // Goals, More) then Members; slot and More board actions under today's gates;
 // More's hide/move write only the two new keys.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, act, within } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 
@@ -32,6 +32,7 @@ import { TeamLayoutTabs, type TeamLayoutTabsProps } from "./team-layout-tabs";
 import { TeamLayoutProvider, useTeamLayout } from "@/components/projects/team-layout-context";
 import { EMPTY_TEAM_LAYOUT_PREFS, type LayoutBoard, type TeamLayoutPrefs } from "@/lib/projects/team-layout";
 import { FX_BASE, FX_BOARDS, FX_SPRINT_HREF, fxLoad } from "@/lib/projects/__tests__/team-layout-fixture";
+import { useCrumbTail } from "@/lib/navigation/crumb-tail-store";
 
 const BASE = "/acme/projects/PROJ";
 const A = "aaaaaaaa-0000-4000-8000-00000000000a";
@@ -92,6 +93,7 @@ const openMore = () => fireEvent.click(screen.getByRole("button", { name: /^More
 const putBodies = () => bodies;
 
 beforeEach(() => {
+  useCrumbTail.setState({ tail: null });
   nav.pathname = `${BASE}/boards/main-sprint`;
   nav.push.mockClear();
   nav.refresh.mockClear();
@@ -106,10 +108,12 @@ afterEach(cleanup);
 describe("TeamLayoutTabs: the tabs", () => {
   it("shows the five slots, Roadmap & Goals, More, then Members, in that order", () => {
     const { container } = render(tree());
+    // Members shows only its icon (USMCPO-98), so names come from aria-label first.
     const names = [...container.querySelectorAll("a, button")]
-      .map((el) => el.textContent?.trim())
+      .map((el) => (el.getAttribute("aria-label") ?? el.textContent)?.trim())
       .filter((t) => ["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Roadmap & Goals", "More", "Members"].includes(t ?? ""));
     expect(names).toEqual(["Backlog", "Sprint", "Planning", "Review & Retro", "Dashboard", "Roadmap & Goals", "More", "Members"]);
+    expect(screen.getByRole("link", { name: "Members" })).toHaveAttribute("title", "Members");
   });
 
   it("leaves out Roadmap & Goals when none of roadmap, OKRs, goals, milestones is enabled", () => {
@@ -212,68 +216,102 @@ describe("TeamLayoutTabs: the tabs", () => {
   });
 });
 
-describe("TeamLayoutTabs: board actions under today's gates", () => {
-  const slotMenu = (label: string) => {
-    fireEvent.click(screen.getByRole("button", { name: `Tab actions for ${label}` }));
+describe("TeamLayoutTabs: one fixed \"⋯\" for the open slot board (USMCPO-98 item 3)", () => {
+  const spot = () => screen.getByTestId("slot-actions");
+  const spotMenu = (label: string) => {
+    fireEvent.click(screen.getByRole("button", { name: `Board actions for ${label}` }));
     return menuLabels();
   };
+  const focusables = (el: HTMLElement) => el.querySelectorAll("button, a, [tabindex]");
 
-  it("manager: SCRUM slot gets Rename and Delete; DASHBOARD slot also the two layout items", () => {
+  it("manager on the Sprint board: one actions button, for Sprint, with Rename and Delete; no per-tab kebabs", () => {
     render(tree({ canManageBoards: true }));
-    expect(slotMenu("Sprint")).toEqual(["Rename board", "Delete board"]);
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    cleanup();
+    expect(screen.getAllByRole("button", { name: /^Board actions for / })).toHaveLength(1);
+    expect(spotMenu("Sprint")).toEqual(["Rename board", "Delete board"]);
+    expect(screen.queryByRole("button", { name: /Tab actions for/ })).toBeNull();
+  });
+
+  it("manager on the Dashboard board: Rename, both layout items, Delete", () => {
+    nav.pathname = `${BASE}/boards/team-dash`;
     render(tree({ canManageBoards: true }));
-    expect(slotMenu("Dashboard")).toEqual(["Rename board", "Edit layout: Team Dash", "Edit my layout: Team Dash", "Delete board"]);
+    expect(spotMenu("Dashboard")).toEqual(["Rename board", "Edit layout: Team Dash", "Edit my layout: Team Dash", "Delete board"]);
   });
 
   it("the board's owner gets the same on their own board", () => {
+    nav.pathname = `${BASE}/boards/team-dash`;
     render(tree({ ownedBoardIds: [dash.id] }));
-    expect(slotMenu("Dashboard")).toEqual(["Rename board", "Edit layout: Team Dash", "Edit my layout: Team Dash", "Delete board"]);
+    expect(spotMenu("Dashboard")).toEqual(["Rename board", "Edit layout: Team Dash", "Edit my layout: Team Dash", "Delete board"]);
   });
 
-  it("a plain member: Edit my layout on a DASHBOARD slot, no menu on a SCRUM slot; never Hide, Move or Set default", () => {
+  it("a plain member on the Dashboard board: only Edit my layout; never Hide, Move or Set default", () => {
+    nav.pathname = `${BASE}/boards/team-dash`;
     render(tree());
-    expect(screen.queryByRole("button", { name: "Tab actions for Sprint" })).toBeNull();
-    const labels = slotMenu("Dashboard");
+    const labels = spotMenu("Dashboard");
     expect(labels).toEqual(["Edit my layout: Team Dash"]);
     expect(labels.join()).not.toMatch(/Hide|Move|default/);
   });
 
+  it("a plain member on the Sprint board: no actions button; the spot is there and empty", () => {
+    render(tree());
+    expect(screen.queryByRole("button", { name: "Board actions for Sprint" })).toBeNull();
+    expect(focusables(spot())).toHaveLength(0);
+    // An empty spot keeps its fixed width (36px on touch), so the tabs after it never move.
+    expect(spot()).toHaveClass("w-7", "shrink-0", "[@media(pointer:coarse)]:w-9");
+  });
+
+  it("on Members, and under a board (its builder), the spot is there and empty", () => {
+    nav.pathname = `${BASE}/members`;
+    render(tree({ canManageBoards: true }));
+    expect(focusables(spot())).toHaveLength(0);
+    cleanup();
+    nav.pathname = `${BASE}/boards/main-sprint/builder`;
+    render(tree({ canManageBoards: true }));
+    expect(focusables(spot())).toHaveLength(0);
+  });
+
+  it("follows the open slot: Sprint, then Dashboard", () => {
+    const { rerender } = render(tree({ canManageBoards: true }));
+    expect(screen.getByRole("button", { name: "Board actions for Sprint" })).toBeInTheDocument();
+    nav.pathname = `${BASE}/boards/team-dash`;
+    rerender(tree({ canManageBoards: true }));
+    expect(screen.getByRole("button", { name: "Board actions for Dashboard" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Board actions for Sprint" })).toBeNull();
+  });
+
   it("the rename box shows the board's name, not the slot label", () => {
     render(tree({ canManageBoards: true }));
-    slotMenu("Sprint");
+    spotMenu("Sprint");
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename board" }));
     expect((screen.getByPlaceholderText("Board name") as HTMLInputElement).value).toBe("Main Sprint");
   });
 
-  it("deleting the current board pushes to the project root", async () => {
+  it("deleting the current board pushes to the project root and puts focus on More", async () => {
     render(tree({ canManageBoards: true }));
-    slotMenu("Sprint");
+    spotMenu("Sprint");
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete board" }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Delete board$/ })));
     expect(global.fetch).toHaveBeenCalledWith(`/api/v1/orgs/org1/projects/proj1/boards/${sprint.id}`, { method: "DELETE" });
     expect(nav.push).toHaveBeenCalledWith(BASE);
+    // The router is mocked, so the old "⋯" stays on the page: focus must still go to More.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^More/ })));
   });
+});
 
-  it("a More board shows its '<name> actions' submenu with today's items per gate; none without items", () => {
+describe("TeamLayoutTabs: More is just links (USMCPO-98 item 5)", () => {
+  it("a manager's More lists the boards with no '… actions' rows", () => {
     render(tree({ canManageBoards: true }));
     openMore();
-    expect(screen.getByRole("menuitem", { name: "Ops Kanban actions" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Ops Kanban actions" }));
-    expect(menuLabels()).toEqual(expect.arrayContaining(["Rename board", "Delete board"]));
-    cleanup();
-    // Plain member: a KANBAN board has no items, so no submenu.
-    render(tree());
-    openMore();
-    expect(screen.queryByRole("menuitem", { name: "Ops Kanban actions" })).toBeNull();
-    cleanup();
-    // Owner of a widget board in More.
+    expect(screen.getByRole("menuitem", { name: "Ops Kanban" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Risk Table" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("menuitem", { name: / actions$/ })).toEqual([]);
+  });
+
+  it("an owner's widget board in More has no '… actions' row either", () => {
     const ownDash = b(7, "My Dash", "DASHBOARD");
     render(tree({ boards: [sprint, dash, kanban, ownDash], ownedBoardIds: [ownDash.id] }));
     openMore();
-    fireEvent.click(screen.getByRole("menuitem", { name: "My Dash actions" }));
-    expect(menuLabels()).toEqual(expect.arrayContaining(["Rename board", "Edit layout: My Dash", "Edit my layout: My Dash", "Delete board"]));
+    expect(screen.getByRole("menuitem", { name: "My Dash" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "My Dash actions" })).toBeNull();
   });
 });
 
@@ -398,5 +436,220 @@ describe("TeamLayoutTabs: More arranging", () => {
     const dlg = arrange();
     fireEvent.click(within(dlg).getByRole("button", { name: "Board actions for Ops Kanban" }));
     expect(menuLabels()).toEqual(["Rename board", "Delete board"]);
+  });
+});
+
+// USMCPO-98 item 5: board actions live in Arrange More; focus after their dialogs.
+describe("TeamLayoutTabs: board actions in Arrange More", () => {
+  const ownDash = b(7, "My Dash", "DASHBOARD");
+  const plan = b(8, "Release Plan", "ROADMAP");
+  const arrange = () => {
+    openMore();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Arrange More…" }));
+    return screen.getByRole("dialog");
+  };
+  const rowMenu = (dlg: HTMLElement, name: string) => {
+    fireEvent.click(within(dlg).getByRole("button", { name: `Board actions for ${name}` }));
+    return menuLabels();
+  };
+  const moreButton = () => screen.getByRole("button", { name: /^More/ });
+
+  it("permissions as before: manager Rename + Delete; plain member none; owner of a widget board all four", () => {
+    render(tree({ canManageBoards: true }));
+    expect(rowMenu(arrange(), "Ops Kanban")).toEqual(["Rename board", "Delete board"]);
+    cleanup();
+    render(tree());
+    expect(within(arrange()).queryByRole("button", { name: "Board actions for Ops Kanban" })).toBeNull();
+    cleanup();
+    render(tree({ boards: [sprint, dash, kanban, ownDash], ownedBoardIds: [ownDash.id] }));
+    expect(rowMenu(arrange(), "My Dash")).toEqual(["Rename board", "Edit layout: My Dash", "Edit my layout: My Dash", "Delete board"]);
+  });
+
+  it("the same manager actions on a Hidden row and on a roadmap row", () => {
+    render(tree({ canManageBoards: true }, { layoutHiddenIds: [tok(kanban)] }));
+    expect(rowMenu(arrange(), "Ops Kanban")).toEqual(["Rename board", "Delete board"]);
+    cleanup();
+    render(tree({ canManageBoards: true, boards: [sprint, dash, kanban, table, plan] }));
+    expect(rowMenu(arrange(), "Release Plan")).toEqual(["Rename board", "Delete board"]);
+  });
+
+  it("Rename from a row closes Arrange, opens the rename box for that board, and Escape puts focus on More", async () => {
+    const user = userEvent.setup();
+    render(tree({ canManageBoards: true }));
+    const dlg = arrange();
+    await user.click(within(dlg).getByRole("button", { name: "Board actions for Ops Kanban" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename board" }));
+    expect(screen.queryByRole("dialog", { name: "Arrange More" })).toBeNull();
+    const input = screen.getByPlaceholderText("Board name") as HTMLInputElement;
+    expect(input.value).toBe("Ops Kanban");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(moreButton()));
+  });
+
+  it("Delete from a row names that board, and Cancel puts focus on More", async () => {
+    const user = userEvent.setup();
+    render(tree({ canManageBoards: true }));
+    await user.click(within(arrange()).getByRole("button", { name: "Board actions for Ops Kanban" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete board" }));
+    expect(screen.queryByRole("dialog", { name: "Arrange More" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Delete board?" })).toHaveTextContent('"Ops Kanban"');
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(document.activeElement).toBe(moreButton()));
+  });
+
+  it("from the slot \"⋯\" (opened by keyboard), Rename then Escape puts focus back on that \"⋯\"; same for Delete", async () => {
+    const user = userEvent.setup();
+    render(tree({ canManageBoards: true }));
+    for (const item of ["Rename board", "Delete board"]) {
+      screen.getByRole("link", { name: "Members" }).focus();
+      const trigger = screen.getByRole("button", { name: "Board actions for Sprint" });
+      trigger.focus();
+      await user.keyboard("{Enter}");
+      await user.click(await screen.findByRole("menuitem", { name: item }));
+      if (item === "Rename board") await user.keyboard("{Escape}");
+      else await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Board actions for Sprint" })));
+    }
+  });
+
+  it("an Arrange action that only navigates leaves no stale target for a later \"⋯\" dialog", async () => {
+    const user = userEvent.setup();
+    render(tree({ canManageBoards: true, boards: [sprint, dash, kanban, ownDash] }));
+    await user.click(within(arrange()).getByRole("button", { name: "Board actions for My Dash" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit my layout: My Dash" }));
+    expect(nav.push).toHaveBeenCalledWith(`${BASE}/boards/${ownDash.id}/builder?view=mine`);
+    expect(screen.queryByRole("dialog", { name: "Arrange More" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Board actions for Sprint" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename board" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Board actions for Sprint" })));
+  });
+
+  it("if the \"⋯\" is gone when the dialog closes, focus goes to More", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(tree({ canManageBoards: true }));
+    await user.click(screen.getByRole("button", { name: "Board actions for Sprint" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename board" }));
+    rerender(tree({ canManageBoards: true, boards: [dash, kanban, table] }));
+    expect(screen.queryByRole("button", { name: "Board actions for Sprint" })).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(moreButton()));
+  });
+});
+
+// USMCPO-98 item 4: roadmap boards sit in Roadmap & Goals while the feature is on.
+describe("TeamLayoutTabs: roadmap boards", () => {
+  const plan = b(8, "Release Plan", "ROADMAP");
+  const boards = [sprint, dash, kanban, table, plan];
+  const planHref = `${BASE}/boards/release-plan`;
+  const arrange = () => {
+    openMore();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Arrange More…" }));
+    return screen.getByRole("dialog");
+  };
+  const rgButton = () => screen.getByRole("button", { name: /Roadmap & Goals/ });
+
+  it("Roadmap & Goals lists it under a Boards label; More does not", () => {
+    render(tree({ boards }));
+    fireEvent.click(rgButton());
+    const group = screen.getByRole("group");
+    expect(within(group).getByText("Boards")).toBeInTheDocument();
+    expect(within(group).getByRole("menuitem", { name: "Release Plan" })).toHaveAttribute("href", planHref);
+    expect(screen.getByRole("menuitem", { name: "Roadmap" })).toHaveAttribute("href", `${BASE}/roadmap`);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    cleanup();
+    render(tree({ boards }));
+    openMore();
+    expect(screen.queryByRole("menuitem", { name: "Release Plan" })).toBeNull();
+  });
+
+  it("on its page Roadmap & Goals is active and More is not; hidden, More is active instead", () => {
+    nav.pathname = planHref;
+    render(tree({ boards }));
+    expect(rgButton()).toHaveClass("text-foreground");
+    expect(screen.getByRole("button", { name: /^More/ })).not.toHaveClass("text-foreground");
+    cleanup();
+    render(tree({ boards }, { layoutHiddenIds: [tok(plan)] }));
+    expect(rgButton()).not.toHaveClass("text-foreground");
+    expect(screen.getByRole("button", { name: /^More/ })).toHaveClass("text-foreground");
+  });
+
+  it("Arrange shows it under 'In Roadmap & Goals': actions for a manager, none for a plain member", () => {
+    render(tree({ boards, canManageBoards: true }));
+    const dlg = arrange();
+    expect(within(dlg).getByText("In Roadmap & Goals")).toBeInTheDocument();
+    expect(within(dlg).getByText(/Roadmap boards sit in Roadmap & Goals/)).toBeInTheDocument();
+    expect(within(dlg).getByRole("button", { name: "Board actions for Release Plan" })).toBeInTheDocument();
+    cleanup();
+    render(tree({ boards }));
+    expect(within(arrange()).queryByRole("button", { name: "Board actions for Release Plan" })).toBeNull();
+  });
+
+  it("with no roadmap board, the Arrange text is today's", () => {
+    render(tree());
+    expect(within(arrange()).getByText("Order and hide the entries in your More menu. Only you see this.")).toBeInTheDocument();
+  });
+
+  it("Hide moves it to Hidden; Show brings it back to Roadmap & Goals", async () => {
+    const { rerender } = render(tree({ boards }));
+    const dlg = arrange();
+    await act(async () => fireEvent.click(within(dlg).getByRole("button", { name: "Hide Release Plan" })));
+    expect(putBodies()).toEqual([{ layoutHiddenIds: [tok(plan)] }]);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    rerender(tree({ boards }));
+    fireEvent.click(rgButton());
+    expect(screen.queryByRole("menuitem", { name: "Release Plan" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    openMore();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Hidden \(1\)/ }));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Show Release Plan" })));
+    expect(putBodies()[1]).toEqual({ layoutHiddenIds: [] });
+    fireEvent.click(rgButton());
+    expect(screen.getByRole("menuitem", { name: "Release Plan" })).toHaveAttribute("href", planHref);
+  });
+
+  it("moving a More entry keeps the roadmap board's token in its place", async () => {
+    render(tree({ boards }));
+    const dlg = arrange();
+    await act(async () => fireEvent.click(within(dlg).getByRole("button", { name: "Move Risk Table up" })));
+    expect(putBodies()).toEqual([{ layoutMoreOrder: [tok(table), tok(kanban), tok(plan), "feature:kpi", "feature:files"] }]);
+  });
+});
+
+// USMCPO-98 item 1: the header publishes exact href → tab name for the breadcrumb.
+describe("TeamLayoutTabs: breadcrumb tab names", () => {
+  const plan = b(8, "Release Plan", "ROADMAP");
+  const labels = () => useCrumbTail.getState().tail?.labels ?? null;
+
+  it("holds the five slots, visible and hidden More boards and roadmap boards, and no feature pages", () => {
+    render(tree({ boards: [sprint, dash, kanban, table, plan] }, { layoutHiddenIds: [tok(table)] }));
+    expect(labels()).toEqual({
+      [`${BASE}/slot/backlog`]: "Backlog",
+      [`${BASE}/boards/main-sprint`]: "Sprint",
+      [`${BASE}/slot/planning`]: "Planning",
+      [`${BASE}/slot/review`]: "Review & Retro",
+      [`${BASE}/boards/team-dash`]: "Dashboard",
+      [`${BASE}/boards/ops-kanban`]: "Ops Kanban",
+      [`${BASE}/boards/risk-table`]: "Risk Table",
+      [`${BASE}/boards/release-plan`]: "Release Plan",
+    });
+  });
+
+  it("a team switch moves the Sprint name to that team's board", async () => {
+    render(tree({ boards: [sprintA, sprintB, kanban] }, { teamId: B }));
+    expect(labels()![`${BASE}/boards/bravo-sprint`]).toBe("Sprint");
+    expect(labels()![`${BASE}/boards/alpha-sprint`]).toBe("Alpha Sprint");
+    await act(async () => void switchTeam(A));
+    expect(labels()![`${BASE}/boards/alpha-sprint`]).toBe("Sprint");
+    expect(labels()![`${BASE}/boards/bravo-sprint`]).toBe("Bravo Sprint");
+  });
+
+  it("a renamed board (same slug) republishes its new name; unmount clears", () => {
+    const { rerender, unmount } = render(tree());
+    expect(labels()![`${BASE}/boards/ops-kanban`]).toBe("Ops Kanban");
+    rerender(tree({ boards: [sprint, dash, { ...kanban, name: "Ops Board" }, table] }));
+    expect(labels()![`${BASE}/boards/ops-kanban`]).toBe("Ops Board");
+    unmount();
+    expect(useCrumbTail.getState().tail).toBeNull();
   });
 });

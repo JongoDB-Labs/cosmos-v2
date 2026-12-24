@@ -4,7 +4,7 @@
 // slot page) opens that slot's board for the new team at once; anywhere else
 // the page stays. The header lock and fallback notes describe the board shown.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, act } from "@testing-library/react";
+import { render, screen, cleanup, act, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 // --- base-ui needs these in jsdom ---
@@ -231,32 +231,35 @@ describe("TeamPicker", () => {
     expect(nav.push).toHaveBeenCalledWith(at(sprintShared));
   });
 
-  it("a locked board in the list shows its team's lock chip", () => {
+  // USMCPO-98: the lock and the notes are one fixed button whose name is the text.
+  it("a locked board of the header team: a lock button with no fallback text", () => {
     setup(at(perSlot.review.b), B);
-    expect(screen.getByLabelText("This board belongs to Bravo")).toHaveTextContent("Bravo");
+    expect(screen.getByRole("button", { name: "This board belongs to Bravo" })).toBeInTheDocument();
   });
 
   it("a board opened by direct URL that is not in the list shows no lock", () => {
     setup(`${BASE}/boards/not-in-the-list`, B);
-    expect(screen.queryByLabelText(/This board belongs to/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /This board belongs to/ })).toBeNull();
     expect(screen.queryByText("Team filter not used on this page")).toBeNull();
   });
 
   it("fallback note: no board for the header team", () => {
     const boards = [perSlot.backlog.a];
     setup(at(perSlot.backlog.a), B, boards);
-    expect(screen.getByText("No board for Bravo; showing Alpha's board")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "This board belongs to Alpha. No board for Bravo; showing Alpha's board" }),
+    ).toBeInTheDocument();
   });
 
   it("fallback note: All teams with no shared board", () => {
     const boards = [perSlot.backlog.a, perSlot.backlog.b];
     setup(at(perSlot.backlog.a), null, boards);
-    expect(screen.getByText("No shared board; showing Alpha's board")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "This board belongs to Alpha. No shared board; showing Alpha's board" })).toBeInTheDocument();
   });
 
   it("no fallback note on the header team's own board", () => {
     setup(at(perSlot.backlog.a), A);
-    expect(screen.queryByText(/No board for|No shared board/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /No board for|No shared board/ })).toBeNull();
   });
 
   it("on a feature page the picker is muted with a note, and still works", async () => {
@@ -268,23 +271,91 @@ describe("TeamPicker", () => {
 
   // #1511 review fix 1. jsdom has no layout, so this pins the classes that let
   // a long team name shrink instead of pushing the tabs out of the header.
-  it("long team names truncate: capped root, trigger, lock chip and notes", () => {
+  it("long team names truncate: capped root and trigger; the status spot has a fixed size", () => {
     const boards = [perSlot.backlog.a];
     setup(at(perSlot.backlog.a), B, boards);
     const root = screen.getByTestId("team-picker");
-    expect(root).toHaveClass("min-w-0", "max-w-sm");
+    // Shrinks for a long name, but never below a readable trigger plus the status spot.
+    expect(root).toHaveClass("min-w-35", "max-w-sm");
     expect(root).not.toHaveClass("shrink-0");
-    expect(trigger()).toHaveClass("min-w-0", "max-w-40");
+    expect(root).not.toHaveAttribute("title");
+    expect(trigger()).toHaveClass("min-w-24", "max-w-40");
     expect(trigger().querySelector(".truncate")).toHaveTextContent("Bravo");
-    const chip = screen.getByLabelText("This board belongs to Alpha");
-    expect(chip).toHaveClass("min-w-0", "max-w-32");
-    expect(chip.querySelector(".truncate")).toHaveTextContent("Alpha");
-    expect(screen.getByText("No board for Bravo; showing Alpha's board")).toHaveClass("min-w-0", "truncate");
+    expect(screen.getByTestId("team-picker-status")).toHaveClass("size-6", "shrink-0");
   });
 
-  it("the muted note truncates too", () => {
+  it("the muted note is a screen-reader description; the Info button sits in the status spot", () => {
     setup(`${BASE}/goals`);
-    expect(screen.getByText("Team filter not used on this page")).toHaveClass("min-w-0", "truncate");
+    expect(screen.getByText("Team filter not used on this page")).toHaveClass("sr-only");
+    const spot = screen.getByTestId("team-picker-status");
+    expect(within(spot).getByRole("button", { name: "Team filter not used on this page" })).toBeInTheDocument();
+  });
+
+  it("a shared board and a slot page: the status spot is there and empty", () => {
+    setup(at(sprintShared));
+    expect(screen.getByTestId("team-picker-status").querySelectorAll("button, [tabindex]")).toHaveLength(0);
+    cleanup();
+    setup(`${BASE}/slot/backlog`);
+    expect(screen.getByTestId("team-picker-status").querySelectorAll("button, [tabindex]")).toHaveLength(0);
+  });
+
+  describe("the status popup", () => {
+    const lockName = "This board belongs to Bravo";
+    it("click opens a dialog named 'Board team' with the text; Escape closes it and focus is back on the button", async () => {
+      const user = userEvent.setup();
+      setup(at(perSlot.review.b), B);
+      const btn = screen.getByRole("button", { name: lockName });
+      await user.click(btn);
+      const dlg = await screen.findByRole("dialog", { name: "Board team" });
+      expect(dlg).toHaveAccessibleDescription(lockName);
+      expect(dlg).toHaveClass("break-words");
+      expect(dlg.querySelector("h2")).toBeNull();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Board team" })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(btn));
+    });
+
+    it("an outside click closes it", async () => {
+      const user = userEvent.setup();
+      setup(at(perSlot.review.b), B);
+      await user.click(screen.getByRole("button", { name: lockName }));
+      await screen.findByRole("dialog", { name: "Board team" });
+      await user.click(document.body);
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Board team" })).toBeNull());
+    });
+
+    it("keyboard: Enter opens it; Space opens it again", async () => {
+      const user = userEvent.setup();
+      setup(`${BASE}/goals`);
+      const btn = screen.getByRole("button", { name: "Team filter not used on this page" });
+      btn.focus();
+      await user.keyboard("{Enter}");
+      expect(await screen.findByRole("dialog", { name: "Team filter" })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Team filter" })).toBeNull());
+      await user.keyboard(" ");
+      expect(await screen.findByRole("dialog", { name: "Team filter" })).toBeInTheDocument();
+    });
+
+    it("a mouse hover opens it, and leaving closes it", async () => {
+      const user = userEvent.setup();
+      setup(at(perSlot.review.b), B);
+      const btn = screen.getByRole("button", { name: lockName });
+      await user.hover(btn);
+      expect(await screen.findByRole("dialog", { name: "Board team" }, { timeout: 2000 })).toBeInTheDocument();
+      await user.unhover(btn);
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Board team" })).toBeNull(), { timeout: 2000 });
+    });
+
+    it("an open popup closes when the page changes to one with other text", async () => {
+      const user = userEvent.setup();
+      setup(at(perSlot.review.b), B);
+      await user.click(screen.getByRole("button", { name: lockName }));
+      await screen.findByRole("dialog", { name: "Board team" });
+      act(() => navigate(`${BASE}/goals`, B));
+      expect(screen.getByRole("button", { name: "Team filter not used on this page" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 
   it("no muted note on a slot board", () => {
