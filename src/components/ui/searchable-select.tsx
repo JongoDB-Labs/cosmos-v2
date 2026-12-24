@@ -92,8 +92,9 @@ export function SearchableSelect({
   disabled?: boolean;
   /**
    * For lists of long names (team names: up to 80 characters, maybe with no
-   * spaces). The value gets the full label as its tooltip, the popup a steady
-   * width that can be wider than the trigger, and rows wrap. Opt-in (USMCPO-96).
+   * spaces): the popup gets a steady width that can be wider than the trigger.
+   * Opt-in (USMCPO-96). Rows wrap and the value has the full label as its
+   * tooltip with or without it (USMCPO-106).
    */
   longLabels?: boolean;
   id?: string;
@@ -142,7 +143,7 @@ export function SearchableSelect({
         <Combobox.Value placeholder={placeholder}>
           {(v: SearchableOption | null) =>
             v ? (
-              <span className="line-clamp-1 flex-1 text-left" title={longLabels ? v.label : undefined}>
+              <span className="line-clamp-1 flex-1 text-left" title={v.label}>
                 {v.label}
               </span>
             ) : (
@@ -162,7 +163,7 @@ export function SearchableSelect({
         <Combobox.Positioner sideOffset={4} className="isolate z-50">
           <Combobox.Popup
             className={cn(
-              "relative isolate z-50 max-h-(--available-height) w-(--anchor-width) min-w-[12rem] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+              "relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-[12rem] origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
               longLabels && LONG_NAME_SEARCH_LIST,
               contentClassName,
             )}
@@ -177,7 +178,9 @@ export function SearchableSelect({
             <Combobox.Empty className="px-3 py-6 text-center text-sm text-muted-foreground">
               {emptyText}
             </Combobox.Empty>
-            <Combobox.List className="max-h-[min(18rem,var(--available-height))] overflow-y-auto p-1">
+            {/* USMCPO-106: a column, so on a short screen the list shrinks to the
+                room left under the search box and its end stays reachable. */}
+            <Combobox.List className="max-h-[min(18rem,var(--available-height))] min-h-0 flex-1 overflow-y-auto p-1">
               {(item: SearchableOption) => (
                 <Combobox.Item
                   key={item.value}
@@ -199,7 +202,7 @@ export function SearchableSelect({
                   className="relative flex w-full cursor-default items-center gap-1.5 rounded-md py-1.5 pr-8 pl-2 text-sm outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-accent data-highlighted:text-accent-foreground"
                 >
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className={longLabels ? LONG_NAME_TEXT : "line-clamp-1"}>{item.label}</span>
+                    <span className={LONG_NAME_TEXT}>{item.label}</span>
                     {item.description ? (
                       <span
                         id={`${descId}-${item.value}`}
