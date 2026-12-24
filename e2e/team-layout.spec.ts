@@ -38,7 +38,10 @@ const STAMP = Date.now().toString().slice(-6);
 const KEY = `TL${STAMP}`;
 const BASE = `/${ORG}/projects/${KEY}`;
 
-test.describe.configure({ mode: "serial" });
+// One retry, not the CI default two: the file is serial, so a retry reruns the
+// whole file (about 7 min in CI), and two of them pass the shard's 35-min limit
+// before the error is ever printed (USMCPO-98).
+test.describe.configure({ mode: "serial", retries: process.env.CI ? 1 : 0 });
 
 type Json = Record<string, unknown>;
 const unwrap = <T>(body: unknown): T =>
@@ -821,8 +824,20 @@ async function stopHeaderSampler(page: Page) {
     return { max: s.max, worst: s.worst, events: s.events };
   });
 }
-/** Wait until the nav's scroll, position and size and the header block's size read the same for 10 frames in a row (3s at most). */
+/**
+ * Wait until the page's stylesheets and fonts are in, then until the nav's
+ * scroll, position and size and the header block's size read the same for 20
+ * frames in a row (5s at most). The CI dev server builds CSS on demand, so a
+ * fresh page can lay out once without the header's rules and then again with
+ * them (USMCPO-98: a 97px tab row that was 262px a moment later).
+ */
 async function headerSettled(page: Page) {
+  await page.waitForFunction(
+    () => [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].every((l) => l.sheet !== null),
+    undefined,
+    { timeout: 30_000 },
+  );
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const ok = await page.evaluate(
     () =>
       new Promise<boolean>((resolve) => {
@@ -836,8 +851,8 @@ async function headerSettled(page: Page) {
           const now = `${n.scrollLeft}|${r.left}|${r.top}|${r.width}|${p.width}|${p.height}`;
           same = now === last ? same + 1 : 0;
           last = now;
-          if (same >= 10) return resolve(true);
-          if (performance.now() - t0 > 3000) return resolve(false);
+          if (same >= 20) return resolve(true);
+          if (performance.now() - t0 > 5000) return resolve(false);
           requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
@@ -987,7 +1002,7 @@ test("Alice: at every width the tabs keep at least 240px or get their own line, 
   const widths = [768, 1024, 1280, 1440, 1512, 1920];
   const open = async () => {
     await alice.setViewportSize({ width: 1920, height: 900 });
-    await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+    await alice.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "load" });
     await expect(nav(alice)).toBeVisible({ timeout: 30_000 });
     await expect(alice.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
   };
@@ -1036,7 +1051,7 @@ test("Alice: at every width the tabs keep at least 240px or get their own line, 
 test("Bob (plain member: Sprint with no actions, Dashboard with his own layout, Planning empty): no tab click moves the header (USMCPO-98)", async () => {
   test.setTimeout(180_000);
   await bob.setViewportSize({ width: 1512, height: 900 });
-  await bob.goto(`${BASE}/goals`, { waitUntil: "domcontentloaded" });
+  await bob.goto(`${BASE}/goals`, { waitUntil: "load" });
   await expect(nav(bob)).toBeVisible({ timeout: 30_000 });
   const spot = nav(bob).getByTestId("slot-actions");
   const spotState = async (name: string) => {
@@ -1062,7 +1077,7 @@ test("Alice on a phone (touch): tabs on their own line, nothing overlaps, 36px s
   try {
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
     const check = async (at: string, width = 390) => {
-      await page.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "load" });
       await expect(nav(page)).toBeVisible({ timeout: 30_000 });
       // The full header check (actions on line 1, tab row width, no overlaps,
       // every tab reachable, inside the screen) at this phone width too.
@@ -1132,7 +1147,7 @@ test("Alice on a phone (touch): tabs on their own line, nothing overlaps, 36px s
     // Once more with Intervals on (the seed has it off): still nothing overlaps.
     try {
       await api(alice, "PUT", P, { enabledFeatures: ["goal", "interval"] });
-      await page.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${BASE}/boards/${slugs.backlogA}`, { waitUntil: "load" });
       await expect(page.getByRole("link", { name: "Intervals" })).toBeVisible({ timeout: 30_000 });
       await check("390 with Intervals");
       await check("320 with Intervals", 320);
