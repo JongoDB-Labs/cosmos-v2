@@ -92,4 +92,14 @@ describe("Pick longLabels (USMCPO-96)", () => {
     expect(cls(popup)).toContain("w-(--anchor-width)");
     expect(popup).not.toHaveAttribute("data-align-trigger", "false");
   });
+
+  // USMCPO-106: the default list's rows wrap (through the shared SelectItem).
+  it("without longLabels: rows wrap", async () => {
+    render(<Harness initial={LONG_ID} />);
+    await userEvent.setup().click(trigger());
+    const option = await screen.findByRole("option", { name: LONG });
+    const text = option.querySelector("[data-slot=select-item-text]");
+    expect(cls(text)).toEqual(expect.arrayContaining(["min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]"]));
+    expect(cls(text)).not.toContain("whitespace-nowrap");
+  });
 });
