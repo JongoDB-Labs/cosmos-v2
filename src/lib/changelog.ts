@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.592.0",
+    date: "2026-12-23",
+    title: "A tidier Team layout project header",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Team layout: the project header works on any screen: the tabs scroll when space is short, and move to their own line under the project name on narrow screens. The breadcrumb names the tab you are on, the open board's actions sit in one \"⋯\" after the tabs, roadmap boards are under Roadmap & Goals, and the More menu lists only links (board actions are in Arrange More). The team lock and notes are one small icon you can click, tap or point at. Intervals, Import and Members are icons, and an empty tab says what it is for.",
+      },
+    ],
+  },
+  {
     version: "2.591.8",
     date: "2026-12-23",
     title: "Portfolio and staffing load faster",
