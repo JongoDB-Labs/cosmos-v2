@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { ProjectCards } from "./project-cards";
 import type { PortfolioCard } from "@/lib/pm/portfolio-types";
+import { sprintHealth } from "@/lib/pm/portfolio-health";
 
 vi.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
@@ -76,5 +77,37 @@ describe("ProjectCards (USMCPO-60)", () => {
     expect(card.textContent).toContain("No active PI");
     expect(card.textContent).toContain("No active sprint");
     expect(card.textContent).not.toContain("over 100%");
+  });
+});
+
+// USMCPO-91: the day line and the health label for each sprint state.
+describe("ProjectCards — sprint day and health (USMCPO-91)", () => {
+  const cardWith = (sprint: PortfolioCard["sprint"]) => {
+    render(<ProjectCards orgSlug="acme" cards={[{ ...base, sprint }]} />);
+    return screen.getByTestId("portfolio-card-A");
+  };
+
+  it("a sprint that has not started shows Not started and no Day line (built from sprintHealth)", () => {
+    const h = sprintHealth({
+      start: new Date("2026-03-02T00:00:00.000Z"),
+      end: new Date("2026-03-15T00:00:00.000Z"),
+      total: 3,
+      done: 0,
+      now: new Date("2026-02-27T12:00:00.000Z"),
+    });
+    const card = cardWith({ ...base.sprint!, day: h.day, days: h.days, health: h.health, done: 0 });
+    expect(card.textContent).toContain("Not started");
+    expect(card.textContent).not.toContain("Day ");
+  });
+
+  it.each([
+    ["on_track", "On track"],
+    ["behind", "Behind"],
+    ["ended", "Ended"],
+    ["empty", "No items"],
+    ["not_started", "Not started"],
+  ] as const)("health %s reads %s", (health, label) => {
+    const card = cardWith({ ...base.sprint!, health });
+    expect(within(card).getByText(label)).toBeTruthy();
   });
 });

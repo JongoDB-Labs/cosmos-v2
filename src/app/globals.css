@@ -97,6 +97,9 @@
   /* a11y: darkened from #64748B (~4.4:1 on --surface, fails WCAG AA) so small
      muted text clears 4.5:1. Dark mode already passes, so only light changes. */
   --text-muted: #5A6678;
+  /* Red text (USMCPO-92). Each skin block sets it too, per mode (skins.ts);
+     this is the fallback if a skin block ever lacks it. */
+  --danger: #B91C1C;
 
   --primary: #0F172A;
   --primary-hover: #1E293B;
@@ -145,6 +148,7 @@
     --border: #252B40;
     --text: #E8EAF2;
     --text-muted: #8B8FA8;
+    --danger: #FCA5A5;
 
     /* Brighter status text for legible badge labels on dark tints (AA). */
     --status-progress-text: #60A5FA;
@@ -175,6 +179,7 @@
   --border: #252B40;
   --text: #E8EAF2;
   --text-muted: #8B8FA8;
+  --danger: #FCA5A5;
 
   /* Brighter status text for legible badge labels on dark tints (AA). */
   --status-progress-text: #60A5FA;

@@ -22,6 +22,7 @@
 # NO SECRETS: this image is published to a registry that may be public, and the
 # Caddyfile is pure routing plus `{$ENV}` placeholders resolved at RUNTIME by
 # Caddy from the container's environment. Nothing here is substituted at build.
-FROM caddy@sha256:cb9d71ad83182011b79355cd57692686374bd78d6fe327efe0ff8507da03ab13
+# caddy:2-alpine (Caddy 2.11.9, Alpine 3.24), pinned 2026-12-23 (USMCPO-105: CVE-2026-111497, CVE-2026-37236).
+FROM caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 COPY compose/Caddyfile /etc/caddy/Caddyfile
