@@ -49,13 +49,28 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.593.1",
+    version: "2.593.2",
     date: "2026-12-28",
     title: "Sprint boards update after Manage",
     highlights: [
       {
         kind: "fix",
         text: "Sprint boards now update right away when you start, complete, rename or delete a sprint in Manage. Moved items show in their new sprint without a reload.",
+      },
+    ],
+  },
+  {
+    version: "2.593.1",
+    date: "2026-12-28",
+    title: "Easier-to-read status colours on every skin",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Status badges are easier to read on every skin, in light and dark mode, including on highlighted rows. Red error text is easier to read.",
+      },
+      {
+        kind: "fix",
+        text: "Atelier now stays fully light when your theme is set to System and your computer is in dark mode.",
       },
     ],
   },

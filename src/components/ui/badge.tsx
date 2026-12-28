@@ -13,8 +13,9 @@ export type BadgeVariant =
   | "neutral";
 
 // Tint (background) uses the saturated base; label text uses the
-// WCAG-AA-safe darker variant on light mode (`--status-*-text`). Dark
-// mode falls back to the base via the cascade in globals.css.
+// `--status-*-text` ink, darker in light mode and paler in dark. Every skin
+// block sets those inks (skins.ts STATUS_TEXT); badge-contrast.test.ts holds
+// each pair to 4.5:1 on every skin and mode.
 const VARIANT_TINT: Record<BadgeVariant, string> = {
   progress: "var(--status-progress)",
   review: "var(--status-review)",

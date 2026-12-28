@@ -9,6 +9,17 @@ import {
   isWorkItemHighlight,
   type WorkItemHighlight,
 } from "./highlights";
+import { MODES, OS_DARK, globalsBlock, resolve } from "@/lib/theme/cascade.testkit";
+
+/** Each highlight's colours, light and dark: the status text colours before USMCPO-110. */
+const TODAY: Record<WorkItemHighlight, { light: string; dark: string }> = {
+  GREEN: { light: "#047857", dark: "#34D399" },
+  AMBER: { light: "#92400E", dark: "#FBBF24" },
+  RED: { light: "#B91C1C", dark: "#F87171" },
+  BLUE: { light: "#1D4ED8", dark: "#60A5FA" },
+  PURPLE: { light: "#6D28D9", dark: "#C4B5FD" },
+  GREY: { light: "#475569", dark: "#B4B9CC" },
+};
 
 describe("isWorkItemHighlight", () => {
   it("accepts every key in the registry", () => {
@@ -48,7 +59,7 @@ describe("isWorkItemHighlight", () => {
 
 describe("highlightColor / highlightLabel", () => {
   it("resolves a key to a themed CSS variable reference", () => {
-    expect(highlightColor("AMBER")).toBe("var(--status-blocked-text)");
+    expect(highlightColor("AMBER")).toBe("var(--highlight-amber)");
   });
 
   it("resolves a key to its meaning", () => {
@@ -69,8 +80,8 @@ describe("highlightStyle", () => {
   it("recolours the card's existing border AND adds an inset ring", () => {
     const style = highlightStyle("RED");
     expect(style).toEqual({
-      borderColor: "var(--status-critical-text)",
-      boxShadow: "inset 0 0 0 2px var(--status-critical-text)",
+      borderColor: "var(--highlight-red)",
+      boxShadow: "inset 0 0 0 2px var(--highlight-red)",
     });
   });
 
@@ -97,9 +108,9 @@ describe("highlightRowStyle", () => {
     const style = highlightRowStyle("AMBER")!;
     expect(style.borderLeftWidth).toBe(3);
     expect(style.borderLeftStyle).toBe("solid");
-    expect(style.borderLeftColor).toBe("var(--status-blocked-text)");
+    expect(style.borderLeftColor).toBe("var(--highlight-amber)");
     expect(style.backgroundColor).toBe(
-      "color-mix(in oklab, var(--status-blocked-text) 12%, transparent)",
+      "color-mix(in oklab, var(--highlight-amber) 12%, transparent)",
     );
   });
 
@@ -140,12 +151,31 @@ describe("the registry itself", () => {
     expect(new Set(vars).size).toBe(vars.length);
   });
 
-  it("only uses --status-*-text variables, which globals.css defines for BOTH themes", () => {
+  it("only uses --highlight-* variables, each declared in all 3 globals.css theme blocks", () => {
     // The bare --status-* fills are chart colours and are NOT redefined under
-    // dark mode; only the -text set is. Using a bare fill here would give a
-    // dark-mode reader a border tuned for a white card.
+    // dark mode. A token missing from one block would give that theme a
+    // border tuned for the other. The values are the pre-USMCPO-110 status
+    // text colours, kept so the six stay easy to tell apart.
+    const light = globalsBlock(":root", "--highlight-green");
+    const osDark = globalsBlock(":root:not(.light):where(:not(.skin-atelier))", "--highlight-green", [OS_DARK]);
+    const dark = globalsBlock(":root.dark", "--highlight-green");
     for (const key of WORK_ITEM_HIGHLIGHT_ORDER) {
-      expect(WORK_ITEM_HIGHLIGHTS[key].cssVar).toMatch(/^--status-[a-z]+-text$/);
+      const v = WORK_ITEM_HIGHLIGHTS[key].cssVar;
+      expect(v).toMatch(/^--highlight-[a-z]+$/);
+      expect(light[v], `${v} light`).toBe(TODAY[key].light);
+      expect(osDark[v], `${v} OS dark`).toBe(TODAY[key].dark);
+      expect(dark[v], `${v} dark`).toBe(TODAY[key].dark);
+    }
+  });
+
+  it("follows the page's theme through the cascade, and Atelier stays light in System mode", () => {
+    const system = (osDark: boolean) => MODES.find((m) => m.cls === null && m.osDark === osDark)!;
+    for (const key of WORK_ITEM_HIGHLIGHT_ORDER) {
+      const v = WORK_ITEM_HIGHLIGHTS[key].cssVar;
+      expect(resolve("universe", system(true))[v], `universe ${v}`).toBe(TODAY[key].dark);
+      expect(resolve("atelier", system(false))[v], `atelier OS light ${v}`).toBe(TODAY[key].light);
+      // Atelier has no systemFollowsOs: its page stays light, so must its highlights.
+      expect(resolve("atelier", system(true))[v], `atelier OS dark ${v}`).toBe(TODAY[key].light);
     }
   });
 
