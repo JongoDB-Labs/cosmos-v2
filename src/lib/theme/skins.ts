@@ -3,11 +3,12 @@
  * extra CSS. All presets emit as doubled-class rules `:root.skin-<id>.skin-<id>{…}`
  * (+ `.dark`), injected once by app/layout.tsx; the active one is chosen by a
  * `skin-<id>` class on <html> (set from the `skin` cookie by the no-FOUC script).
- * A skin owns the LOOK tokens only — semantic `--status-*` colors stay in globals.css.
- * One exception: `--danger` (red text) is written into every block below, with
- * the value for that block's mode (USMCPO-92). globals.css's own dark block
- * follows the OS for every skin, but Atelier stays light in System mode, so a
- * red set only there would paint pale red on Atelier's light page.
+ * A skin owns the LOOK tokens; the status fills (`--status-*`) stay in globals.css.
+ * Two sets of text colours are written into every block below too, with the
+ * values for that block's mode: `--danger` (red text, USMCPO-92) and the 8
+ * `--status-*-text` badge inks (USMCPO-110). One pair for every skin, so the
+ * ink always comes from the same block as the grounds it sits on; globals.css
+ * keeps the same values as a fallback.
  */
 export type SkinId = string;
 
@@ -125,7 +126,7 @@ const ATELIER: SkinPreset = {
 };
 
 // ── Sector presets (Phase 4): additive look options, sector-tagged for the
-//    picker filter. Each owns LOOK tokens only (status colors stay in globals.css).
+//    picker filter. Each owns LOOK tokens only (allSkinsCss adds the text colours).
 //    systemFollowsOs:true so "system" theme mode follows the OS, like universe.
 
 const FIELD: SkinPreset = {
@@ -263,10 +264,42 @@ export function getSkinPreset(id: string | null | undefined): SkinPreset {
 
 /**
  * Red text, one pair for every skin: at least 4.5:1 on each skin's bg, surface
- * and overlay in its own mode (danger-contrast.test.ts). Not the badge red
- * #F87171 in dark: it fails on Atelier's dark surface.
+ * and overlay in its own mode, and on the red and rose tints red text sits on
+ * (up to 20% in light, 30% in dark; danger-contrast.test.ts). USMCPO-110 took
+ * it from #B91C1C / #FCA5A5, which failed on those tints. The critical badge
+ * ink is the same pair (STATUS_TEXT.critical).
  */
-export const DANGER = { light: "#B91C1C", dark: "#FCA5A5" } as const;
+export const DANGER = { light: "#991B1B", dark: "#FECACA" } as const;
+
+/**
+ * Badge label inks (`--status-<variant>-text`), one set for every skin
+ * (USMCPO-110). Each is the nearest Tailwind shade that clears 4.5:1 in every
+ * skin on the badge's 12% tint and on the bare ground, over bg, surface and
+ * overlay, each also under a highlighted row's 12% wash and under the skin's
+ * `--primary-tint` (hover). Held by badge-contrast.test.ts.
+ *
+ * The same tokens colour other status text (form errors, the destructive
+ * Button, toasts), so those follow. Row highlights do NOT use them: they have
+ * their own `--highlight-*` tokens in globals.css, so their palette stays
+ * easy to tell apart.
+ */
+export const STATUS_TEXT = {
+  light: {
+    progress: "#1E40AF", review: "#164E63", done: "#065F46", blocked: "#78350F",
+    critical: "#991B1B", strategic: "#9D174D", discovery: "#5B21B6", neutral: "#334155",
+  },
+  dark: {
+    progress: "#BFDBFE", review: "#A5F3FC", done: "#A7F3D0", blocked: "#FDE68A",
+    critical: "#FECACA", strategic: "#FBCFE8", discovery: "#DDD6FE", neutral: "#E2E8F0",
+  },
+} as const;
+
+/** The text colours allSkinsCss writes into a block for this mode. */
+function textTokens(mode: "light" | "dark"): Record<string, string> {
+  const out: Record<string, string> = { "--danger": DANGER[mode] };
+  for (const [v, hex] of Object.entries(STATUS_TEXT[mode])) out[`--status-${v}-text`] = hex;
+  return out;
+}
 
 function block(selector: string, tokens: Record<string, string>): string {
   const body = Object.entries(tokens).map(([k, v]) => `${k}: ${v};`).join(" ");
@@ -277,8 +310,8 @@ export function allSkinsCss(): string {
   const out: string[] = [];
   for (const p of SKIN_PRESETS) {
     const root = `:root.skin-${p.id}.skin-${p.id}`;
-    const light = { ...p.light, "--danger": DANGER.light };
-    const dark = { ...p.dark, "--danger": DANGER.dark };
+    const light = { ...p.light, ...textTokens("light") };
+    const dark = { ...p.dark, ...textTokens("dark") };
     out.push(block(root, light));
     out.push(block(`${root}.dark`, dark));
     if (p.systemFollowsOs) {

@@ -20,28 +20,32 @@ import type { CSSProperties } from "react";
  *
  * ## Why these particular colours
  *
- * Each maps to a `--status-*-text` custom property from `globals.css`, and every
- * one of those is defined THREE times there — bare `:root`, inside
+ * Each maps to its own `--highlight-*` custom property in `globals.css`, and
+ * every one of those is defined THREE times there — bare `:root`, inside
  * `@media (prefers-color-scheme: dark)`, and on `:root.dark`. So a highlight
  * follows the reader's theme for free, which a stored hex could not: a colour
- * picked against a white card is frequently unreadable on a dark one. The
- * `-text` variants (not the bare `--status-*`) are the ones tuned for contrast
- * against the page rather than for filling a chart segment.
+ * picked against a white card is frequently unreadable on a dark one.
+ *
+ * They used to point at the `--status-*-text` badge inks. USMCPO-110 moved
+ * those to paler shades in dark mode so badges clear AA on every skin, and on
+ * the paler shades blue and purple are nearly the same colour, so highlights
+ * got their own tokens at the old values. A badge on a highlighted row is
+ * still held to AA (badge-contrast.test.ts reads this registry for its washes).
  */
 export interface WorkItemHighlightDef {
   /** What this colour is being used to say. Shown in the menu and as a title. */
   readonly label: string;
-  /** A `globals.css` custom property, theme-aware in light and dark. */
+  /** A `--highlight-*` custom property from `globals.css`, theme-aware in light and dark. */
   readonly cssVar: string;
 }
 
 export const WORK_ITEM_HIGHLIGHTS = {
-  GREEN: { label: "On track", cssVar: "--status-done-text" },
-  AMBER: { label: "At risk", cssVar: "--status-blocked-text" },
-  RED: { label: "Blocked", cssVar: "--status-critical-text" },
-  BLUE: { label: "Watching", cssVar: "--status-progress-text" },
-  PURPLE: { label: "Escalated", cssVar: "--status-discovery-text" },
-  GREY: { label: "On hold", cssVar: "--status-neutral-text" },
+  GREEN: { label: "On track", cssVar: "--highlight-green" },
+  AMBER: { label: "At risk", cssVar: "--highlight-amber" },
+  RED: { label: "Blocked", cssVar: "--highlight-red" },
+  BLUE: { label: "Watching", cssVar: "--highlight-blue" },
+  PURPLE: { label: "Escalated", cssVar: "--highlight-purple" },
+  GREY: { label: "On hold", cssVar: "--highlight-grey" },
 } as const satisfies Record<string, WorkItemHighlightDef>;
 
 export type WorkItemHighlight = keyof typeof WORK_ITEM_HIGHLIGHTS;

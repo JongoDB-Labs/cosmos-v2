@@ -137,7 +137,7 @@ describe("HighlightUnderline", () => {
   it("insets the marker along the bottom edge, inside the row", () => {
     const { container } = renderSvg({ highlight: "AMBER", x: 10, y: 100, width: 50, height: 20 });
     const rect = container.querySelector("rect")!;
-    expect(rect.getAttribute("fill")).toBe("var(--status-blocked-text)");
+    expect(rect.getAttribute("fill")).toBe("var(--highlight-amber)");
     expect(rect.getAttribute("x")).toBe("10");
     // y + height - thickness → inside the row, so it cannot bleed into the next.
     expect(rect.getAttribute("y")).toBe("117");

@@ -60,6 +60,21 @@ const RELEASES: Release[] = [
     ],
   },
   {
+    version: "2.593.1",
+    date: "2026-12-28",
+    title: "Easier-to-read status colours on every skin",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Status badges are easier to read on every skin, in light and dark mode, including on highlighted rows. Red error text is easier to read.",
+      },
+      {
+        kind: "fix",
+        text: "Atelier now stays fully light when your theme is set to System and your computer is in dark mode.",
+      },
+    ],
+  },
+  {
     version: "2.593.0",
     date: "2026-12-28",
     title: "Team layout boards use the whole window",
