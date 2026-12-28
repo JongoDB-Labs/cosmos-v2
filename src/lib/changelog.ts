@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.593.0",
+    date: "2026-12-28",
+    title: "Team layout boards use the whole window",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Team layout: boards now run to the bottom of the window. The room for the Claude button moved inside each board, so you can still scroll the last card or row clear of it. Classic projects and phones do not change.",
+      },
+    ],
+  },
+  {
     version: "2.592.5",
     date: "2026-12-28",
     title: "Long names in drop-down lists",
