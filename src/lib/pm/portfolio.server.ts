@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
 import { getReadableProjectIds } from "@/lib/work-items/query/scope";
 import { countsInSprint } from "@/lib/intervals/sprint-items";
+import { allocationStatus } from "./allocation";
 import { nameableProjectIds, readAllocations, sumAllocations } from "./allocation-totals.server";
 import { classifyStatus, emptyCounts, isOpenBucket, type PortfolioCounts, type PortfolioStatus } from "./portfolio-counts";
 import { sprintHealth } from "./portfolio-health";
@@ -263,7 +264,8 @@ export async function loadProjectCards(
       l.people += 1;
       if (p.percent == null) l.notSet += 1;
       else l.fte += p.percent;
-      if (person.total > 100) l.over += 1;
+      // The same rule as the People view and staffing (USMCPO-94).
+      if (allocationStatus(person.total) === "over") l.over += 1;
     }
   }
 
@@ -306,7 +308,12 @@ export async function loadProjectCards(
         // to its sprint's, so another project's item can point here.
         if (item.intervalId !== sprint.id || item.projectId !== sprint.projectId) continue;
         if (!countsInSprint(item, sprint)) continue;
-        const isDone = classifyStatus(item.columnKey, cols) === "done";
+        const status = classifyStatus(item.columnKey, cols);
+        // Cancelled items are out of the card's sprint total, done count,
+        // points and health (USMCPO-91): "3 of 4 items" means 3 of the 4 still
+        // in scope. Only this card does this; sprint analytics still count them.
+        if (status === "cancelled") continue;
+        const isDone = status === "done";
         total += 1;
         if (isDone) done += 1;
         if (item.storyPoints != null) {
