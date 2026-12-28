@@ -325,7 +325,9 @@ export default async function ProjectLayout({
             affected. overflow-x-hidden keeps wide boards scrolling inside their
             own container, not this one. (Was overflow-hidden, which clipped every
             content sub-page.) */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+        {/* Team layout: this box is what scrolls under a Dashboard board, so it
+            carries the keyboard room for the Claude button (globals.css). */}
+        <div className={cn("flex-1 min-h-0 overflow-y-auto overflow-x-hidden", teamLayout && "board-scroll-room")}>
           {children}
         </div>
       </div>

@@ -366,15 +366,15 @@ export function OkrBoard({ orgId, projectId }: OkrBoardProps) {
       </BoardToolbar>
 
       {view === "health" ? (
-        <div className="flex-1 overflow-auto">
+        <div className="board-end-room flex-1 overflow-auto">
           <OkrHealthView orgId={orgId} projectId={projectId} objectives={objectives} />
         </div>
       ) : view === "alignment" ? (
-        <div className="flex-1 overflow-auto">
+        <div className="board-end-room flex-1 overflow-auto">
           <OkrAlignmentView orgId={orgId} objectives={objectives} />
         </div>
       ) : (
-        <div className="flex-1 overflow-auto p-4">
+        <div className="board-end-room flex-1 overflow-auto p-4">
           <div className="mx-auto max-w-3xl space-y-3">
       {objectives.length === 0 && !showAddForm && (
         <div className="text-center py-16 border rounded-lg border-dashed">

@@ -830,7 +830,7 @@ export function BacklogView({
           />
         </div>
       ) : (
-        <div className="flex-1 overflow-auto">
+        <div className="board-end-room flex-1 overflow-auto">
           {/* One DndContext spans the whole planner so a row can be dragged
               between the backlog and any sprint (cross-container reassign) as
               well as reordered within a section. */}

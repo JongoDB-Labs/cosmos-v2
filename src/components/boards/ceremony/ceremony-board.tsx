@@ -510,7 +510,8 @@ export function CeremonyBoard({
           `gap-4` this used to inherit: the tab strip and the first row of cards
           were 16px apart, which read as one block instead of a control and the
           thing it controls. */}
-      <div className={cn("flex-1 overflow-y-auto py-6", gutter)}>
+      {/* Present mode already pads its fixed wrapper for the Claude button. */}
+      <div className={cn("flex-1 overflow-y-auto py-6", gutter, !presenting && "board-end-room")}>
         <div className={cn("w-full", measure)}>
         {tab === "summary" ? <CeremonySummary data={data} /> : null}
 

@@ -250,7 +250,7 @@ export function RoadmapView({ orgId, projectId, boardId }: RoadmapViewProps) {
           />
         </div>
       ) : (
-      <div className="flex-1 overflow-auto">
+      <div className="board-end-room flex-1 overflow-auto">
         <div className="min-w-max">
           {/* column headers */}
           <div className="sticky top-0 z-20 flex border-b border-[var(--border)] bg-[var(--surface)]">

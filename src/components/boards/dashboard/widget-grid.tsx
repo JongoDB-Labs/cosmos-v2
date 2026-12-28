@@ -20,6 +20,7 @@ import {
 } from "@/lib/boards/widget-data";
 import { widgetDefinition } from "@/lib/boards/widget-definitions";
 import { FitWidth } from "./fit-width";
+import { cn } from "@/lib/utils";
 import { registerBoardWidgets } from "./widgets/board-widgets";
 import type { BuilderWidget } from "@/types/models";
 
@@ -36,6 +37,9 @@ interface WidgetGridProps {
   orgId: string;
   projectId: string;
   boardId: string;
+  /** Team layout: the desktop box carries the end room for the Claude button
+   *  (USMCPO-109 B1). Off, the markup is unchanged. */
+  endRoom?: boolean;
 }
 
 /** The catalogue's display name for a type, or the raw type if it has none. */
@@ -161,6 +165,7 @@ export function WidgetGrid({
   orgId,
   projectId,
   boardId,
+  endRoom = false,
 }: WidgetGridProps) {
   const rest = { data, orgId, projectId, boardId };
 
@@ -233,7 +238,9 @@ export function WidgetGrid({
           either; only removing both re-flows the layout. Both are kept because
           they say different things — static is "the reader cannot move this",
           noCompactor is "nothing moves it for them". */}
-      <div className="hidden flex-1 overflow-auto p-4 md:block" tabIndex={0}>
+      {/* board-end-room: the Dashboard's last block carries Team layout's end
+          room for the Claude button (globals.css). */}
+      <div className={cn(endRoom && "board-end-room", "hidden flex-1 overflow-auto p-4 md:block")} tabIndex={0}>
         {/* Measured on FitWidth's own unpadded wrapper, so the grid gets the
             room inside the `p-4` rather than overflowing it. */}
         <FitWidth>

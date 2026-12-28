@@ -42,6 +42,10 @@ interface KanbanColumnProps {
   standupById?: ReadonlyMap<string, StandupItem> | null;
   /** The last working day's short weekday, for the cards' "Done since …". */
   standupDay?: string;
+  /** Team layout (USMCPO-109 B1): this column's card list carries the end room
+   *  for the floating Claude button. Only the flat board's columns pass it; a
+   *  swimlane's columns do not scroll, their lanes box carries it once. */
+  endRoom?: boolean;
 }
 
 export function KanbanColumn({
@@ -60,6 +64,7 @@ export function KanbanColumn({
   unavailable = false,
   standupById,
   standupDay,
+  endRoom = false,
 }: KanbanColumnProps) {
   const Heading = headingLevel === 3 ? "h3" : "h2";
   const { setNodeRef, isOver } = useDroppable({ id: droppableId ?? column.key });
@@ -130,7 +135,7 @@ export function KanbanColumn({
         ref={setNodeRef}
         // The DROPPABLE body, not the header — a drag has to land here.
         data-testid={`kanban-column-${column.key}`}
-        className="flex-1 overflow-y-auto px-2 pb-2 space-y-2 min-h-[60px]"
+        className={cn("flex-1 overflow-y-auto px-2 pb-2 space-y-2 min-h-[60px]", endRoom && "board-end-room")}
       >
         <SortableContext
           items={items.map((i) => i.id)}

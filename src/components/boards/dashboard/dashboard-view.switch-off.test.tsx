@@ -3,7 +3,9 @@
 // USMCPO-58 1c, pass/fail 1: with Team layout off (or no provider, or on a
 // PORTFOLIO / PROGRAM board) the Dashboard renders exactly as before 1c. These
 // snapshots were written against the 1c base, before DashboardView changed,
-// and must still match after.
+// and must still match after. One planned change since: USMCPO-109 B1 adds the
+// `board-end-room` class on the PORTFOLIO / PROGRAM entries (Team layout is on
+// there); the "none" and "off" entries are untouched.
 //
 // Deterministic by construction: UTC, a frozen Date, every chart mocked
 // (including the dynamic ResponsiveContainer the delivery panels use), no

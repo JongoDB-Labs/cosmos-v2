@@ -53,6 +53,7 @@ import { projectStatusColumns, type StatusColumn } from "@/lib/boards/project-st
 import { teamsByUser, type TeamLike } from "@/lib/teams/item-teams";
 import { matchesFilters } from "@/lib/work-items/board-filters";
 import { cn } from "@/lib/utils";
+import { useTeamLayout } from "@/components/projects/team-layout-context";
 import { assigneeLabel, workloadBuckets } from "./workload";
 import { WidgetGrid } from "./widget-grid";
 import { FitWidth } from "./fit-width";
@@ -214,6 +215,9 @@ export const BY_TEAM_LAYOUT_LG = [
 
 export function DashboardView({ orgId, projectId, projectKey, boardId }: DashboardViewProps) {
   const basePath = `/api/v1/orgs/${orgId}/projects/${projectId}`;
+  // Team layout's end room for the Claude button (USMCPO-109 B1), on the last
+  // block only in Team layout, so a classic Dashboard's markup is unchanged.
+  const endRoom = useTeamLayout().teamLayout ? "board-end-room" : undefined;
 
   const boardKey = useOrgQueryKey("board", boardId);
   const myLayoutKey = useOrgQueryKey("board-layout", boardId);
@@ -1048,8 +1052,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         />
       )}
 
+      {/* board-end-room on the last block of each loaded branch: the view is a
+          fragment, so the project content box scrolls and the end room goes at
+          the bottom of what it shows (Team layout only, globals.css). Not on
+          the By team panels: a grid always follows them. */}
       {healthView !== "current" ? (
-        <div className="flex-1 overflow-auto p-4">
+        <div className={cn("flex-1 overflow-auto p-4", endRoom)}>
           {healthView === "burndown" ? (
             <BurndownView intervals={intervals} items={filteredItems} columns={columns} />
           ) : (
@@ -1172,6 +1180,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
           orgId={orgId}
           projectId={projectId}
           boardId={boardId}
+          endRoom={!!endRoom}
         />
       ) : (
       <>
@@ -1194,7 +1203,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       </div>
 
       {/* Desktop: react-grid-layout. Hidden via CSS below md. */}
-      <div className="hidden md:block flex-1 overflow-auto p-4">
+      <div className={cn("hidden md:block flex-1 overflow-auto p-4", endRoom)}>
         <FitWidth>
           {(width) => (
             <GridLayout

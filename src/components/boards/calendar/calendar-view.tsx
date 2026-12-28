@@ -296,7 +296,7 @@ export function CalendarView({ orgId, projectId, projectKey, boardId }: Calendar
       {/* Header */}
 
       <BoardCreateMenu onCreate={(seed) => newIssueRef.current?.open(seed)}>
-      <div className="flex-1 overflow-auto p-4">
+      <div className="board-end-room flex-1 overflow-auto p-4">
         {/* Weekday headers */}
         <div className="grid grid-cols-7 gap-px mb-1">
           {WEEKDAYS.map((day) => (

@@ -210,7 +210,7 @@ export function ReleaseTimelineView({ orgId, projectId, projectKey }: ReleaseTim
       </BoardToolbar>
 
       {/* timeline */}
-      <div className="flex-1 overflow-auto">
+      <div className="board-end-room flex-1 overflow-auto">
         <div style={{ width: LABEL_W + axis.width }} className="min-w-full">
           {/* month header */}
           <div className="sticky top-0 z-10 flex border-b border-[var(--border)] bg-[var(--surface)]">

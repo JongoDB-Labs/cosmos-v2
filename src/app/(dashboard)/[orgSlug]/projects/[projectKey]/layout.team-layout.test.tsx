@@ -259,3 +259,18 @@ describe("project header markup, classic vs Team layout", () => {
     expect(p.text(p.importLink)).toBe("");
   });
 });
+
+// USMCPO-109 B1: under a Team layout Dashboard board the project content box is
+// what scrolls, so it carries the keyboard room for the Claude button.
+describe("project content box, classic vs Team layout", () => {
+  const box = (tree: ReactNode) =>
+    all(tree, "div").find((d) => String(d.props.className).includes("overflow-y-auto overflow-x-hidden"))!;
+  it("classic: today's classes, no board-scroll-room", async () => {
+    seed({});
+    expect(box(await layout()).props.className).toBe("flex-1 min-h-0 overflow-y-auto overflow-x-hidden");
+  });
+  it("Team layout: board-scroll-room added", async () => {
+    seed({ teamLayout: true });
+    expect(String(box(await layout()).props.className).split(" ")).toContain("board-scroll-room");
+  });
+});
