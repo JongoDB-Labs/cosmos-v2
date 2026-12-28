@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.593.1",
+    date: "2026-12-28",
+    title: "Sprint boards update after Manage",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Sprint boards now update right away when you start, complete, rename or delete a sprint in Manage. Moved items show in their new sprint without a reload.",
+      },
+    ],
+  },
+  {
     version: "2.593.0",
     date: "2026-12-28",
     title: "Team layout boards use the whole window",

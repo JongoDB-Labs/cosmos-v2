@@ -73,8 +73,8 @@ import {
 import { CheckSquare, Loader2, X } from "lucide-react";
 import { usePermissions, Permission } from "@/components/providers/permissions-provider";
 import { useWorkItemRealtime } from "@/hooks/use-work-item-realtime";
-import { useQueryClient } from "@tanstack/react-query";
-import { useOrgSlug } from "@/lib/query/keys";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useOrgQueryKey, useOrgSlug } from "@/lib/query/keys";
 import { jsonFetch, fetchErrorOf } from "@/lib/query/json-fetcher";
 import { notifyError } from "@/lib/errors/notify";
 import { isLeavingPage } from "@/lib/nav/pending-navigation";
@@ -166,7 +166,16 @@ interface KanbanBoardProps {
   standupMode?: boolean;
   /** Stand-up's state for the Sprint board's status line; called when the kind changes. */
   onStandupStatus?: (s: StandupStatus) => void;
+  /**
+   * The Sprint board's Manage sheet saved something (USMCPO-116). Each new
+   * value re-reads the items and the sprint list together, silently and past
+   * the cache. The value at mount does nothing.
+   */
+  refreshSignal?: number;
 }
+
+/** Stable empty list, so the memos that read `intervals` keep their identity. */
+const NO_INTERVALS: Interval[] = [];
 
 // Separator for composite swimlane droppable ids: `${laneId}::${columnKey}`.
 // In flat mode the droppable id is just the column key (no separator), so
@@ -212,6 +221,7 @@ function KanbanBoardInner({
   showMilestoneFilter = true,
   standupMode,
   onStandupStatus,
+  refreshSignal,
 }: KanbanBoardProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -234,7 +244,6 @@ function KanbanBoardInner({
   const [teamsFailedFor, setTeamsFailedFor] = useState<string | null>(null);
   const [links, setLinks] = useState<{ sourceItemId: string; targetItemId: string; type: string }[]>([]);
   const [milestones, setMilestones] = useState<{ id: string; title: string; links?: { workItemId: string }[] | null }[]>([]);
-  const [intervals, setIntervals] = useState<Interval[]>([]);
   // Whether the interval list has been asked for and answered (or failed).
   // Until then a selected interval's kind is unknown, and a PI is scoped
   // differently from a sprint (see the board query below).
@@ -346,6 +355,16 @@ function KanbanBoardInner({
     [orgSlug, projectId],
   );
   const intervalsKey = useMemo(() => ["org", orgSlug, "intervals", projectId], [orgSlug, projectId]);
+  // The sprint list is the shared cache entry, the same one the Sprint board's
+  // strip reads (USMCPO-116), so a read of it by either one updates both.
+  // `enabled: false`: this only subscribes. fetchData below is still the one
+  // place that fetches it, with its own timing and staleTime.
+  const intervalsQ = useQuery({
+    queryKey: useOrgQueryKey("intervals", projectId),
+    queryFn: () => jsonFetch<Interval[]>(`${basePath}/intervals`),
+    enabled: false,
+  });
+  const intervals = intervalsQ.data ?? NO_INTERVALS;
   const boardKey = useMemo(() => ["org", orgSlug, "board", boardId], [orgSlug, boardId]);
 
   const applyItems = useCallback(
@@ -528,7 +547,7 @@ function KanbanBoardInner({
         // Lands whenever it lands. Every member of auxP swallows its own
         // failure, so this never rejects; the seq guard drops it if a newer
         // fetch has started.
-        void auxP.then(([membersData, linksData, milestonesData, teamsData, intervalsData]) => {
+        void auxP.then(([membersData, linksData, milestonesData, teamsData]) => {
           if (seq !== reqSeq.current) return;
           if (membersData) setMembers(membersData);
           if (linksData) setLinks(linksData);
@@ -540,7 +559,7 @@ function KanbanBoardInner({
             setTeamsLoadedFor(forIdentity);
           }
           setTeamsFailedFor(teamsData ? null : forIdentity);
-          if (intervalsData) setIntervals(intervalsData);
+          // The list itself is in the cache (read above); a failed read keeps it.
           setIntervalsSettled(true);
         });
 
@@ -642,6 +661,24 @@ function KanbanBoardInner({
     }, 400);
   });
   useRefreshFailedNotice(refreshFailedFor === identity, identity);
+
+  // The Manage sheet saved something: re-read items and the sprint list now.
+  // The value at mount is not a change.
+  const seenSignalRef = useRef(refreshSignal);
+  useEffect(() => {
+    if (refreshSignal === seenSignalRef.current) return;
+    seenSignalRef.current = refreshSignal;
+    void (async () => {
+      // A list read that started before the write must not land after ours:
+      // cancel it, so ours is a new request, not a join.
+      await qc.cancelQueries({ queryKey: intervalsKey, exact: true });
+      // Query mode: a sprint function (currentSprint()) is resolved on the
+      // server against sprint status, and its answer is cached. Ask again.
+      void qc.invalidateQueries({ queryKey: ["org", orgSlug, "board-predicate", projectId] });
+      void qc.invalidateQueries({ queryKey: ["org", orgSlug, "board-ids", projectId] });
+      await fetchData({ silent: true, fresh: true, afterItemWrite: true });
+    })();
+  }, [refreshSignal, qc, intervalsKey, orgSlug, projectId, fetchData]);
 
   // Filters -> URL. Serialize the active filters into the query string so the
   // board is shareable + reload-stable. The search term is debounced (200ms)

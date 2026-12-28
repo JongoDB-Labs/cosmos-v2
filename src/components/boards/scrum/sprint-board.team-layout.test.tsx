@@ -9,6 +9,8 @@
 //        PI, else the latest; the auto-picked sprint does not choose it.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import type { EffectiveTeam } from "@/lib/projects/team-layout";
 import type { Interval } from "@/types/models";
 import type { TeamCountReport } from "@/components/boards/kanban/kanban-board";
@@ -46,6 +48,12 @@ vi.mock("@/components/projects/team-layout-context", () => ({
 
 import { SprintBoard, SprintPicker } from "./sprint-board";
 
+/** SprintBoard reads its sprint list through React Query. */
+function withQuery(ui: ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
+}
+
 function iv(p: Partial<Interval> & Pick<Interval, "id" | "name" | "number">): Interval {
   return {
     orgId: "o1",
@@ -70,7 +78,7 @@ function renderBoard() {
     "fetch",
     vi.fn(async () => new Response(JSON.stringify([ACTIVE_SPRINT]), { status: 200 })),
   );
-  return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+  return render(withQuery(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />));
 }
 const report = (c: Partial<TeamCountReport>) =>
   act(() => h.report?.({ boardId: "b1", intervalId: "s2", teamId: "tA", count: 3, ...c }));
@@ -132,7 +140,7 @@ describe("SprintBoard — picker per PI follows the switch (§14)", () => {
       "fetch",
       vi.fn(async () => new Response(JSON.stringify([PIa, PIb, SA, SB]), { status: 200 })),
     );
-    return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    return render(withQuery(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />));
   };
 
   it("switch on: one PI at a time", async () => {
