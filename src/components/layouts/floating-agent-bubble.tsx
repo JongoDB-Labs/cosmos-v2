@@ -28,8 +28,10 @@ export const LAUNCHER_CLEAR_MOBILE = "calc(5.25rem + env(safe-area-inset-bottom)
  * It sits in ONE place: bottom-right, above the bottom nav on phones. It does
  * not move out of the way of what is under it. Instead the page keeps room for
  * it — it publishes `--cosmos-launcher-clear` (and a phone variant for
- * full-screen views), which the shell adds to `<main>`'s bottom padding and
- * fixed page bars add to their right inset — and the attached control puts the
+ * full-screen views), which the shell adds to `<main>`'s bottom padding (on a
+ * Team layout board on desktop, each board's own scroll box carries it instead:
+ * globals.css `main[data-team-board]`) and fixed page bars add to their right
+ * inset — and the attached control puts the
  * assistant aside to the side tab, freeing the corner entirely.
  *
  * Hidden while any drawer is open or minimized, and when no org is in context.

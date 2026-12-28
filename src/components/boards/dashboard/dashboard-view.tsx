@@ -1052,7 +1052,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         />
       )}
 
-      {/* board-end-room on the last block of each branch: the view is a
+      {/* board-end-room on the last block of each loaded branch: the view is a
           fragment, so the project content box scrolls and the end room goes at
           the bottom of what it shows (Team layout only, globals.css). Not on
           the By team panels: a grid always follows them. */}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import type { BoardType } from "@prisma/client";
 import { KanbanBoard } from "@/components/boards/kanban/kanban-board";
 import { TableView } from "@/components/boards/table/table-view";
@@ -108,14 +108,15 @@ interface BoardRendererProps extends BoardViewProps {
  * Team layout only (USMCPO-109 B1): marks `<main>` while a board page is
  * showing, so its bottom room for the floating Claude button goes away on
  * desktop and each view's own scroll box carries that room instead
- * (globals.css, `main[data-team-board]`). Set in an effect and removed in its
- * cleanup: Next keeps visited pages mounted but hidden (`cacheComponents`), and
+ * (globals.css, `main[data-team-board]`). Set in a layout effect, before the
+ * browser paints, so a board shown after a non-board page (or on Back) never
+ * shows a frame with the old bottom room. Removed in its cleanup: Next keeps visited pages mounted but hidden (`cacheComponents`), and
  * React runs this cleanup when a page is hidden, so the mark never outlives the
  * board on screen. Classic projects never set it.
  */
 function TeamBoardMain() {
   const { teamLayout } = useTeamLayout();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!teamLayout) return;
     const main = document.getElementById("main");
     if (!main) return;

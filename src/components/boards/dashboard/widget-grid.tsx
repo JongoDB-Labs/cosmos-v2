@@ -20,6 +20,7 @@ import {
 } from "@/lib/boards/widget-data";
 import { widgetDefinition } from "@/lib/boards/widget-definitions";
 import { FitWidth } from "./fit-width";
+import { cn } from "@/lib/utils";
 import { registerBoardWidgets } from "./widgets/board-widgets";
 import type { BuilderWidget } from "@/types/models";
 
@@ -239,7 +240,7 @@ export function WidgetGrid({
           noCompactor is "nothing moves it for them". */}
       {/* board-end-room: the Dashboard's last block carries Team layout's end
           room for the Claude button (globals.css). */}
-      <div className={endRoom ? "board-end-room hidden flex-1 overflow-auto p-4 md:block" : "hidden flex-1 overflow-auto p-4 md:block"} tabIndex={0}>
+      <div className={cn(endRoom && "board-end-room", "hidden flex-1 overflow-auto p-4 md:block")} tabIndex={0}>
         {/* Measured on FitWidth's own unpadded wrapper, so the grid gets the
             room inside the `p-4` rather than overflowing it. */}
         <FitWidth>

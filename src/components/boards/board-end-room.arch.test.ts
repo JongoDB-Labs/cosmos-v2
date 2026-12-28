@@ -37,6 +37,14 @@ describe("each board view's scroll box carries Team layout's end room", () => {
     expect(line(file, marker)).toContain(cls);
   });
 
+  it("the flat Kanban's columns carry it; swimlane columns do not (the lane box does)", () => {
+    const board = src("components/boards/kanban/kanban-board.tsx");
+    const uses = board.split("<KanbanColumn").slice(1).map((u) => u.slice(0, u.indexOf("/>")));
+    expect(uses).toHaveLength(2);
+    expect(uses.filter((u) => /^\s+endRoom\s*$/m.test(u))).toHaveLength(1);
+    expect(uses[1]).toMatch(/^\s+endRoom\s*$/m);
+  });
+
   it("the Table's bulk bar stays above the button", () => {
     expect(line("components/boards/table/table-view.tsx", "sticky bottom-4 z-20")).toContain("board-end-bar");
   });

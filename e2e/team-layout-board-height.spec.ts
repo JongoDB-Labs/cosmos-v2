@@ -127,19 +127,24 @@ test("Team Kanban in swimlanes: the lanes box ends with one spacer, no extra gap
   await openBoard(alice, TEAM, slug.kanban);
   await alice.getByRole("combobox", { name: "Group into swimlanes" }).click();
   await alice.getByRole("option", { name: "Priority" }).click();
-  const lanesBox = alice.locator("div.board-end-room.flex-col.gap-4");
-  await expect(lanesBox).toHaveCount(1, { timeout: 30_000 });
-  expect(await lanesBox.evaluate((e) => e.scrollHeight > e.clientHeight), "the lanes overflow").toBe(true);
-  expect(await spacer(lanesBox)).toBe(LAUNCHER);
-  // The spacer's negative margin cancels the box's gap-4 before it.
-  expect(await lanesBox.evaluate((e) => getComputedStyle(e, "::after").marginTop)).toBe("-16px");
-  for (const col of await alice.locator('[data-testid^="kanban-column-"]').all()) expect(await spacer(col)).toBe(0);
-  await toEnd(lanesBox);
-  const cards = lanesBox.getByText(new RegExp(`^Tall ${STAMP} `));
-  const lastBottom = await cards.evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().bottom)));
-  expect(lastBottom).toBeLessThan(await launcherTop(alice));
-  await alice.getByRole("combobox", { name: "Group into swimlanes" }).click();
-  await alice.getByRole("option", { name: "None" }).click();
+  try {
+    const lanesBox = alice.locator("div.board-end-room.flex-col.gap-4");
+    await expect(lanesBox).toHaveCount(1, { timeout: 30_000 });
+    expect(await lanesBox.evaluate((e) => e.scrollHeight > e.clientHeight), "the lanes overflow").toBe(true);
+    expect(await spacer(lanesBox)).toBe(LAUNCHER);
+    // The spacer's negative margin cancels the box's gap-4 before it.
+    expect(await lanesBox.evaluate((e) => getComputedStyle(e, "::after").marginTop)).toBe("-16px");
+    for (const col of await alice.locator('[data-testid^="kanban-column-"]').all()) expect(await spacer(col)).toBe(0);
+    await toEnd(lanesBox);
+    // Every card is in the lanes, so the lowest one is the last lane's last card.
+    const cards = lanesBox.locator('[data-testid^="kanban-card-"]');
+    await expect(cards).toHaveCount(24);
+    const lastBottom = await cards.evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().bottom)));
+    expect(lastBottom).toBeLessThan(await launcherTop(alice));
+  } finally {
+    await alice.getByRole("combobox", { name: "Group into swimlanes" }).click();
+    await alice.getByRole("option", { name: "None" }).click();
+  }
 });
 
 test("Team Table and Dashboard: <main> has no bottom room and the last row or block scrolls clear of the button", async () => {
@@ -147,9 +152,12 @@ test("Team Table and Dashboard: <main> has no bottom room and the last row or bl
   await openBoard(alice, TEAM, slug.table);
   await expect.poll(() => pad(alice)).toEqual({ pb: "0px", spb: "0px", marked: true });
   const box = alice.locator(".board-end-room.overflow-auto").first();
+  const rows = box.locator("tbody tr");
+  await expect(rows).toHaveCount(24);
+  expect(await box.evaluate((e) => e.scrollHeight > e.clientHeight), "the table overflows").toBe(true);
   expect(await spacer(box)).toBe(LAUNCHER);
   await toEnd(box);
-  const lastRow = alice.getByText(`Tall ${STAMP} 23`).or(alice.getByText(`Tall ${STAMP} 00`)).last();
+  const lastRow = rows.last();
   await expect.poll(async () => { const b = (await lastRow.boundingBox())!; return b.y + b.height; }).toBeLessThan(await launcherTop(alice));
 
   await alice.goto(`/${ORG}/projects/${TEAM}/boards/${slug.dash}`, { waitUntil: "load" });
@@ -168,7 +176,7 @@ test("Team Table and Dashboard: <main> has no bottom room and the last row or bl
   expect(gridBottom).toBeLessThan(await launcherTop(alice));
 });
 
-test("the room comes back where it belongs: a classic board, a Team non-board page, after Back, with a drawer open, and on a phone", async () => {
+test("the room comes back where it belongs: a classic board, a Team non-board page, after Back, Team board to Team board, with a drawer open, and on a phone", async () => {
   test.setTimeout(180_000);
   await openBoard(alice, CLASSIC, slug.classic);
   await expect.poll(() => pad(alice)).toEqual({ pb: `${LAUNCHER}px`, spb: `${LAUNCHER}px`, marked: false });
@@ -182,6 +190,17 @@ test("the room comes back where it belongs: a classic board, a Team non-board pa
   await expect.poll(() => pad(alice)).toEqual({ pb: `${LAUNCHER}px`, spb: `${LAUNCHER}px`, marked: false });
   await alice.goBack();
   await alice.waitForURL(`**/boards/${slug.kanban}`);
+  await expect.poll(() => pad(alice)).toEqual({ pb: "0px", spb: "0px", marked: true });
+
+  // Team board → another Team board (client navigation) → Back: the kept-alive
+  // page's cleanup must not take the mark off the board on screen.
+  await alice.getByRole("navigation", { name: "Project tabs" }).getByRole("link", { name: "Dashboard" }).click();
+  await alice.waitForURL(`**/boards/${slug.dash}`);
+  await expect(alice.locator(".board-end-room.md\\:block").first()).toBeVisible({ timeout: 60_000 });
+  await expect.poll(() => pad(alice)).toEqual({ pb: "0px", spb: "0px", marked: true });
+  await alice.goBack();
+  await alice.waitForURL(`**/boards/${slug.kanban}`);
+  await expect(alice.getByTestId("kanban-column-todo")).toBeVisible();
   await expect.poll(() => pad(alice)).toEqual({ pb: "0px", spb: "0px", marked: true });
 
   // A drawer open hides the button: the room is 0 and the column keeps its own pb-2.
