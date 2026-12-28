@@ -1,17 +1,19 @@
 // @vitest-environment jsdom
 //
-// USMCPO-58 1b-ii — the Sprint board with Team layout on.
-//   §13: with a team picked, "N items" is the team's count reported by the
-//        Kanban for THIS board, sprint and team; otherwise no count. Never the
-//        whole-sprint count while a team is picked.
-//   §14: the sprint picker lists one Program Increment at a time, with ‹ › and
-//        a "No PI" group. It opens on the PI of `?interval=`, else the current
-//        PI, else the latest; the auto-picked sprint does not choose it.
+// The Sprint board with Team layout on.
+//   USMCPO-109 B3: the strip is ONE button naming the shown interval (in an
+//        <h2>) that opens a popover with the pills, All items and Manage; then
+//        status, dates and the goal icon; for an ACTIVE interval, the bar,
+//        "Day X of Y" (the Portfolio rule) and, for a sprint, "N of M pts"
+//        from a report the Kanban sends for THIS board, sprint and team.
+//   USMCPO-58 §14: the picker lists one Program Increment at a time, with ‹ ›
+//        and a "No PI" group. It opens on the PI of `?interval=`, else the
+//        current PI, else the latest; the auto-picked sprint does not choose it.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, cleanup, fireEvent, act, within } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, within, waitFor } from "@testing-library/react";
 import type { EffectiveTeam } from "@/lib/projects/team-layout";
 import type { Interval } from "@/types/models";
-import type { TeamCountReport } from "@/components/boards/kanban/kanban-board";
+import type { PointsReport } from "@/components/boards/kanban/kanban-board";
 
 if (!("ResizeObserver" in globalThis)) {
   globalThis.ResizeObserver = class {
@@ -24,7 +26,7 @@ if (!("ResizeObserver" in globalThis)) {
 const h = vi.hoisted(() => ({
   on: false,
   eff: { active: false } as EffectiveTeam,
-  report: null as null | ((c: TeamCountReport) => void),
+  report: null as null | ((c: PointsReport) => void),
   search: "",
 }));
 
@@ -33,8 +35,8 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("@/components/boards/kanban/kanban-board", () => ({
-  KanbanBoard: (props: { onTeamCount?: (c: TeamCountReport) => void }) => {
-    h.report = props.onTeamCount ?? null;
+  KanbanBoard: (props: { onPointsChange?: (c: PointsReport) => void }) => {
+    h.report = props.onPointsChange ?? null;
     return <div data-testid="kanban" />;
   },
 }));
@@ -61,19 +63,22 @@ function iv(p: Partial<Interval> & Pick<Interval, "id" | "name" | "number">): In
   };
 }
 
-// ── §13 count ───────────────────────────────────────────────────────────────
+// ── B3 strip and points ─────────────────────────────────────────────────────
 
-const ACTIVE_SPRINT = { ...iv({ id: "s2", name: "Sprint 2", number: 2, status: "ACTIVE" }), _count: { workItems: 9 } };
+const ACTIVE_SPRINT = { ...iv({ id: "s2", name: "Sprint 2", number: 2, status: "ACTIVE", goal: "Ship the importer" }), _count: { workItems: 9 } };
 
-function renderBoard() {
+function renderBoard(list: unknown[] = [ACTIVE_SPRINT]) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => new Response(JSON.stringify([ACTIVE_SPRINT]), { status: 200 })),
+    vi.fn(async () => new Response(JSON.stringify(list), { status: 200 })),
   );
   return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
 }
-const report = (c: Partial<TeamCountReport>) =>
-  act(() => h.report?.({ boardId: "b1", intervalId: "s2", teamId: "tA", count: 3, ...c }));
+const report = (c: Partial<Extract<PointsReport, { notReady?: undefined }>> | { notReady: true; teamId?: string | null }) =>
+  act(() => h.report?.({ boardId: "b1", intervalId: "s2", teamId: null, done: 5, total: 13, estimated: true, ...c } as PointsReport));
+/** The strip's sprint button, inside its <h2>. */
+const sprintButton = () => within(screen.getByRole("heading", { level: 2 })).getByRole("button");
+const pointsText = () => screen.queryByText(/ pts$/);
 
 beforeEach(() => {
   h.on = false;
@@ -84,39 +89,204 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
-describe("SprintBoard — team count (§13)", () => {
-  it("CONTROL: inactive shows the sprint's own count", async () => {
-    renderBoard();
-    expect(await screen.findByText("9 items")).toBeTruthy();
-  });
-
-  it("All teams shows the sprint's own count and ignores reports", async () => {
+describe("SprintBoard Team layout strip: day and bar (Portfolio rule)", () => {
+  const pin = (iso: string) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(iso));
+  };
+  it("Day 5 of 14 on 2026-01-05; Day 1 of 14 on the first day; the bar is timePct", async () => {
+    h.on = true;
     h.eff = { active: true, teamId: null, locked: false };
+    pin("2026-01-05T00:00:00.000Z");
     renderBoard();
-    expect(await screen.findByText("9 items")).toBeTruthy();
+    expect(await screen.findByText("Day 5 of 14")).toBeTruthy();
+    const fill = screen.getByTestId("sprint-progress").querySelector("[style]") as HTMLElement;
+    expect(fill.style.width).toBe("29%");
+    cleanup();
+    pin("2026-01-01T00:00:00.000Z");
+    renderBoard();
+    expect(await screen.findByText("Day 1 of 14")).toBeTruthy();
   });
 
-  it("with a team: no count until a matching report, then the team's count", async () => {
-    h.eff = { active: true, teamId: "tA", locked: false };
+  it("no item count and no 'days left' in Team layout", async () => {
+    h.on = true;
+    h.eff = { active: true, teamId: null, locked: false };
+    pin("2026-01-05T00:00:00.000Z");
+    renderBoard();
+    await screen.findByText("Day 5 of 14");
+    expect(screen.queryByText(/\d+ items?$/)).toBeNull();
+    expect(screen.queryByText(/days? left/)).toBeNull();
+    expect(screen.queryByText(/\d+\/\d+d$/)).toBeNull();
+  });
+
+  it("ACTIVE before its start: no Day text, no NaN or null; points still shown with no leading ' · '", async () => {
+    h.on = true;
+    h.eff = { active: true, teamId: null, locked: false };
+    pin("2025-12-20T00:00:00.000Z");
     renderBoard();
     await screen.findByTestId("kanban");
-    expect(screen.queryByText(/\d+ items?$/)).toBeNull();
     report({});
-    expect(screen.getByText("3 items")).toBeTruthy();
-    report({ count: null });
-    expect(screen.queryByText(/\d+ items?$/)).toBeNull();
+    expect(screen.queryByText(/Day /)).toBeNull();
+    expect(screen.getByTestId("sprint-progress").textContent).toBe("5 of 13 pts");
+    expect(document.body.textContent).not.toMatch(/NaN|null/);
   });
 
-  it("ignores a report for another board, sprint or team (never the whole-sprint count)", async () => {
+  it("end before start: no Day text and no bar", async () => {
+    h.on = true;
+    h.eff = { active: true, teamId: null, locked: false };
+    pin("2026-01-05T00:00:00.000Z");
+    renderBoard([{ ...ACTIVE_SPRINT, startDate: "2026-01-14T00:00:00.000Z", endDate: "2026-01-01T00:00:00.000Z" }]);
+    await screen.findByTestId("kanban");
+    expect(screen.queryByText(/Day /)).toBeNull();
+    expect(screen.queryByTestId("sprint-progress")).toBeNull();
+  });
+});
+
+describe("SprintBoard Team layout strip: points", () => {
+  beforeEach(() => {
+    h.on = true;
+    h.eff = { active: true, teamId: null, locked: false };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-05T00:00:00.000Z"));
+  });
+
+  it("no points until a matching report, then 'Day X of Y · N of M pts'", async () => {
+    renderBoard();
+    await screen.findByTestId("kanban");
+    expect(pointsText()).toBeNull();
+    report({});
+    expect(screen.getByTestId("sprint-progress").textContent).toBe("Day 5 of 14 · 5 of 13 pts");
+  });
+
+  it("ignores a report for another board, sprint or team, a not-ready one and one with no estimate", async () => {
     h.eff = { active: true, teamId: "tA", locked: false };
     renderBoard();
     await screen.findByTestId("kanban");
-    for (const other of [{ boardId: "b9" }, { intervalId: "s9" }, { teamId: "tB" }]) {
-      report(other);
-      expect(screen.queryByText(/\d+ items?$/)).toBeNull();
+    for (const other of [{ boardId: "b9" }, { intervalId: "s9" }, { teamId: null }, { teamId: "tB" }, { estimated: false }]) {
+      report({ teamId: "tA", ...other });
+      expect(pointsText()).toBeNull();
     }
+    report({ notReady: true, teamId: "tA" });
+    expect(pointsText()).toBeNull();
+    report({ teamId: "tA" });
+    expect(pointsText()).toBeTruthy();
+  });
+
+  it("no points on a PI, a phase or a release, nor on a PLANNED or COMPLETED sprint", async () => {
+    for (const shape of [
+      { intervalKind: "PROGRAM_INCREMENT" },
+      { intervalKind: "PHASE" },
+      { intervalKind: "RELEASE" },
+      { status: "PLANNED" as const },
+      { status: "COMPLETED" as const },
+    ]) {
+      renderBoard([{ ...ACTIVE_SPRINT, ...shape }]);
+      await screen.findByTestId("kanban");
+      report({});
+      expect(pointsText()).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("classic: the board is not asked for points", async () => {
+    h.on = false;
+    h.eff = { active: false };
+    renderBoard();
+    await screen.findByTestId("kanban");
+    expect(h.report).toBeNull();
+  });
+
+  it("the switch going off drops the stored report", async () => {
+    const r = renderBoard();
+    await screen.findByTestId("kanban");
+    report({});
+    expect(pointsText()).toBeTruthy();
+    h.on = false;
+    h.eff = { active: false };
+    r.rerender(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    h.on = true;
+    h.eff = { active: true, teamId: null, locked: false };
+    r.rerender(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    expect(pointsText()).toBeNull();
+  });
+});
+
+describe("SprintBoard Team layout strip: button, popover, goal", () => {
+  beforeEach(() => {
+    h.on = true;
+    h.eff = { active: true, teamId: null, locked: false };
+  });
+
+  it("the <h2> is one button naming the shown sprint; the popover holds Manage, the pills and All items", async () => {
+    renderBoard();
+    await screen.findByTestId("kanban");
+    expect(sprintButton().textContent).toBe("Sprint 2");
+    expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
+    fireEvent.click(sprintButton());
+    const pop = await screen.findByRole("dialog", { name: "Sprints" });
+    expect(within(pop).getByRole("button", { name: /Manage/ })).toBeTruthy();
+    expect(within(pop).getByRole("button", { name: "Sprint 2" })).toBeTruthy();
+    expect(within(pop).getByRole("button", { name: /All items/ })).toBeTruthy();
+  });
+
+  it("a pick closes it and focus returns to the button; All items names the button and hides 'No active sprint'", async () => {
+    renderBoard();
+    await screen.findByTestId("kanban");
+    fireEvent.click(sprintButton());
+    const pop = await screen.findByRole("dialog", { name: "Sprints" });
+    fireEvent.click(within(pop).getByRole("button", { name: /All items/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sprints" })).toBeNull());
+    expect(sprintButton().textContent).toBe("All items");
+    await waitFor(() => expect(document.activeElement).toBe(sprintButton()));
+    expect(screen.queryByText(/No active sprint/)).toBeNull();
+    expect(screen.queryByRole("link", { name: /New sprint/ })).toBeNull();
+  });
+
+  it("Escape closes it and focus returns to the button", async () => {
+    renderBoard();
+    await screen.findByTestId("kanban");
+    fireEvent.click(sprintButton());
+    const pop = await screen.findByRole("dialog", { name: "Sprints" });
+    fireEvent.keyDown(within(pop).getByRole("button", { name: "Sprint 2" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sprints" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(sprintButton()));
+  });
+
+  it("Manage closes the popover and opens its sheet; closing the sheet returns focus to the sprint button", async () => {
+    renderBoard();
+    await screen.findByTestId("kanban");
+    fireEvent.click(sprintButton());
+    const pop = await screen.findByRole("dialog", { name: "Sprints" });
+    fireEvent.click(within(pop).getByRole("button", { name: /Manage/ }));
+    const sheet = await screen.findByRole("dialog", { name: "Manage sprints" });
+    expect(screen.queryByRole("dialog", { name: "Sprints" })).toBeNull();
+    fireEvent.keyDown(sheet, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Manage sprints" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(sprintButton()));
+  });
+
+  it("the goal is an icon button that opens its text", async () => {
+    renderBoard();
+    await screen.findByTestId("kanban");
+    expect(screen.queryByText("Ship the importer")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sprint goal: Ship the importer" }));
+    expect(await screen.findByText("Ship the importer")).toBeTruthy();
+  });
+
+  it("no intervals at all: no button; today's line and New sprint stay", async () => {
+    renderBoard([]);
+    expect(await screen.findByText(/No active sprint/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /New sprint/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+  });
+
+  it("an unnamed PI is 'PI <n>' on the button", async () => {
+    renderBoard([{ ...iv({ id: "p9", name: "", number: 9, intervalKind: "PROGRAM_INCREMENT", status: "ACTIVE" }), _count: { workItems: 0 } }]);
+    await screen.findByTestId("kanban");
+    expect(sprintButton().textContent).toBe("PI 9");
   });
 });
 
@@ -135,12 +305,20 @@ describe("SprintBoard — picker per PI follows the switch (§14)", () => {
     return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
   };
 
-  it("switch on: one PI at a time", async () => {
+  /** Team layout: open the strip's popover and return it. */
+  const openStrip = async () => {
+    await screen.findByTestId("kanban");
+    fireEvent.click(within(screen.getByRole("heading", { level: 2 })).getByRole("button"));
+    return screen.findByRole("dialog", { name: "Sprints" });
+  };
+
+  it("switch on: one PI at a time, inside the popover", async () => {
     h.on = true;
     renderWithPis();
-    expect(await screen.findByRole("button", { name: "Next Program Increment" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Sprint A" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Sprint B" })).toBeNull();
+    const pop = await openStrip();
+    expect(within(pop).getByRole("button", { name: "Next Program Increment" })).toBeTruthy();
+    expect(within(pop).getByRole("button", { name: "Sprint A" })).toBeTruthy();
+    expect(within(pop).queryByRole("button", { name: "Sprint B" })).toBeNull();
   });
 
   it("opens on the PI of the router's ?interval=, not the browser URL (an in-app move commits it later)", async () => {
@@ -150,11 +328,61 @@ describe("SprintBoard — picker per PI follows the switch (§14)", () => {
     window.history.replaceState(null, "", "/acme/projects/FSC/boards/old?interval=sa");
     try {
       renderWithPis();
-      expect(await screen.findByRole("button", { name: "Sprint B" })).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Sprint A" })).toBeNull();
+      const pop = await openStrip();
+      expect(within(pop).getByRole("button", { name: "Sprint B" })).toBeTruthy();
+      expect(within(pop).queryByRole("button", { name: "Sprint A" })).toBeNull();
     } finally {
       window.history.replaceState(null, "", "/");
     }
+  });
+
+  it("a pick in another PI, then close and reopen: the popover shows that PI", async () => {
+    h.on = true;
+    renderWithPis();
+    let pop = await openStrip();
+    fireEvent.click(within(pop).getByRole("button", { name: "Next Program Increment" }));
+    fireEvent.click(within(pop).getByRole("button", { name: "Sprint B" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sprints" })).toBeNull());
+    pop = await openStrip();
+    expect(within(pop).getByRole("button", { name: "Sprint B" })).toBeTruthy();
+    expect(within(pop).queryByRole("button", { name: "Sprint A" })).toBeNull();
+  });
+
+  // The active sprint sits in a PLANNED PI; the ACTIVE PI holds no active sprint.
+  const SA2 = { ...SA, status: "PLANNED" as const };
+  const SB2 = { ...SB, status: "ACTIVE" as const };
+
+  it("intervals arriving late, a clean URL, the active sprint in another PI: the popup opens on the current PI", async () => {
+    h.on = true;
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        await held;
+        return new Response(JSON.stringify([PIa, PIb, SA2, SB2]), { status: 200 });
+      }),
+    );
+    render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId("kanban")).toBeNull();
+    await act(async () => release());
+    const pop = await openStrip();
+    expect(within(screen.getByRole("heading", { level: 2 })).getByRole("button").textContent).toBe("Sprint B");
+    expect(within(pop).getByRole("button", { name: "Sprint A" })).toBeTruthy();
+    expect(within(pop).queryByRole("button", { name: "Sprint B" })).toBeNull();
+  });
+
+  it("Team layout turned on while mounted, the shown sprint in another PI: the popup opens on the shown sprint's PI", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([PIa, PIb, SA2, SB2]), { status: 200 })));
+    const r = render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    await screen.findByRole("group", { name: "PI B" });
+    h.on = true;
+    h.eff = { active: true, teamId: null, locked: false };
+    r.rerender(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    const pop = await openStrip();
+    expect(within(pop).getByRole("button", { name: "Sprint B" })).toBeTruthy();
+    expect(within(pop).queryByRole("button", { name: "Sprint A" })).toBeNull();
   });
 
   it("CONTROL: switch off: today's list, every PI at once", async () => {
@@ -179,6 +407,9 @@ const S4 = iv({ id: "s4", name: "Sprint 4", number: 7, parentId: "pi3", status: 
 const S5 = iv({ id: "s5", name: "Loose sprint", number: 8 });
 const ALL = [PI1, PI2, PI3, S1, S2, S3, S4, S5];
 
+/** Team layout's picker: the strip, with its popover opened. The popup is in a
+ *  portal, so the helpers look inside it, never in the render container; the
+ *  trigger has the same name as the selected pill and is asserted on its own. */
 function renderPicker(p: Partial<Parameters<typeof SprintPicker>[0]> = {}) {
   const onSelect = vi.fn();
   const props = {
@@ -188,16 +419,23 @@ function renderPicker(p: Partial<Parameters<typeof SprintPicker>[0]> = {}) {
     onManage: () => {},
     now: NOW,
     perPi: true,
+    strip: true,
     urlIntervalId: null as string | null,
     ...p,
   };
   const r = render(<SprintPicker {...props} />);
+  if (props.strip) openPopup();
   return { ...r, onSelect, props };
 }
+const popup = () => screen.getByRole("dialog", { name: "Sprints" });
+function openPopup() {
+  if (screen.queryByRole("dialog", { name: "Sprints" })) return;
+  fireEvent.click(within(screen.getByRole("heading", { level: 2 })).getByRole("button"));
+}
 const listed = () =>
-  ["Sprint 1", "Sprint 2", "Sprint 3", "Sprint 4", "Loose sprint"].filter((n) => screen.queryByRole("button", { name: n }));
-const next = () => screen.getByRole("button", { name: "Next Program Increment" });
-const prev = () => screen.getByRole("button", { name: "Previous Program Increment" });
+  ["Sprint 1", "Sprint 2", "Sprint 3", "Sprint 4", "Loose sprint"].filter((n) => within(popup()).queryByRole("button", { name: n }));
+const next = () => within(popup()).getByRole("button", { name: "Next Program Increment" });
+const prev = () => within(popup()).getByRole("button", { name: "Previous Program Increment" });
 
 describe("SprintPicker perPi (§14)", () => {
   it("clean URL: opens on the current PI even when the auto-picked sprint is in another PI", () => {
@@ -234,17 +472,22 @@ describe("SprintPicker perPi (§14)", () => {
     fireEvent.click(next());
     fireEvent.click(next());
     expect(listed()).toEqual(["Loose sprint"]);
-    expect(screen.getByText("No PI")).toBeTruthy();
+    expect(within(popup()).getByText("No PI")).toBeTruthy();
     expect((next() as HTMLButtonElement).disabled).toBe(true);
     expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("Manage stays first; All items stays; no expand chevrons", () => {
-    const { container } = renderPicker();
-    const buttons = within(container).getAllByRole("button");
+    renderPicker();
+    const buttons = within(popup()).getAllByRole("button");
     expect(buttons[0].textContent).toContain("Manage");
-    expect(screen.getByRole("button", { name: /All items/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^(Expand|Collapse) / })).toBeNull();
+    expect(within(popup()).getByRole("button", { name: /All items/ })).toBeTruthy();
+    expect(within(popup()).queryByRole("button", { name: /^(Expand|Collapse) / })).toBeNull();
+  });
+
+  it("the trigger names the shown sprint", () => {
+    renderPicker();
+    expect(within(screen.getByRole("heading", { level: 2 })).getByRole("button").textContent).toBe("Sprint 4");
   });
 
   it("follows a pick in another PI; All items keeps the group", () => {
@@ -256,15 +499,23 @@ describe("SprintPicker perPi (§14)", () => {
   });
 
   it("turned on while mounted: opens on the PI of the shown sprint", () => {
-    const r = renderPicker({ perPi: false, shownId: "s1" });
+    const r = renderPicker({ perPi: false, strip: false, shownId: "s1" });
     expect(screen.queryByRole("button", { name: "Next Program Increment" })).toBeNull();
-    r.rerender(<SprintPicker {...r.props} perPi />);
+    r.rerender(<SprintPicker {...r.props} perPi strip />);
+    openPopup();
     expect(listed()).toEqual(["Sprint 1"]);
   });
 
   it("no PIs: today's flat list", () => {
     renderPicker({ intervals: [S5, iv({ id: "s6", name: "Sprint 6", number: 9 })], shownId: null });
-    expect(screen.queryByRole("button", { name: "Next Program Increment" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Loose sprint" })).toBeTruthy();
+    expect(within(popup()).queryByRole("button", { name: "Next Program Increment" })).toBeNull();
+    expect(within(popup()).getByRole("button", { name: "Loose sprint" })).toBeTruthy();
+  });
+
+  it("a past PI keeps its warning with the popover closed", () => {
+    renderPicker({ shownId: "s1", urlIntervalId: "s1" });
+    fireEvent.keyDown(popup(), { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Sprints" })).toBeNull();
+    expect(screen.getByText(/a past\s+Program Increment/)).toBeTruthy();
   });
 });

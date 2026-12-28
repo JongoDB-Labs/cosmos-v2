@@ -60,6 +60,7 @@ import {
 } from "@/lib/work-items/relation-filters";
 import { hasAnyEstimate } from "@/lib/work-items/estimate-filter";
 import { itemMatchesTeam, teamsByUser, teamLaneFor, type TeamLike } from "@/lib/teams/item-teams";
+import { classifyStatus } from "@/lib/pm/portfolio-counts";
 import { selectRange } from "@/lib/boards/multi-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -117,12 +118,27 @@ export interface StandupStatus {
   retry?: () => void;
 }
 
-export interface TeamCountReport {
-  boardId: string;
-  intervalId: string;
-  teamId: string;
-  count: number | null;
-}
+/**
+ * The shown sprint's story points, for Team layout's sprint strip (USMCPO-109
+ * B3). Always the board's CURRENT scope: `intervalId` null = no sprint (All
+ * items), `teamId` null = All teams. Same rule as the Portfolio card: the
+ * whole sprint (search and filters do not narrow it), a picked team narrows it,
+ * cancelled items are out of both numbers, and every project status counts,
+ * archived ones included. `notReady` until this board's own items, the
+ * project's statuses and (with a team) the roster have loaded.
+ */
+export type PointsReport =
+  | {
+      boardId: string;
+      intervalId: string | null;
+      teamId: string | null;
+      done: number;
+      total: number;
+      /** At least one kept item has an estimate (0 is an estimate). */
+      estimated: boolean;
+      notReady?: undefined;
+    }
+  | { boardId: string; intervalId: string | null; teamId: string | null; notReady: true };
 
 interface KanbanBoardProps {
   orgId: string;
@@ -144,14 +160,12 @@ interface KanbanBoardProps {
    */
   onIntervalChange?: (intervalId: string | null) => void;
   /**
-   * Team layout (USMCPO-58 1b-ii, plan §13): reports how many of the shown
-   * sprint's items belong to the effective team, for the Sprint board's
-   * "N items". Called only while the team step is active with a team and a
-   * sprint is selected. `count` is null until both the items and the teams
-   * requests have succeeded for this board (never a partial number). Counts
-   * the full loaded list: search and other filters do not change it.
+   * Team layout (USMCPO-109 B3): reports the shown sprint's points on every
+   * scope change (see PointsReport). Passing it also starts the one extra
+   * read it needs, the project's statuses with archived ones; without it the
+   * board does no new work.
    */
-  onTeamCount?: (c: TeamCountReport) => void;
+  onPointsChange?: (r: PointsReport) => void;
   /**
    * Whether to offer the Milestone filter. A milestone spans months and cuts
    * across sprints, so on a board already scoped to ONE sprint it filters a set
@@ -209,7 +223,7 @@ function KanbanBoardInner({
   boardId,
   initialIntervalId,
   onIntervalChange,
-  onTeamCount,
+  onPointsChange,
   showMilestoneFilter = true,
   standupMode,
   onStandupStatus,
@@ -233,6 +247,14 @@ function KanbanBoardInner({
   // Board identity whose last roster read failed. Only matters while no roster
   // is loaded for it: the team-step gate checks `teamsLoadedFor` first.
   const [teamsFailedFor, setTeamsFailedFor] = useState<string | null>(null);
+  // Points (USMCPO-109 B3). `pointsReadyFor`: the identity whose critical read
+  // (board + items) was last accepted. Unlike `itemsLoadedFor` a recoverable
+  // failed refresh leaves it alone (the cards stay up, so the points do too);
+  // a fatal failure and a board switch clear it. `pointStatuses`: every project
+  // status, archived ones included (the Portfolio card's rule), for this identity.
+  const [pointsReadyFor, setPointsReadyFor] = useState<string | null>(null);
+  const [pointStatuses, setPointStatuses] = useState<{ key: string; category: string }[]>([]);
+  const [pointStatusesFor, setPointStatusesFor] = useState<string | null>(null);
   const [links, setLinks] = useState<{ sourceItemId: string; targetItemId: string; type: string }[]>([]);
   const [milestones, setMilestones] = useState<{ id: string; title: string; links?: { workItemId: string }[] | null }[]>([]);
   const [intervals, setIntervals] = useState<Interval[]>([]);
@@ -347,6 +369,10 @@ function KanbanBoardInner({
     [orgSlug, projectId],
   );
   const intervalsKey = useMemo(() => ["org", orgSlug, "intervals", projectId], [orgSlug, projectId]);
+  // The Dashboard's key for the same read, so the two share one cache entry.
+  const pointStatusesKey = useMemo(() => ["org", orgSlug, "statuses", projectId, "archived"], [orgSlug, projectId]);
+  // A stable boolean, never the callback: a new callback each render must not re-run fetchData.
+  const wantPoints = !!onPointsChange;
   const boardKey = useMemo(() => ["org", orgSlug, "board", boardId], [orgSlug, boardId]);
 
   const applyItems = useCallback(
@@ -412,6 +438,14 @@ function KanbanBoardInner({
   // a different [boardId], but nothing forces it, so a fetch that started for
   // another board must not land here, and "loaded" / access memory reset.
   const identity = `${orgId}/${projectId}/${boardId}`;
+  // A board switch clears the points gate during render (not in the identity
+  // effect below: the repo's set-state-in-effect rule), so A → B → A is not
+  // ready until A's own read is accepted again.
+  const [pointsIdentity, setPointsIdentity] = useState(identity);
+  if (pointsIdentity !== identity) {
+    setPointsIdentity(identity);
+    setPointsReadyFor(null);
+  }
   const identityRef = useRef(identity);
   // The identity whose board + items are in state (null until the first success).
   const loadedForRef = useRef<string | null>(null);
@@ -545,6 +579,26 @@ function KanbanBoardInner({
           setIntervalsSettled(true);
         });
 
+        // Points only: every project status, archived included. Its own read,
+        // not part of auxP, so a slow answer never holds back the roster, the
+        // intervals or the cards. A failed refresh keeps the last list.
+        if (wantPoints) {
+          void qc
+            .fetchQuery({
+              queryKey: pointStatusesKey,
+              queryFn: () => jsonFetch<{ key: string; category: string }[]>(`${basePath}/statuses?archived=true`),
+              staleTime,
+            })
+            .then(
+              (data) => {
+                if (seq !== reqSeq.current || forIdentity !== identityRef.current) return;
+                setPointStatuses(data);
+                setPointStatusesFor(forIdentity);
+              },
+              () => {},
+            );
+        }
+
         const [boardRes, itemsRes] = await criticalP;
 
         if (seq !== reqSeq.current) return; // superseded by a newer fetch
@@ -584,6 +638,7 @@ function KanbanBoardInner({
           if (verdict.fatal) {
             // Not shown again until a load succeeds.
             loadedForRef.current = null;
+            setPointsReadyFor(null);
             setRefreshFailedFor(null);
             setError(
               verdict.fatalError ??
@@ -607,9 +662,11 @@ function KanbanBoardInner({
         );
         setItems(itemsData);
         setItemsLoadedFor(forIdentity);
+        setPointsReadyFor(forIdentity);
       } catch (err) {
         if (seq === reqSeq.current && forIdentity === identityRef.current) {
           loadedForRef.current = null;
+          setPointsReadyFor(null);
           setRefreshFailedFor(null);
           setError(err ?? new Error("Unknown error"));
         }
@@ -623,7 +680,7 @@ function KanbanBoardInner({
         if (seq === reqSeq.current) setLoading(false);
       }
     },
-    [orgId, projectId, basePath, boardId, qc, boardKey, itemsKey, membersKey, linksKey, milestonesKey, teamsKey, intervalsKey],
+    [orgId, projectId, basePath, boardId, qc, boardKey, itemsKey, membersKey, linksKey, milestonesKey, teamsKey, intervalsKey, wantPoints, pointStatusesKey],
   );
 
   // Initial load. fetchData sets `loading` up front (the skeleton); that's the
@@ -818,26 +875,43 @@ function KanbanBoardInner({
   /** Stand-up's swimlane: by person while on; the user's own choice is kept. */
   const swimlaneBy = standupOn ? "assignee" : filters.swimlaneBy;
 
-  // The Sprint board's team "N items" (plan §13): the effective team's items
-  // in the selected sprint, over the full loaded list (no search, no filters).
-  const countTeamId = teamStep.eff.active ? teamStep.eff.teamId : null;
-  const countIntervalId = filters.intervalId;
-  const teamCount: number | null | undefined = useMemo(() => {
-    if (!countTeamId || !countIntervalId) return undefined;
-    if (itemsLoadedFor !== identity || teamsLoadedFor !== identity) return null;
-    return items.filter(
-      (i) => i.intervalId === countIntervalId && itemMatchesTeam(i, countTeamId, teamsByUserId),
-    ).length;
-  }, [countTeamId, countIntervalId, itemsLoadedFor, teamsLoadedFor, identity, items, teamsByUserId]);
+  // The Sprint board's points (USMCPO-109 B3): the shown sprint's items over
+  // the full loaded list (no search, no filters), narrowed by a picked team.
+  const pointsTeamId = teamStep.eff.active ? teamStep.eff.teamId : null;
+  const pointsIntervalId = filters.intervalId ?? null;
+  const points: PointsReport | undefined = useMemo(() => {
+    if (!wantPoints) return undefined;
+    const scope = { boardId, intervalId: pointsIntervalId, teamId: pointsTeamId };
+    const ready =
+      pointsReadyFor === identity &&
+      pointStatusesFor === identity &&
+      (!pointsTeamId || teamsLoadedFor === identity);
+    if (!ready) return { ...scope, notReady: true };
+    let done = 0;
+    let total = 0;
+    let estimated = false;
+    if (pointsIntervalId) {
+      for (const i of items) {
+        if (i.intervalId !== pointsIntervalId) continue;
+        if (pointsTeamId && !itemMatchesTeam(i, pointsTeamId, teamsByUserId)) continue;
+        const bucket = classifyStatus(i.columnKey, pointStatuses);
+        if (bucket === "cancelled") continue;
+        if (i.storyPoints !== null && i.storyPoints !== undefined) estimated = true;
+        const pts = i.storyPoints ?? 0;
+        total += pts;
+        if (bucket === "done") done += pts;
+      }
+    }
+    return { ...scope, done, total, estimated };
+  }, [wantPoints, boardId, pointsIntervalId, pointsTeamId, pointsReadyFor, pointStatusesFor, teamsLoadedFor, identity, items, teamsByUserId, pointStatuses]);
   // Kept in a ref so a new callback identity never re-fires the report.
-  const onTeamCountRef = useRef(onTeamCount);
+  const onPointsChangeRef = useRef(onPointsChange);
   useEffect(() => {
-    onTeamCountRef.current = onTeamCount;
-  }, [onTeamCount]);
+    onPointsChangeRef.current = onPointsChange;
+  }, [onPointsChange]);
   useEffect(() => {
-    if (teamCount === undefined || !countTeamId || !countIntervalId) return;
-    onTeamCountRef.current?.({ boardId, intervalId: countIntervalId, teamId: countTeamId, count: teamCount });
-  }, [teamCount, boardId, countIntervalId, countTeamId]);
+    if (points) onPointsChangeRef.current?.(points);
+  }, [points]);
 
   // Selection narrowed to what's actually on screen under the current filters.
   // Drives the "N selected" counter, the Delete confirm label, and the bulk

@@ -6,14 +6,14 @@
 // FilterBar team stay stored (and in the URL) but do nothing, the Team control
 // is hidden, "More filters" does not count it, and switching off applies it
 // again on the same mounted board. With the query language on, the team step
-// runs after the query. The board also reports the team's sprint count.
+// runs after the query. The board also reports the sprint's points (USMCPO-109 B3).
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FIELDS } from "@/lib/query/fields";
 import { FUNCTIONS } from "@/lib/query/functions";
 import type { EffectiveTeam } from "@/lib/projects/team-layout";
-import type { TeamCountReport } from "./kanban-board";
+import type { PointsReport } from "./kanban-board";
 
 if (!("ResizeObserver" in globalThis)) {
   globalThis.ResizeObserver = class {
@@ -34,6 +34,20 @@ const h = vi.hoisted(() => ({
   eff: { active: false } as EffectiveTeam,
   search: "",
   replace: vi.fn(),
+  // Points tests: what the server answers.
+  srv: {
+    items: null as unknown[] | null,
+    itemsStatus: 200,
+    statuses: null as unknown[] | null,
+    statusesStatus: 200,
+    holdBoard: {} as Record<string, Promise<void> | undefined>,
+  },
+  realtime: null as null | (() => void),
+}));
+vi.mock("@/hooks/use-work-item-realtime", () => ({
+  useWorkItemRealtime: (_o: string, _p: string, cb: () => void) => {
+    h.realtime = cb;
+  },
 }));
 
 vi.mock("@/components/providers/permissions-provider", async (orig) => ({
@@ -88,8 +102,18 @@ function installFetch(opts: { cql?: boolean; holdTeams?: boolean; failTeams?: bo
     "fetch",
     vi.fn(async (url: string) => {
       let body: unknown = [];
-      if (url.endsWith("/boards/b1")) body = { id: "b1", name: "Sprint board", type: "SCRUM", config: {}, columns: [{ id: "c1", key: "todo", name: "To do", sortOrder: 0, category: "TODO" }] };
-      else if (url.endsWith("/work-items")) body = ITEMS;
+      const boardMatch = url.match(/\/boards\/(b\d)$/);
+      const heldBoard = boardMatch ? h.srv.holdBoard[boardMatch[1]] : undefined;
+      if (heldBoard) await heldBoard;
+      if (boardMatch && boardMatch[1] !== "b1") body = { id: boardMatch[1], name: "Other", type: "SCRUM", config: {}, columns: [{ id: "c1", key: "todo", name: "To do", sortOrder: 0, category: "TODO" }] };
+      else if (url.endsWith("/boards/b1")) body = { id: "b1", name: "Sprint board", type: "SCRUM", config: {}, columns: [{ id: "c1", key: "todo", name: "To do", sortOrder: 0, category: "TODO" }] };
+      else if (url.endsWith("/work-items")) {
+        if (h.srv.itemsStatus !== 200) return new Response(JSON.stringify({ error: "no" }), { status: h.srv.itemsStatus });
+        body = h.srv.items ?? ITEMS;
+      } else if (url.endsWith("/statuses?archived=true")) {
+        if (h.srv.statusesStatus !== 200) return new Response(JSON.stringify({ error: "no" }), { status: h.srv.statusesStatus });
+        body = h.srv.statuses ?? [];
+      }
       else if (url.endsWith("/teams")) {
         if (opts.holdTeams) await held;
         if (opts.failTeams) return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
@@ -107,7 +131,7 @@ function installFetch(opts: { cql?: boolean; holdTeams?: boolean; failTeams?: bo
   return { release };
 }
 
-function renderKanban(props: { onTeamCount?: (c: TeamCountReport) => void; initialIntervalId?: string } = {}) {
+function renderKanban(props: { onPointsChange?: (c: PointsReport) => void; initialIntervalId?: string } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const ui = () => (
     <QueryClientProvider client={qc}>
@@ -126,6 +150,8 @@ beforeEach(() => {
   h.eff = { active: false };
   h.search = "";
   h.replace.mockClear();
+  h.srv = { items: null, itemsStatus: 200, statuses: null, statusesStatus: 200, holdBoard: {} };
+  h.realtime = null;
 });
 afterEach(() => {
   cleanup();
@@ -193,36 +219,201 @@ describe("KanbanBoard — Team layout team step", () => {
   });
 });
 
-describe("KanbanBoard — team sprint count (onTeamCount)", () => {
-  it("reports the team's items in the selected sprint from the full list", async () => {
-    h.eff = teamA;
-    installFetch();
-    const onTeamCount = vi.fn();
-    renderKanban({ onTeamCount, initialIntervalId: SPRINT });
-    await waitFor(() =>
-      expect(onTeamCount).toHaveBeenLastCalledWith({ boardId: "b1", intervalId: SPRINT, teamId: "tA", count: 2 }),
-    );
+describe("KanbanBoard — sprint points (onPointsChange, USMCPO-109 B3)", () => {
+  // Every project status, archived ones included (shipped / dropped stand for
+  // archived ones: present only in the ?archived=true answer). "obe" is a
+  // custom cancelled status that is not a board column.
+  const STATUSES = [
+    { key: "todo", category: "TODO" },
+    { key: "done", category: "DONE" },
+    { key: "cancelled", category: "CANCELLED" },
+    { key: "obe", category: "CANCELLED" },
+    { key: "shipped", category: "DONE" },
+    { key: "dropped", category: "CANCELLED" },
+  ];
+  const P = [
+    item("w11", "P todo A", { teamId: "tA", storyPoints: 3 }),
+    item("w12", "P done A", { teamId: "tA", columnKey: "done", storyPoints: 5 }),
+    item("w13", "P cancelled B", { teamId: "tB", columnKey: "cancelled", storyPoints: 8 }),
+    item("w14", "P obe", { columnKey: "obe", storyPoints: 2 }),
+    item("w15", "P shipped A by assignee", { assigneeId: "uA", columnKey: "shipped", storyPoints: 1 }),
+    item("w16", "P dropped B", { teamId: "tB", columnKey: "dropped", storyPoints: 4 }),
+    item("w17", "P todo B", { teamId: "tB", storyPoints: 2 }),
+    item("w18", "P todo B unestimated", { teamId: "tB", storyPoints: null }),
+    item("w19", "P other sprint", { teamId: "tA", columnKey: "done", storyPoints: 13, intervalId: OTHER_SPRINT }),
+  ];
+  const ready = (r: Record<string, unknown>) => ({ boardId: "b1", intervalId: SPRINT, teamId: null, ...r });
+  const last = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.at(-1)?.[0] as PointsReport | undefined;
+  const statusReads = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/statuses?archived=true"));
+  const allTeams: EffectiveTeam = { active: true, teamId: null, locked: false };
+  beforeEach(() => {
+    h.srv.items = P;
+    h.srv.statuses = STATUSES;
   });
 
-  it("reports null until the teams request lands, never a partial count", async () => {
+  it("All teams: the whole sprint; cancelled (incl. a non-column and an archived status) out of both; archived done counts", async () => {
+    h.eff = allTeams;
+    installFetch();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+    expect(String(statusReads()[0]?.[0])).toMatch(/\/statuses\?archived=true$/);
+  });
+
+  it("a picked team narrows it (own and assignee items); another team; no estimate counts 0", async () => {
+    h.eff = teamA;
+    installFetch();
+    const onPointsChange = vi.fn();
+    const r = renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ teamId: "tA", done: 6, total: 9, estimated: true })));
+    h.eff = { active: true, teamId: "tB", locked: false };
+    r.rerenderSame();
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ teamId: "tB", done: 0, total: 2, estimated: true })));
+  });
+
+  it("notReady first, until items, statuses and (with a team) the roster have landed", async () => {
     h.eff = teamA;
     const { release } = installFetch({ holdTeams: true });
-    const onTeamCount = vi.fn();
-    renderKanban({ onTeamCount, initialIntervalId: SPRINT });
-    await new Promise((r) => setTimeout(r, 50));
-    for (const [c] of onTeamCount.mock.calls) expect(c.count).toBeNull();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await waitFor(() => expect(onPointsChange).toHaveBeenCalled());
+    expect(onPointsChange.mock.calls[0][0]).toEqual({ boardId: "b1", intervalId: SPRINT, teamId: "tA", notReady: true });
+    await new Promise((res) => setTimeout(res, 50));
+    expect(last(onPointsChange)?.notReady).toBe(true);
     release();
-    await waitFor(() => expect(onTeamCount).toHaveBeenLastCalledWith(expect.objectContaining({ count: 2 })));
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ teamId: "tA", done: 6, total: 9, estimated: true })));
   });
 
-  it("does not report with All teams or when inactive", async () => {
-    h.eff = { active: true, teamId: null, locked: false };
+  it("a failed statuses read: notReady", async () => {
+    h.eff = allTeams;
+    h.srv.statusesStatus = 500;
     installFetch();
-    const onTeamCount = vi.fn();
-    renderKanban({ onTeamCount, initialIntervalId: SPRINT });
-    await screen.findByText("Alpha own item");
-    await new Promise((r) => setTimeout(r, 50));
-    expect(onTeamCount).not.toHaveBeenCalled();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await screen.findByText("P todo A");
+    await new Promise((res) => setTimeout(res, 50));
+    expect(last(onPointsChange)?.notReady).toBe(true);
+  });
+
+  it("estimated: false with only null estimates, with only a cancelled item's estimate, and with no items", async () => {
+    h.eff = allTeams;
+    for (const list of [
+      [item("w21", "Null", { storyPoints: null })],
+      [item("w22", "Cancelled est", { columnKey: "obe", storyPoints: 5 }), item("w23", "Null", { storyPoints: null })],
+      [],
+    ]) {
+      h.srv.items = list;
+      installFetch();
+      const onPointsChange = vi.fn();
+      renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+      await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 0, total: 0, estimated: false })));
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("estimated: true with a 0 estimate", async () => {
+    h.eff = allTeams;
+    h.srv.items = [item("w24", "Zero", { storyPoints: 0 }), item("w25", "Null", { storyPoints: null })];
+    installFetch();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 0, total: 0, estimated: true })));
+  });
+
+  it("a search hides a card but does not change the points", async () => {
+    h.eff = allTeams;
+    installFetch();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+    const n = onPointsChange.mock.calls.length;
+    fireEvent.change(screen.getByPlaceholderText(/Search/), { target: { value: "P done" } });
+    await waitFor(() => expect(screen.queryByText("P todo A")).toBeNull());
+    expect(onPointsChange.mock.calls.slice(n).every(([r]) => r.total === 11 && r.done === 6)).toBe(true);
+  });
+
+  it("a status change on refresh updates it; a recoverable 500 refresh keeps the last numbers", async () => {
+    h.eff = allTeams;
+    installFetch();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+    h.srv.items = P.map((i) => ((i as { id: string }).id === "w11" ? { ...i, columnKey: "done" } : i));
+    h.realtime!();
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 9, total: 11, estimated: true })), { timeout: 2000 });
+    h.srv.itemsStatus = 500;
+    const n = onPointsChange.mock.calls.length;
+    h.realtime!();
+    await new Promise((res) => setTimeout(res, 700));
+    expect(onPointsChange.mock.calls.slice(n).some(([r]) => r.notReady)).toBe(false);
+    expect(last(onPointsChange)).toEqual(ready({ done: 9, total: 11, estimated: true }));
+  });
+
+  it("a 403 on the items read after a success: notReady", async () => {
+    h.eff = allTeams;
+    installFetch();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange, initialIntervalId: SPRINT });
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+    h.srv.itemsStatus = 403;
+    h.realtime!();
+    await waitFor(() => expect(last(onPointsChange)?.notReady).toBe(true), { timeout: 2000 });
+  });
+
+  it("no sprint (All items): reports its scope with intervalId null", async () => {
+    h.eff = allTeams;
+    installFetch();
+    const onPointsChange = vi.fn();
+    renderKanban({ onPointsChange });
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ intervalId: null, done: 0, total: 0, estimated: false })));
+  });
+
+  it("board A → unresolved board B → A with A's read held: notReady until A's own read succeeds; a warm cache shows points at once", async () => {
+    h.eff = allTeams;
+    installFetch();
+    const onPointsChange = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = (boardId: string) => (
+      <QueryClientProvider client={qc}>
+        <KanbanBoard orgId="o1" projectId="p1" projectKey="P1" boardId={boardId} onPointsChange={onPointsChange} initialIntervalId={SPRINT} />
+      </QueryClientProvider>
+    );
+    const r = render(ui("b1"));
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+    let releaseB = () => {};
+    h.srv.holdBoard.b2 = new Promise<void>((res) => (releaseB = res));
+    r.rerender(ui("b2"));
+    await waitFor(() => expect(last(onPointsChange)).toEqual({ boardId: "b2", intervalId: SPRINT, teamId: null, notReady: true }));
+    // Back to A with its read held and its caches dropped (KanbanBoard passes
+    // staleTime on each call, so only an invalidation forces a new read).
+    let releaseA = () => {};
+    h.srv.holdBoard.b1 = new Promise<void>((res) => (releaseA = res));
+    await qc.invalidateQueries();
+    qc.removeQueries();
+    const before = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/boards/b1")).length;
+    r.rerender(ui("b1"));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/boards/b1")).length).toBeGreaterThan(before));
+    await waitFor(() => expect(last(onPointsChange)).toEqual({ boardId: "b1", intervalId: SPRINT, teamId: null, notReady: true }));
+    await new Promise((res) => setTimeout(res, 50));
+    expect(last(onPointsChange)?.notReady).toBe(true);
+    releaseA();
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+    releaseB();
+    // Warm cache: B (now cached) and back to A again; A's points come straight back.
+    delete h.srv.holdBoard.b1;
+    r.rerender(ui("b2"));
+    await waitFor(() => expect(last(onPointsChange)?.boardId).toBe("b2"));
+    r.rerender(ui("b1"));
+    await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+  });
+
+  it("CONTROL: classic (no onPointsChange) makes no statuses?archived=true read", async () => {
+    installFetch();
+    renderKanban({ initialIntervalId: SPRINT });
+    await screen.findByText("P todo A");
+    await new Promise((res) => setTimeout(res, 50));
+    expect(statusReads()).toHaveLength(0);
   });
 });
 
