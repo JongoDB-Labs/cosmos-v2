@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.594.0",
+    date: "2026-12-28",
+    title: "Plain sprint name in the filter bar",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Team layout, with the query language on: a board showing one sprint and nothing else now says \"Showing Sprint 12\" in its filter bar, instead of the raw query. Select Query to see the query itself. Classic projects do not change.",
+      },
+    ],
+  },
+  {
     version: "2.593.1",
     date: "2026-12-28",
     title: "Easier-to-read status colours on every skin",

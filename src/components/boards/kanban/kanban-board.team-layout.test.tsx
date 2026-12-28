@@ -46,7 +46,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
-vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff }));
+vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff, useTeamLayout: () => ({ teamLayout: false }) }));
 vi.mock("@/components/boards/shared/new-work-item-button", () => ({
   NewWorkItemButton: (p: { initialTeamId?: string }) => (
     <button type="button" data-testid="new-item" data-team={p.initialTeamId ?? ""}>

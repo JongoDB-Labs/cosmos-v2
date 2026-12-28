@@ -39,7 +39,7 @@ vi.mock("next/navigation", () => {
   };
 });
 vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
-vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => ({ active: false }) }));
+vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => ({ active: false }), useTeamLayout: () => ({ teamLayout: false }) }));
 vi.mock("@/components/boards/shared/new-work-item-button", () => ({ NewWorkItemButton: () => null }));
 
 import { KanbanBoard } from "./kanban-board";
