@@ -243,7 +243,7 @@ function FeedbackTab({ orgId }: { orgId: string }) {
     { label: "Total reports", value: t.total, icon: <MessageSquare className="size-4" /> },
     { label: "Open", value: t.open, icon: <Activity className="size-4 text-amber-500" /> },
     { label: "Resolved", value: t.resolved, icon: <Trophy className="size-4 text-emerald-500" /> },
-    { label: "Open bugs", value: t.openBugs, icon: <Bug className="size-4 text-red-500" /> },
+    { label: "Open bugs", value: t.openBugs, icon: <Bug className="size-4 text-danger" /> },
     { label: "Open requests", value: t.openFeatures, icon: <Lightbulb className="size-4 text-blue-500" /> },
   ];
 
@@ -271,7 +271,7 @@ function FeedbackTab({ orgId }: { orgId: string }) {
             <div key={type} className="rounded-lg border bg-card p-4">
               <div className="mb-3 flex items-center gap-2">
                 {type === "BUG" ? (
-                  <Bug className="size-4 text-red-500" />
+                  <Bug className="size-4 text-danger" />
                 ) : (
                   <Lightbulb className="size-4 text-blue-500" />
                 )}
@@ -339,7 +339,7 @@ function FeedbackTab({ orgId }: { orgId: string }) {
             data.recent.map((r) => (
               <div key={r.id} className="flex items-center gap-3 px-4 py-2.5">
                 {r.type === "BUG" ? (
-                  <Bug className="size-4 shrink-0 text-red-500" />
+                  <Bug className="size-4 shrink-0 text-danger" />
                 ) : (
                   <Lightbulb className="size-4 shrink-0 text-blue-500" />
                 )}
@@ -482,7 +482,7 @@ function PortfolioCard({ project }: { project: PortfolioProject }) {
         ? "text-green-600 dark:text-green-400"
         : pct >= 30
           ? "text-yellow-600 dark:text-yellow-400"
-          : "text-red-600 dark:text-red-400";
+          : "text-danger";
 
   return (
     <div className="rounded-lg border bg-background p-4 flex flex-col gap-3">
@@ -518,7 +518,7 @@ function PortfolioCard({ project }: { project: PortfolioProject }) {
         </div>
         <div className="flex justify-between">
           <span className="text-muted-foreground">Overdue</span>
-          <span className={cn("font-medium", project.overdueItems > 0 && "text-red-500")}>
+          <span className={cn("font-medium", project.overdueItems > 0 && "text-danger")}>
             {project.overdueItems}
           </span>
         </div>

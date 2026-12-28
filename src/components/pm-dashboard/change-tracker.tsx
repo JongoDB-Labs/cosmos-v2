@@ -111,7 +111,7 @@ const STATUS_LABEL: Record<ChangeRequestStatus, string> = {
 
 const STATUS_COLOR: Record<ChangeRequestStatus, string> = {
   SUBMITTED: "var(--text-muted, #6b7280)",
-  UNDER_REVIEW: "var(--status-warn, #d97706)",
+  UNDER_REVIEW: "var(--status-blocked-text)",
   APPROVED: "#16a34a",
   REJECTED: "var(--status-blocked, #dc2626)",
   IMPLEMENTED: "#2563eb",
@@ -458,7 +458,7 @@ export function ChangeTracker({ orgId, projectId, moneyVisible = true }: ChangeT
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive"
+                    className="text-danger"
                     onClick={async () => {
                       if (!window.confirm(`Delete ${ids.length} change request${ids.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
                       await bulkFanOut(ids, (id) => jsonFetch(`${apiBase}/${id}`, { method: "DELETE" }));
@@ -512,7 +512,7 @@ export function ChangeTracker({ orgId, projectId, moneyVisible = true }: ChangeT
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" /> Delete change request
+              <AlertTriangle className="size-5 text-danger" /> Delete change request
             </DialogTitle>
             <DialogDescription>
               Permanently delete <span className="font-medium">{deleting?.code}</span> —{" "}

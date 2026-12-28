@@ -116,7 +116,7 @@ export function TourFeedback({
         {state === "sent" && (
           <span className="text-xs text-[var(--text-muted)]">Sent — it is in the feedback queue.</span>
         )}
-        {state === "error" && <span className="text-xs text-red-600">Couldn&apos;t send just now.</span>}
+        {state === "error" && <span className="text-xs text-danger">Couldn&apos;t send just now.</span>}
       </div>
     </div>
   );

@@ -315,7 +315,7 @@ const DELIVERABLE_COLUMNS: ColumnDef<Deliverable>[] = [
             isLate
               ? "text-xs font-medium text-[var(--status-blocked,#dc2626)]"
               : isEarly
-                ? "text-xs font-medium text-[var(--status-ok,#16a34a)]"
+                ? "text-xs font-medium text-[var(--status-done-text)]"
                 : "text-xs text-[var(--text-muted)]"
           }
         >
@@ -678,7 +678,7 @@ export function DeliverableTracker({ orgId, projectId, sprints }: DeliverableTra
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive"
+                    className="text-danger"
                     onClick={async () => {
                       if (!window.confirm(`Delete ${ids.length} deliverable${ids.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
                       await bulkFanOut(ids, (id) => jsonFetch(`${apiBase}/${id}`, { method: "DELETE" }));
@@ -734,7 +734,7 @@ export function DeliverableTracker({ orgId, projectId, sprints }: DeliverableTra
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" /> Delete deliverable
+              <AlertTriangle className="size-5 text-danger" /> Delete deliverable
             </DialogTitle>
             <DialogDescription>
               Permanently delete <span className="font-medium">{deleting?.code}</span> —{" "}

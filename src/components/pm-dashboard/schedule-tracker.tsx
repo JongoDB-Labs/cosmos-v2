@@ -254,7 +254,7 @@ const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
         now: new Date(),
       });
       const cls = health === "red"
-        ? "text-red-600 dark:text-red-400"
+        ? "text-danger"
         : health === "green" ? "text-green-600 dark:text-green-400" : "text-[var(--text-muted)]";
       return (
         <span className={`tabular-nums ${cls}`}>
@@ -613,7 +613,7 @@ export function ScheduleTracker({ orgId, projectId, programIncrements }: Schedul
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive"
+                    className="text-danger"
                     onClick={async () => {
                       if (!window.confirm(`Delete ${ids.length} milestone${ids.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
                       await bulkFanOut(ids, (id) => jsonFetch(`${apiBase}/${id}`, { method: "DELETE" }));
@@ -690,7 +690,7 @@ export function ScheduleTracker({ orgId, projectId, programIncrements }: Schedul
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" /> Delete milestone
+              <AlertTriangle className="size-5 text-danger" /> Delete milestone
             </DialogTitle>
             <DialogDescription>
               Permanently delete{" "}
@@ -993,7 +993,7 @@ function VariancePill({ variance }: { variance: number | null }) {
     );
   }
   return (
-    <span className="inline-flex items-center rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex items-center rounded-full bg-red-500/10 px-2 py-0.5 text-xs font-medium text-danger">
       +{variance}d
     </span>
   );

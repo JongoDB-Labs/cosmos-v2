@@ -353,7 +353,7 @@ export function ReportsManager({ orgId }: ReportsManagerProps) {
                           aria-label={`Delete ${report.name}`}
                           onClick={() => openDelete(report.id)}
                         >
-                          <Trash2 className="size-3.5 text-destructive" />
+                          <Trash2 className="size-3.5 text-danger" />
                         </Button>
                       </div>
                     </td>

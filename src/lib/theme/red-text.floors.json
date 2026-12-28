@@ -1,0 +1,310 @@
+{
+  "src/app/(dashboard)/[orgSlug]/projects/[projectKey]/settings/project-settings-client.tsx": {
+    "|text-danger": 2
+  },
+  "src/app/(dashboard)/[orgSlug]/projects/new/project-metadata-step.tsx": {
+    "|text-danger": 1
+  },
+  "src/app/(dashboard)/[orgSlug]/projects/new/template-picker.tsx": {
+    "|text-danger": 1
+  },
+  "src/app/(dashboard)/[orgSlug]/settings/profile/profile-form.tsx": {
+    "|text-danger": 1,
+    "|text-[var(--status-done-text)]": 1
+  },
+  "src/app/(dashboard)/[orgSlug]/settings/templates/template-gallery.tsx": {
+    "|text-danger": 1,
+    "hover:|text-danger": 1
+  },
+  "src/app/(dashboard)/[orgSlug]/team/account-request-queue.tsx": {
+    "|text-danger": 1
+  },
+  "src/app/(dashboard)/[orgSlug]/team/invite-member-button.tsx": {
+    "|text-danger": 1,
+    "|text-[var(--status-done-text)]": 1,
+    "|text-[var(--status-blocked-text)]": 1
+  },
+  "src/app/(dashboard)/[orgSlug]/team/team-role-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/app/(dashboard)/admin/allowlist/allowlist-manager.tsx": {
+    "|text-danger": 1
+  },
+  "src/app/(dashboard)/admin/sign-in-providers/sign-in-providers-manager.tsx": {
+    "|text-danger": 1,
+    "|text-[var(--status-done-text)]": 4,
+    "|text-[var(--status-blocked-text)]": 2
+  },
+  "src/app/(dashboard)/admin/updates/updates-manager.tsx": {
+    "|text-danger": 4
+  },
+  "src/app/(dashboard)/onboarding/onboarding-form.tsx": {
+    "|text-danger": 3
+  },
+  "src/app/reset-password/reset-password-form.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/accounting/journal-entry-dialog.tsx": {
+    "hover:|text-danger": 1,
+    "|text-danger": 1
+  },
+  "src/components/analytics/analytics-dashboard.tsx": {
+    "|text-danger": 5
+  },
+  "src/components/analytics/reports-manager.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/assistant/assistant-panel.tsx": {
+    "|text-danger": 3
+  },
+  "src/components/automation/automations-overview.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/banking/banking-inbox.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/boards/builder/board-builder.tsx": {
+    "hover:|text-danger": 1
+  },
+  "src/components/boards/dashboard/dashboard-view.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/boards/dashboard/delivery-panels.tsx": {
+    "|text-[var(--status-blocked-text)]": 6
+  },
+  "src/components/boards/dashboard/team-panels.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/boards/dashboard/widgets/list-widgets.tsx": {
+    "|text-[var(--status-done-text)]": 1
+  },
+  "src/components/boards/dependencies/dependency-map.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/boards/raid/raid-view.tsx": {
+    "|text-[var(--status-neutral-text)]": 2
+  },
+  "src/components/boards/shared/move-dates-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/boards/timeline/timeline-view.tsx": {
+    "|text-danger": 3,
+    "|text-[var(--status-done-text)]": 1,
+    "|text-[var(--status-review-text)]": 1,
+    "|text-[var(--status-blocked-text)]": 1
+  },
+  "src/components/chat/channel-create-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/chat/channel-settings-dialog.tsx": {
+    "hover:|text-danger": 1,
+    "|text-danger": 1
+  },
+  "src/components/chat/composer.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/chat/message-item.tsx": {
+    "hover:|text-danger": 1
+  },
+  "src/components/chat/new-dm-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/comments/comment-item.tsx": {
+    "hover:|text-danger": 1
+  },
+  "src/components/compliance/compliance-dashboard.tsx": {
+    "hover:|text-danger": 1,
+    "|text-danger": 4
+  },
+  "src/components/feedback/feedback-detail-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/files/files-workspace.tsx": {
+    "|text-danger": 2,
+    "hover:|text-danger": 1
+  },
+  "src/components/files/org-library.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/finance/finance-dashboard.tsx": {
+    "|text-danger": 3
+  },
+  "src/components/goals/goals-board.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/import/import-wizard.tsx": {
+    "|text-[var(--status-done-text)]": 1
+  },
+  "src/components/import/work-item-import-wizard.tsx": {
+    "|text-[var(--status-done-text)]": 1
+  },
+  "src/components/intervals/start-sprint-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/kpis/kpis-dashboard.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/meetings/meeting-detail.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/meetings/meetings-list.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/notifications/inbox-workspace.tsx": {
+    "|text-danger": 3
+  },
+  "src/components/okrs/key-result-checkin-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/okrs/okr-health-view.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/partners/partners-list.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/payroll/pay-run-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/pm-dashboard/allocation-panel.tsx": {
+    "|text-[var(--status-blocked-text)]": 1
+  },
+  "src/components/pm-dashboard/blocker-tracker.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/pm-dashboard/change-tracker.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/pm-dashboard/clin-burn-tracker.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/pm-dashboard/deliverable-tracker.tsx": {
+    "|text-danger": 2,
+    "|text-[var(--status-done-text)]": 1
+  },
+  "src/components/pm-dashboard/pm-dashboard.tsx": {
+    "|text-[var(--status-blocked-text)]": 1
+  },
+  "src/components/pm-dashboard/pm-entity-drawer.tsx": {
+    "hover:|text-danger": 2
+  },
+  "src/components/pm-dashboard/risk-tracker.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/pm-dashboard/schedule-tracker.tsx": {
+    "|text-danger": 4
+  },
+  "src/components/pm-dashboard/vendor-tracker.tsx": {
+    "|text-danger": 3
+  },
+  "src/components/products/products-list.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/projects/project-members-manager.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/projects/project-teams-section.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/security/account-security-panel.tsx": {
+    "|text-[var(--status-done-text)]": 1
+  },
+  "src/components/security/classification-manager.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/security/security-settings-panel.tsx": {
+    "|text-danger": 4
+  },
+  "src/components/settings/custom-fields-manager.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/settings/integrations-manager.tsx": {
+    "|text-danger": 5,
+    "hover:|text-danger": 1
+  },
+  "src/components/settings/mcp-servers-manager.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/settings/nav-visibility.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/settings/org-branding-section.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/settings/org-danger-zone.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/settings/org-email-delivery.tsx": {
+    "|text-danger": 2,
+    "|text-[var(--status-done-text)]": 1
+  },
+  "src/components/settings/org-general-settings.tsx": {
+    "|text-danger": 3,
+    "|text-[var(--status-done-text)]": 1,
+    "|text-[var(--status-blocked-text)]": 1
+  },
+  "src/components/settings/org-tenant-class.tsx": {
+    "|text-danger": 1,
+    "|text-[var(--status-blocked-text)]": 1
+  },
+  "src/components/settings/plugins-panel.tsx": {
+    "|text-danger": 1,
+    "|text-[var(--status-blocked-text)]": 1
+  },
+  "src/components/settings/project-numbering.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/settings/roles-manager.tsx": {
+    "|text-danger": 3
+  },
+  "src/components/settings/webhooks-manager.tsx": {
+    "|text-danger": 5
+  },
+  "src/components/time-tracking/billed-hours-cell.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/time-tracking/time-off-balances.tsx": {
+    "|text-danger": 2
+  },
+  "src/components/time-tracking/time-off.tsx": {
+    "|text-danger": 3
+  },
+  "src/components/time-tracking/time-tracker.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/tour/tour-ask.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/tour/tour-feedback.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/ui/dropdown-menu.tsx": {
+    "data-[variant=destructive]:|text-danger": 1,
+    "data-[variant=destructive]:focus:|text-danger": 1,
+    "data-[variant=destructive]:*:[svg]:|text-danger": 1
+  },
+  "src/components/work-items/card-detail-sheet.tsx": {
+    "|text-danger": 2,
+    "hover:|text-danger": 2
+  },
+  "src/components/work-items/cql/query-builder.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/work-items/custom-field-input.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/work-items/links-section.tsx": {
+    "hover:|text-danger": 1
+  },
+  "src/components/work-items/saved-views-picker.tsx": {
+    "hover:|text-danger": 1
+  },
+  "src/components/workflow/publish-dialog.tsx": {
+    "|text-danger": 1
+  },
+  "src/components/workflow/workflow-editor.tsx": {
+    "|text-danger": 1
+  },
+  "src/lib/integrations/registry.ts": {
+    "|text-danger": 2
+  }
+}

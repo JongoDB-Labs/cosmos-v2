@@ -274,7 +274,7 @@ export function ProjectMembersManager({
           </Button>
           <div id="add-member-allocation-note" className="basis-full text-xs" aria-live="polite">
             {pctInvalid ? (
-              <span className="text-destructive">Enter a whole number from 0 to 100.</span>
+              <span className="text-danger">Enter a whole number from 0 to 100.</span>
             ) : previewShown ? (
               <AllocationPreviewLine current={previewShown} wouldBe={wouldBe} />
             ) : null}
@@ -317,7 +317,7 @@ export function ProjectMembersManager({
                     disabled={busy}
                     onClick={() => setPendingRemove(m)}
                   >
-                    <Trash2 className="h-4 w-4 text-destructive" />
+                    <Trash2 className="h-4 w-4 text-danger" />
                   </Button>
                 </>
               ) : (

@@ -166,7 +166,7 @@ function Body({
       </div>
 
       {invalid && (
-        <p role="alert" className="text-sm text-[var(--status-critical)]">
+        <p role="alert" className="text-sm text-danger">
           {plannedBackwards
             ? "Planned end is before planned start."
             : "Actual end is before actual start."}

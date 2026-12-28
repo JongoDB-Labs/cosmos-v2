@@ -173,7 +173,7 @@ export function WorkItemImportWizard(props: WizardProps) {
   if (committed) {
     return (
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
-        <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-[var(--status-success-text,green)]" />
+        <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-[var(--status-done-text)]" />
         <h3 className="text-lg font-semibold">Import complete</h3>
         <p className="mt-1 text-sm text-[var(--text-muted)]">
           Created {committed.created ?? 0}, updated {committed.updated ?? 0}

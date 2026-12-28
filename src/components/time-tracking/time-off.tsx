@@ -281,12 +281,12 @@ export function TimeOff({ orgId }: { orgId: string }) {
                 {ask.isPending ? "Sending…" : "Send request"}
               </Button>
               {badRange && (
-                <p className="text-sm text-red-500">
+                <p className="text-sm text-danger">
                   The last day cannot fall before the first.
                 </p>
               )}
               {ask.isError && (
-                <p className="text-sm text-red-500">{(ask.error as Error).message}</p>
+                <p className="text-sm text-danger">{(ask.error as Error).message}</p>
               )}
             </div>
           </div>
@@ -355,7 +355,7 @@ export function TimeOff({ orgId }: { orgId: string }) {
       )}
 
       {decide.isError && (
-        <p className="text-sm text-red-500">{(decide.error as Error).message}</p>
+        <p className="text-sm text-danger">{(decide.error as Error).message}</p>
       )}
     </div>
   );

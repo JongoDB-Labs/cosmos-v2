@@ -1394,7 +1394,7 @@ export function CardDetailSheet({
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="gap-1.5 text-destructive hover:text-destructive"
+                    className="gap-1.5 text-danger hover:text-danger"
                     onClick={() => setConfirmDelete(true)}
                     disabled={actionPending !== null}
                   >
@@ -2072,7 +2072,7 @@ export function CardDetailSheet({
                         onClick={() => handleRemoveChild(c.id)}
                         aria-label="Remove sub-item"
                         title="Remove from sub-items (keeps the item)"
-                        className="shrink-0 text-muted-foreground opacity-100 hover:text-destructive sm:opacity-0 sm:group-hover/child:opacity-100"
+                        className="shrink-0 text-muted-foreground opacity-100 hover:text-danger sm:opacity-0 sm:group-hover/child:opacity-100"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -2430,7 +2430,7 @@ function TextFieldSaveStatus({
         onClick={onRetry}
         title={`${label} didn't save — click to try again`}
         className={cn(
-          "shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-destructive underline-offset-2 hover:underline",
+          "shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-danger underline-offset-2 hover:underline",
           className,
         )}
       >

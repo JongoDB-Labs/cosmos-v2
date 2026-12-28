@@ -203,7 +203,7 @@ export function InviteMemberButton({
             )}
 
             {!result.emailSent && !result.existingAccount && (
-              <div className="rounded-md border border-[var(--status-warning,#b45309)]/40 bg-[var(--status-warning,#b45309)]/5 p-3">
+              <div className="rounded-md border border-[var(--status-blocked)]/40 bg-[var(--status-blocked)]/5 p-3">
                 <p className="text-xs text-[var(--text-muted)]">
                   We couldn&apos;t email the invitation. Their temporary password
                   is never shown here for security — use{" "}
@@ -227,14 +227,14 @@ export function InviteMemberButton({
                   aria-label="Copy invitation link"
                 >
                   {copied ? (
-                    <Check className="h-4 w-4 text-[var(--status-done)]" />
+                    <Check className="h-4 w-4 text-[var(--status-done-text)]" />
                   ) : (
                     <Copy className="h-4 w-4" />
                   )}
                 </Button>
               </div>
               {result.emailError ? (
-                <p className="mt-2 text-xs text-[var(--status-blocked)]">
+                <p className="mt-2 text-xs text-[var(--status-blocked-text)]">
                   Email error: {result.emailError}
                 </p>
               ) : null}
@@ -280,7 +280,7 @@ export function InviteMemberButton({
                 {...register("email")}
               />
               {errors.email ? (
-                <p id="invite-email-error" className="text-xs text-destructive">
+                <p id="invite-email-error" className="text-xs text-danger">
                   {errors.email.message}
                 </p>
               ) : null}

@@ -74,7 +74,7 @@ const statusConfig = {
   },
   INACTIVE: { color: "bg-muted text-muted-foreground", icon: Clock, label: "Inactive" },
   ERROR: {
-    color: "bg-red-500/15 text-red-700 dark:text-red-400",
+    color: "bg-red-500/15 text-danger",
     icon: XCircle,
     label: "Error",
   },
@@ -497,7 +497,7 @@ export function IntegrationsManager({ orgId }: IntegrationsManagerProps) {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="text-destructive hover:text-destructive"
+                      className="text-danger hover:text-danger"
                       onClick={() => openUninstallDialog(integration)}
                     >
                       <Trash2 className="mr-1 h-3.5 w-3.5" />
@@ -672,7 +672,7 @@ export function IntegrationsManager({ orgId }: IntegrationsManagerProps) {
               <div key={field.key} className="flex flex-col gap-1.5">
                 <Label htmlFor={`config-${field.key}`}>
                   {field.label}
-                  {field.required && <span className="ml-1 text-destructive">*</span>}
+                  {field.required && <span className="ml-1 text-danger">*</span>}
                 </Label>
                 <Input
                   id={`config-${field.key}`}
@@ -726,7 +726,7 @@ export function IntegrationsManager({ orgId }: IntegrationsManagerProps) {
                 <div key={field.key} className="flex flex-col gap-1.5">
                   <Label htmlFor={`edit-config-${field.key}`}>
                     {field.label}
-                    {field.required && <span className="ml-1 text-destructive">*</span>}
+                    {field.required && <span className="ml-1 text-danger">*</span>}
                   </Label>
                   <Input
                     id={`edit-config-${field.key}`}
@@ -766,7 +766,7 @@ export function IntegrationsManager({ orgId }: IntegrationsManagerProps) {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-destructive" />
+              <AlertTriangle className="h-5 w-5 text-danger" />
               Uninstall Integration
             </DialogTitle>
             <DialogDescription>

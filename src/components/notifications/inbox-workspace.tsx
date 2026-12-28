@@ -202,7 +202,7 @@ export function InboxWorkspace({ orgId }: { orgId: string }) {
               {type ? ` “${kindLabel(type)}”` : ""} notification in this view is removed from your inbox. This can’t be undone.
             </DialogDescription>
           </DialogHeader>
-          {clearView.isError && <p className="text-sm text-red-500">{(clearView.error as Error).message}</p>}
+          {clearView.isError && <p className="text-sm text-danger">{(clearView.error as Error).message}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setConfirmingClear(false)} disabled={clearView.isPending}>
               Cancel
@@ -215,9 +215,9 @@ export function InboxWorkspace({ orgId }: { orgId: string }) {
       </Dialog>
 
       {readAll.isError && (
-        <p className="text-sm text-red-500">{(readAll.error as Error).message}</p>
+        <p className="text-sm text-danger">{(readAll.error as Error).message}</p>
       )}
-      {rowError && <p className="text-sm text-red-500">{rowError.message}</p>}
+      {rowError && <p className="text-sm text-danger">{rowError.message}</p>}
 
       {rows.length === 0 ? (
         <EmptyState

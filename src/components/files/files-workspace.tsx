@@ -344,7 +344,7 @@ export function FilesWorkspace({ orgId, projectId, orgSlug, projectKey }: Props)
                         <span>{d.format}</span>
                         {d.status !== "READY" && <span>· {d.status.toLowerCase()}</span>}
                         {d.classificationLevel !== "UNCLASSIFIED" && (
-                          <span className="font-semibold text-[var(--status-critical)]">· {d.classificationLevel}</span>
+                          <span className="font-semibold text-danger">· {d.classificationLevel}</span>
                         )}
                       </span>
                     </button>
@@ -422,7 +422,7 @@ export function FilesWorkspace({ orgId, projectId, orgSlug, projectKey }: Props)
                 </button>
                 <button
                   onClick={() => deleteMutation.mutate(doc.id)}
-                  className="rounded-md border border-[var(--border)] p-1.5 text-[var(--text-muted)] hover:text-[var(--status-critical)]"
+                  className="rounded-md border border-[var(--border)] p-1.5 text-[var(--text-muted)] hover:text-danger"
                   title="Delete document"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -511,7 +511,7 @@ export function FilesWorkspace({ orgId, projectId, orgSlug, projectKey }: Props)
                   />
                 </div>
                 {doc.status === "FAILED" ? (
-                  <p className="text-sm text-[var(--status-critical)]">
+                  <p className="text-sm text-danger">
                     Couldn&apos;t parse this document. Use &quot;View original&quot; to download it.
                   </p>
                 ) : visibleBlocks.length === 0 ? (

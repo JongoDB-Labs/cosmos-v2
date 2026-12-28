@@ -475,7 +475,7 @@ export function BlockerTracker({ orgId, projectId }: BlockerTrackerProps) {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive"
+                    className="text-danger"
                     onClick={async () => {
                       if (!window.confirm(`Delete ${ids.length} blocker${ids.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
                       await bulkFanOut(ids, (id) => jsonFetch(`${apiBase}/${id}`, { method: "DELETE" }));
@@ -528,7 +528,7 @@ export function BlockerTracker({ orgId, projectId }: BlockerTrackerProps) {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" /> Delete blocker
+              <AlertTriangle className="size-5 text-danger" /> Delete blocker
             </DialogTitle>
             <DialogDescription>
               Permanently delete <span className="font-medium">{deleting?.code}</span> —{" "}

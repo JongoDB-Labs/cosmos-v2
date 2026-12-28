@@ -199,7 +199,7 @@ export function JournalEntryDialog({
                   onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}
                   disabled={lines.length <= 2}
                   aria-label="Remove line"
-                  className="shrink-0 text-muted-foreground hover:text-destructive disabled:opacity-30"
+                  className="shrink-0 text-muted-foreground hover:text-danger disabled:opacity-30"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -227,7 +227,7 @@ export function JournalEntryDialog({
               className={
                 balanced
                   ? "font-medium text-[var(--status-done,green)]"
-                  : "font-medium text-destructive"
+                  : "font-medium text-danger"
               }
             >
               {balanced ? "Balanced" : `Off by ${fmt(Math.abs(debits - credits))}`}

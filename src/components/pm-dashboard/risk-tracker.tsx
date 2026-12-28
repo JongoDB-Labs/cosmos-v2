@@ -81,7 +81,7 @@ const STATUS_LABEL: Record<RiskStatus, string> = {
 const LEVEL_META: Record<RiskLevel, { label: string; color: string }> = {
   CRITICAL: { label: "Critical", color: "var(--status-blocked, #dc2626)" },
   HIGH: { label: "High", color: "#ea580c" },
-  MEDIUM: { label: "Medium", color: "var(--status-warn, #d97706)" },
+  MEDIUM: { label: "Medium", color: "var(--status-blocked-text)" },
   LOW: { label: "Low", color: "var(--text-muted, #6b7280)" },
 };
 
@@ -436,7 +436,7 @@ export function RiskTracker({ orgId, projectId }: RiskTrackerProps) {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive"
+                    className="text-danger"
                     onClick={async () => {
                       if (!window.confirm(`Delete ${ids.length} risk${ids.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
                       await bulkFanOut(ids, (id) => jsonFetch(`${apiBase}/${id}`, { method: "DELETE" }));
@@ -490,7 +490,7 @@ export function RiskTracker({ orgId, projectId }: RiskTrackerProps) {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" /> Delete risk
+              <AlertTriangle className="size-5 text-danger" /> Delete risk
             </DialogTitle>
             <DialogDescription>
               Permanently delete <span className="font-medium">{deleting?.code}</span> —{" "}

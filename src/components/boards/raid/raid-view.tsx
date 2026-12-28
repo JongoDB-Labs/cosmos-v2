@@ -96,6 +96,11 @@ interface RaidCategory {
   columnLabel: string; // plural, used as the column header
   /** Theme/CSS color used for the column accent + count chip. */
   color: string;
+  /**
+   * Text colour for the count chip, when `color` is a fill that is too faint
+   * as text on its own 14% tint (USMCPO-110). Defaults to `color`.
+   */
+  ink?: string;
 }
 
 const RAID_CATEGORIES: RaidCategory[] = [
@@ -105,6 +110,7 @@ const RAID_CATEGORIES: RaidCategory[] = [
     label: "Risk",
     columnLabel: "Risks",
     color: "#ef4444", // red
+    ink: "var(--danger)",
   },
   {
     key: "assumption",
@@ -410,6 +416,7 @@ export function RaidView({
             categoryKey={cat.key}
             label={cat.columnLabel}
             color={cat.color}
+            ink={cat.ink}
             items={grouped.get(cat.key) ?? []}
             projectKey={projectKey}
             memberById={memberById}
@@ -427,6 +434,8 @@ export function RaidView({
           categoryKey={null}
           label="Unclassified"
           color={UNCLASSIFIED_COLOR}
+          // The neutral Badge ink: readable on the --text-muted tint (badge-contrast.test.ts).
+          ink="var(--status-neutral-text)"
           items={grouped.get("__none__") ?? []}
           projectKey={projectKey}
           memberById={memberById}
@@ -459,7 +468,10 @@ interface RaidColumnProps {
   /** Current category of this column; `null` for Unclassified. */
   categoryKey: RaidKey | null;
   label: string;
+  /** Column accent bar, dot and count-chip tint. */
   color: string;
+  /** Count-chip text; defaults to `color`. */
+  ink?: string;
   items: WorkItem[];
   projectKey: string;
   memberById: Map<string, OrgMember>;
@@ -472,6 +484,7 @@ function RaidColumn({
   categoryKey,
   label,
   color,
+  ink,
   items,
   projectKey,
   memberById,
@@ -510,7 +523,7 @@ function RaidColumn({
           className="inline-flex items-center justify-center rounded-full px-1.5 text-[11px] font-medium min-w-[20px] h-5"
           style={{
             backgroundColor: `color-mix(in oklab, ${color} 14%, transparent)`,
-            color,
+            color: ink ?? color,
           }}
         >
           {items.length}
@@ -733,7 +746,7 @@ function RaidCard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             {/* Priority chip */}
-            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-[color-mix(in_oklab,var(--text-muted)_12%,transparent)] text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium bg-[color-mix(in_oklab,var(--text-muted)_12%,transparent)] text-[var(--status-neutral-text)]">
               <span
                 className={cn(
                   "inline-block h-1.5 w-1.5 rounded-full",
@@ -745,7 +758,7 @@ function RaidCard({
             </span>
 
             {/* Status */}
-            <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-[color-mix(in_oklab,var(--text-muted)_12%,transparent)] text-[var(--text-muted)]">
+            <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-[color-mix(in_oklab,var(--text-muted)_12%,transparent)] text-[var(--status-neutral-text)]">
               {prettifyStatus(item.columnKey)}
             </span>
           </div>

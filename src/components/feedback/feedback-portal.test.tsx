@@ -400,3 +400,33 @@ describe("FeedbackPortal — edit/delete permissions (COSMOS-49)", () => {
     expect(dialog.getByRole("button", { name: "Edit" })).toBeInTheDocument();
   });
 });
+
+describe("FeedbackPortal — attachment remove button (USMCPO-110)", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).endsWith("/attachments") && init?.method === "POST") {
+          return { ok: true, status: 200, json: async () => ({ id: "a1", url: "/x.png", filename: "shot.png", kind: "IMAGE" }) } as Response;
+        }
+        return { ok: true, status: 200, json: async () => [FR] } as Response;
+      }),
+    );
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("the × on a pending screenshot is opaque white on the dark red fill", async () => {
+    const user = userEvent.setup();
+    renderPortal();
+    await user.click(await screen.findByRole("button", { name: /Submit feedback/ }));
+    const input = document.getElementById("fb-files") as HTMLInputElement;
+    await user.upload(input, new File(["x"], "shot.png", { type: "image/png" }));
+    const remove = await screen.findByRole("button", { name: "Remove shot.png" });
+    const classes = remove.className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["bg-[var(--danger-fill)]", "text-white"]));
+    expect(classes.filter((c) => c.startsWith("text-white/") || c.includes("destructive"))).toEqual([]);
+  });
+});

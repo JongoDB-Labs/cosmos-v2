@@ -180,7 +180,7 @@ export function ChecklistWidget(props: WidgetProps) {
             return (
               <li key={r.id} className="flex items-center gap-2 px-1 py-1">
                 {isDone ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-done)]" aria-hidden />
+                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--status-done-text)]" aria-hidden />
                 ) : (
                   <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 )}

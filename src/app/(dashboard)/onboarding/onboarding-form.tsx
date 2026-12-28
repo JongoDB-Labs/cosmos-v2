@@ -109,7 +109,7 @@ export function OnboardingForm() {
           {...register("name")}
         />
         {errors.name ? (
-          <p className="text-xs text-destructive">{errors.name.message}</p>
+          <p className="text-xs text-danger">{errors.name.message}</p>
         ) : null}
       </div>
 
@@ -132,12 +132,12 @@ export function OnboardingForm() {
           <code className="rounded bg-muted px-1">/{slug || "…"}</code>
         </p>
         {errors.slug ? (
-          <p className="text-xs text-destructive">{errors.slug.message}</p>
+          <p className="text-xs text-danger">{errors.slug.message}</p>
         ) : null}
       </div>
 
       {errors.root ? (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-danger">
           {errors.root.message}
         </div>
       ) : null}

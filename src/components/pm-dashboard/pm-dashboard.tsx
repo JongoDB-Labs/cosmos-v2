@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { ExportDialog } from "./export-dialog";
 import { slipDays } from "@/lib/schedule/health";
+import { BURN_BAR, burnState } from "@/components/pm-dashboard/burn-state";
 
 // ---------------------------------------------------------------------------
 // Public shape — scope-aware (project now; org / sub-element reuse the surface)
@@ -478,14 +479,14 @@ function StatRow({ data, stats }: ViewProps) {
             ? `${stats.scheduleSlipCount} slipped · max +${stats.scheduleSlipMax}d`
             : `${stats.slipped} in progress`
         }
-        accent={stats.scheduleSlipMax > 0 ? "var(--status-warn, #d97706)" : undefined}
+        accent={stats.scheduleSlipMax > 0 ? "var(--status-blocked-text)" : undefined}
       />
       <StatCard
         icon={ShieldAlert}
         label="Open risks"
         value={data.risks.length}
         sub={`${stats.risksElevated} high / critical`}
-        accent={stats.risksElevated > 0 ? "var(--status-warn, #d97706)" : undefined}
+        accent={stats.risksElevated > 0 ? "var(--status-blocked-text)" : undefined}
       />
       <StatCard
         icon={Ban}
@@ -508,7 +509,7 @@ function StatRow({ data, stats }: ViewProps) {
           sub={`${compliance.compliant}/${compliance.total} fully compliant`}
           accent={
             compliance.percent != null && compliance.percent < 100
-              ? "var(--status-warn, #d97706)"
+              ? "var(--status-blocked-text)"
               : undefined
           }
         />
@@ -714,12 +715,8 @@ function BlockersPanel({ blockers }: { blockers: BlockerLite[] }) {
 
 function BurnBar({ percent }: { percent: number | null }) {
   const pct = percent ?? 0;
-  const color =
-    pct > 100
-      ? "var(--status-blocked, #dc2626)"
-      : pct >= 80
-        ? "var(--status-warn, #d97706)"
-        : "var(--status-done, #16a34a)";
+  // Over 100% red, 80%+ amber, else green (burn-state.ts). A fill, no text.
+  const color = BURN_BAR[burnState(pct, 80)];
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
       <div
@@ -809,7 +806,7 @@ function ChangesPanel({
                   </span>
                 )}
                 {c.scheduleDaysImpact != null && c.scheduleDaysImpact !== 0 && (
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--status-warn,#d97706)]">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--status-blocked-text)]">
                     {c.scheduleDaysImpact > 0 ? `+${c.scheduleDaysImpact}` : c.scheduleDaysImpact}d
                   </span>
                 )}
@@ -838,7 +835,7 @@ interface DecisionItem {
 const DECISION_SOURCE_COLOR: Record<DecisionSource, string> = {
   Blocker: "var(--status-blocked, #dc2626)",
   Change: "var(--status-progress, #2563eb)",
-  Risk: "var(--status-warn, #d97706)",
+  Risk: "var(--status-blocked-text)",
   Deliverable: "#7c3aed",
 };
 
@@ -982,7 +979,7 @@ function GoalsPanel({
                       className="h-full rounded-full"
                       style={{
                         width: `${Math.max(0, Math.min(100, g.progress))}%`,
-                        backgroundColor: meta.color,
+                        backgroundColor: meta.bar ?? meta.color,
                       }}
                     />
                   </div>
@@ -1008,10 +1005,15 @@ const MILESTONE_META: Record<MilestoneStatus, { label: string; color: string }> 
   MISSED: { label: "Missed", color: "var(--status-blocked, #dc2626)" },
 };
 
-const GOAL_META: Record<GoalStatus, { label: string; color: string }> = {
+/**
+ * `color` is the pill's label and tint; `bar`, when set, is the progress bar's
+ * fill. AT_RISK's label needs the `-text` amber to be readable, but the bar is
+ * a fill and stays the base amber (USMCPO-110).
+ */
+const GOAL_META: Record<GoalStatus, { label: string; color: string; bar?: string }> = {
   ACHIEVED: { label: "Achieved", color: "var(--status-done, #16a34a)" },
   ON_TRACK: { label: "On track", color: "var(--status-done, #16a34a)" },
-  AT_RISK: { label: "At risk", color: "var(--status-warn, #d97706)" },
+  AT_RISK: { label: "At risk", color: "var(--status-blocked-text)", bar: "var(--status-blocked)" },
   OFF_TRACK: { label: "Off track", color: "var(--status-blocked, #dc2626)" },
   PLANNED: { label: "Planned", color: "var(--text-muted, #6b7280)" },
 };
@@ -1019,7 +1021,7 @@ const GOAL_META: Record<GoalStatus, { label: string; color: string }> = {
 const RISK_META: Record<RiskLevel, { label: string; color: string }> = {
   CRITICAL: { label: "Critical", color: "var(--status-blocked, #dc2626)" },
   HIGH: { label: "High", color: "#ea580c" },
-  MEDIUM: { label: "Medium", color: "var(--status-warn, #d97706)" },
+  MEDIUM: { label: "Medium", color: "var(--status-blocked-text)" },
   LOW: { label: "Low", color: "var(--text-muted, #6b7280)" },
 };
 
@@ -1027,19 +1029,19 @@ const DELIVERABLE_META: Record<DeliverableStatus, { label: string; color: string
   NOT_STARTED: { label: "Not started", color: "var(--text-muted, #6b7280)" },
   IN_PROGRESS: { label: "In progress", color: "var(--status-progress, #2563eb)" },
   SUBMITTED: { label: "Submitted", color: "var(--status-progress, #2563eb)" },
-  IN_GOVT_REVIEW: { label: "In govt review", color: "var(--status-warn, #d97706)" },
+  IN_GOVT_REVIEW: { label: "In govt review", color: "var(--status-blocked-text)" },
   ACCEPTED: { label: "Accepted", color: "var(--status-done, #16a34a)" },
   REJECTED: { label: "Rejected", color: "var(--status-blocked, #dc2626)" },
   DRAFT_IN_PROGRESS: { label: "Draft", color: "var(--status-progress, #2563eb)" },
   INTERNAL_REVIEW: { label: "Internal review", color: "var(--status-progress, #2563eb)" },
   ACCEPTED_WITH_COMMENTS: { label: "Accepted w/ comments", color: "var(--status-done, #16a34a)" },
-  REVISION_REQUIRED: { label: "Revision required", color: "var(--status-warn, #d97706)" },
+  REVISION_REQUIRED: { label: "Revision required", color: "var(--status-blocked-text)" },
   OVERDUE: { label: "Overdue", color: "var(--status-blocked, #dc2626)" },
 };
 
 const BLOCKER_META: Record<BlockerType, { label: string; color: string }> = {
   INTERNAL: { label: "Internal", color: "var(--status-progress, #2563eb)" },
-  EXTERNAL_GOVERNMENT: { label: "Gov", color: "var(--status-warn, #d97706)" },
+  EXTERNAL_GOVERNMENT: { label: "Gov", color: "var(--status-blocked-text)" },
   EXTERNAL_VENDOR: { label: "Vendor", color: "#7c3aed" },
   EXTERNAL_PROCUREMENT: { label: "Procurement", color: "#7c3aed" },
   EXTERNAL_THIRD_PARTY: { label: "Third party", color: "#7c3aed" },
@@ -1047,7 +1049,7 @@ const BLOCKER_META: Record<BlockerType, { label: string; color: string }> = {
 
 const CHANGE_META: Record<ChangeStatus, { label: string; color: string }> = {
   SUBMITTED: { label: "Submitted", color: "var(--status-progress, #2563eb)" },
-  UNDER_REVIEW: { label: "Under review", color: "var(--status-warn, #d97706)" },
+  UNDER_REVIEW: { label: "Under review", color: "var(--status-blocked-text)" },
   APPROVED: { label: "Approved", color: "var(--status-done, #16a34a)" },
   REJECTED: { label: "Rejected", color: "var(--status-blocked, #dc2626)" },
   IMPLEMENTED: { label: "Implemented", color: "var(--status-done, #16a34a)" },

@@ -200,7 +200,7 @@ function TeamPanelInner({ panel, max, onDrill, active, categories, now }: TeamPa
         <MetricCard
           label={SLIPPAGE_LABEL}
           value={slipped}
-          color="text-red-500"
+          color="text-danger"
           trend={slipped > 0 ? "down" : "flat"}
           trendValue={trendValue}
           namePrefix={name}

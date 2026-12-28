@@ -76,7 +76,7 @@ export function AccountRequestQueue({
       </header>
 
       {error && (
-        <p className="mb-3 text-xs text-[var(--status-critical)]" role="alert">
+        <p className="mb-3 text-xs text-danger" role="alert">
           {error}
         </p>
       )}

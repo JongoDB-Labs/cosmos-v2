@@ -273,7 +273,7 @@ export function BankingInbox({ orgId }: { orgId: string }) {
         const n = Number(row.original.amount);
         const formatted = fmtCurrency(row.original.amount);
         return (
-          <span className={n < 0 ? "text-destructive tabular-nums" : "tabular-nums"}>
+          <span className={n < 0 ? "text-danger tabular-nums" : "tabular-nums"}>
             {formatted}
           </span>
         );

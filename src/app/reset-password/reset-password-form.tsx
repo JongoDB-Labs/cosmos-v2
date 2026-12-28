@@ -77,7 +77,7 @@ function ResetPasswordInner() {
           </div>
         ) : !token ? (
           <div className="mt-6 space-y-4 text-center">
-            <p className="text-sm text-[var(--status-critical)]">
+            <p className="text-sm text-danger">
               This reset link is invalid or has expired.
             </p>
             <Link
@@ -112,7 +112,7 @@ function ResetPasswordInner() {
               required
             />
             {error && (
-              <p className="text-xs text-[var(--status-critical)]">{error}</p>
+              <p className="text-xs text-danger">{error}</p>
             )}
             <Button
               type="button"

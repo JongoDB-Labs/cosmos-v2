@@ -321,7 +321,7 @@ export function StartSprintDialog({
                 </span>
               </div>
               {over && (
-                <p className="mt-1.5 flex items-center gap-1.5 text-xs text-destructive">
+                <p className="mt-1.5 flex items-center gap-1.5 text-xs text-danger">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   Over capacity by {Math.round((committed - team) * 10) / 10}{" "}
                   {abbrev} — consider trimming scope or raising availability.

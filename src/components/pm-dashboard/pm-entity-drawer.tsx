@@ -665,7 +665,7 @@ export function PmEntityDrawer({
                               <button
                                 type="button"
                                 aria-label="Delete comment"
-                                className="text-muted-foreground hover:text-destructive"
+                                className="text-muted-foreground hover:text-danger"
                                 onClick={() => void handleDeleteComment(c.id)}
                               >
                                 <Trash2 className="h-3 w-3" />
@@ -799,7 +799,7 @@ export function PmEntityDrawer({
                   <button
                     type="button"
                     aria-label="Remove reference"
-                    className="shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/link:opacity-100"
+                    className="shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-danger group-hover/link:opacity-100"
                     onClick={() => void handleRemoveLink(l.linkId)}
                   >
                     <X className="h-3.5 w-3.5" />

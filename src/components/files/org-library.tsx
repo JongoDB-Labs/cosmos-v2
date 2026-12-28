@@ -202,7 +202,7 @@ export function OrgLibrary({ orgId, canUpload }: { orgId: string; canUpload: boo
       </div>
 
       {upload.isError && (
-        <p className="text-sm text-red-500">{(upload.error as Error).message}</p>
+        <p className="text-sm text-danger">{(upload.error as Error).message}</p>
       )}
 
       {shown.length === 0 ? (

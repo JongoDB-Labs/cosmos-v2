@@ -481,7 +481,7 @@ export function ClassificationManager({ orgId }: { orgId: string }) {
                           size="icon-xs"
                           onClick={() => setDeleteTarget(cls)}
                         >
-                          <Trash2 className="size-3 text-destructive" />
+                          <Trash2 className="size-3 text-danger" />
                         </Button>
                       </div>
                     </td>

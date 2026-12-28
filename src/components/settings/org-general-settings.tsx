@@ -168,13 +168,13 @@ export function OrgGeneralSettings({ orgId, canUpdate, initial }: OrgGeneralSett
             />
           </div>
           {canUpdate && slugChanged && (
-            <p className="text-[11px] text-[var(--status-warning-text,#b45309)]">
+            <p className="text-[11px] text-[var(--status-blocked-text)]">
               Changing this changes your workspace URL — existing links and
               bookmarks will stop working.
             </p>
           )}
           {canUpdate && !slugValid && (
-            <p className="text-[11px] text-[var(--status-critical)]">
+            <p className="text-[11px] text-danger">
               Use 2–50 lowercase letters, numbers, or hyphens.
             </p>
           )}
@@ -204,7 +204,7 @@ export function OrgGeneralSettings({ orgId, canUpdate, initial }: OrgGeneralSett
             />
             {uploading && <span className="text-xs text-[var(--text-muted)]">Uploading…</span>}
           </div>
-          {uploadError && <p className="text-[11px] text-[var(--status-critical)]">{uploadError}</p>}
+          {uploadError && <p className="text-[11px] text-danger">{uploadError}</p>}
           <p className="text-[11px] text-[var(--text-muted)]">
             PNG, JPEG or WebP, up to 2MB — or paste a URL below.
           </p>
@@ -218,7 +218,7 @@ export function OrgGeneralSettings({ orgId, canUpdate, initial }: OrgGeneralSett
             aria-invalid={!logoValid}
           />
           {canUpdate && !logoValid && (
-            <p className="text-[11px] text-[var(--status-critical)]">
+            <p className="text-[11px] text-danger">
               Enter a full URL (https://… or a data: URI), or leave blank.
             </p>
           )}
@@ -248,7 +248,7 @@ export function OrgGeneralSettings({ orgId, canUpdate, initial }: OrgGeneralSett
             >
               {orgId}
               {copied ? (
-                <Check className="h-3 w-3 text-[var(--status-success-text,green)]" />
+                <Check className="h-3 w-3 text-[var(--status-done-text)]" />
               ) : (
                 <Copy className="h-3 w-3" />
               )}

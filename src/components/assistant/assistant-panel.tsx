@@ -1307,7 +1307,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                       className="rounded p-0.5 hover:bg-destructive/20"
                       aria-label="Delete conversation"
                     >
-                      <Trash2 className="size-3 text-destructive" />
+                      <Trash2 className="size-3 text-danger" />
                     </button>
                   </div>
                 </div>
@@ -1523,7 +1523,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                   </span>
                 )}
                 {attachmentError && (
-                  <span className="text-xs text-destructive">
+                  <span className="text-xs text-danger">
                     {attachmentError}
                   </span>
                 )}
@@ -1584,7 +1584,7 @@ export function AssistantPanel({ orgId }: AssistantPanelProps) {
                   title={dictation.listening ? "Stop voice input" : "Voice input"}
                   className={
                     dictation.listening
-                      ? "text-destructive bg-destructive/10 border border-destructive/40 animate-pulse"
+                      ? "text-danger bg-destructive/10 border border-destructive/40 animate-pulse"
                       : "text-muted-foreground"
                   }
                 >

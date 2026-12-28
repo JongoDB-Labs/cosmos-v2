@@ -31,9 +31,10 @@ export function BoardScopeNotice({ scope }: { scope: BoardScope }) {
         // the tokens that exist, and they are already what `BoardQueryBar`
         // uses for its own "this board shows nothing" line, so the two states
         // of the same idea look like each other. design-tokens.arch.test.ts
-        // caught the invented one.
+        // caught the invented one. The fill at 12% under its `-text` ink is the
+        // Badge pair, so badge-contrast.test.ts covers it (USMCPO-110).
         (empty
-          ? "bg-[var(--status-blocked)] text-[var(--status-blocked-text)]"
+          ? "bg-[var(--status-blocked)]/12 text-[var(--status-blocked-text)]"
           : "bg-muted text-muted-foreground")
       }
     >

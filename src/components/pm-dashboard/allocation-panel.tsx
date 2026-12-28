@@ -142,7 +142,7 @@ export function AllocationPanel({
               <p className="text-xs text-muted-foreground">Set the project % to check the team split</p>
             ) : (
               splitOver && (
-                <p role="status" className="flex items-center gap-1 text-xs text-[var(--warning,#d97706)]">
+                <p role="status" className="flex items-center gap-1 text-xs text-[var(--status-blocked-text)]">
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
                   Team split {teamSum}% is more than the project&apos;s {thisProjectPercent}%
                 </p>

@@ -448,7 +448,7 @@ function AttentionCard({
   items: { key: string; label: string; sub?: string }[];
 }) {
   const toneCls =
-    tone === "red" ? "text-red-600" : tone === "green" ? "text-green-600" : "text-yellow-600";
+    tone === "red" ? "text-danger" : tone === "green" ? "text-green-600" : "text-yellow-600";
   return (
     <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)]/40 p-3">
       <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-[var(--text)]">

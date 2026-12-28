@@ -1,0 +1,575 @@
+// @vitest-environment node
+//
+// Red text, and status colours used as text, must use the inks that are
+// tested to be readable (USMCPO-110).
+//
+// Before this, red text came in a dozen spellings: `text-destructive` and
+// `text-[var(--status-critical)]` (both the #EF4444 FILL colour, 3.76:1 on a
+// white page and worse in dark), Tailwind `text-red-500/600/700` with or
+// without a `dark:` partner, `text-rose-600`, and tokens no stylesheet
+// defines (`--critical`, `--warning`, `--success`, `--status-warn` ...), whose
+// hex fallback was the only thing that ever showed. Status FILL tokens
+// (`--status-done`, `--status-blocked`, `--type-enabler`) were used as text
+// too, at 1.8–2.5:1.
+//
+// The fix: red text is `text-danger` (`--danger`, danger-contrast.test.ts);
+// status text is the `-text` token (`--status-done-text` ...,
+// badge-contrast.test.ts). This file keeps it that way:
+//   1. bans: the old spellings, in every prefix and Tailwind v4 form;
+//   2. a binding table: the sites a ban cannot see (maps, props, inline
+//      styles) must hold the expected token;
+//   3. replacement floors: the plain class swaps must not quietly go away.
+//
+// The pins below are the counts these same rules gave when the change was
+// planned, so a pin that moves is a real change, not a different way of counting.
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
+import { ROOT, code, isKnownToken, rel, sources } from "./source-scan.testkit";
+import FLOORS from "./red-text.floors.json";
+
+const FILES = sources.map((f) => {
+  const raw = readFileSync(f, "utf8");
+  return { file: rel(f), raw, text: v4(code(raw)) };
+});
+
+/**
+ * Tailwind v4 also accepts `text-(--x)`, `text-(color:--x)` and
+ * `text-[color:var(--x)]`. Rewrite them to `text-[var(--x)]` so every rule
+ * below sees one spelling. (None are used today.)
+ */
+function v4(text: string): string {
+  return text
+    .replace(/(?<![\w-])(text|bg)-\((?:color:)?(--[a-z0-9-]+)(,[^)]*)?\)/g, "$1-[var($2$3)]")
+    .replace(/(?<![\w-])(text|bg)-\[color:var\(/g, "$1-[var(");
+}
+
+/** A variant prefix (`hover:`, `dark:`, `data-[x=y]:`, `*:[svg]:` ...) before a utility. */
+const PFX = String.raw`(?<![\w-])(?:[\w\[\]&:=*>-]+:)?`;
+/** Status FILL tokens: backgrounds, bars and borders, too faint as text. */
+const FILL = "(?:progress|review|review-bar|done|blocked|critical|strategic|discovery)";
+/** Colour names no stylesheet defines; only their fallbacks ever showed. */
+const UNDEFINED = "(?:success|warning|status-warn|status-success-text|status-warning-text|status-ok|status-warning|critical)";
+
+type Rule = {
+  name: string;
+  find: (text: string) => string[];
+  /** Exact per-file counts this rule allows (the rest of src must be 0). */
+  pins?: Record<string, number>;
+};
+
+const re = (src: string) => (text: string) => [...text.matchAll(new RegExp(src, "g"))].map((m) => m[0]);
+
+/** The Q3 priority/type chips (Noa: leave). Removed before the red/rose rule runs; pinned below. */
+const Q3_CHIP = "bg-red-500/20 text-red-400";
+const Q3_PINS = {
+  "src/components/boards/calendar/calendar-view.tsx": 1,
+  "src/components/boards/kanban/kanban-column.tsx": 1,
+  "src/components/boards/shared/filter-bar.tsx": 2,
+  "src/components/boards/table/table-view.tsx": 1,
+};
+
+/** Every string literal's text, and every JSX `className`'s, in files that name `bg-destructive`. */
+function whiteOnRed(text: string): string[] {
+  if (!/bg-destructive/.test(text)) return [];
+  const sf = ts.createSourceFile("x.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out: string[] = [];
+  const RED = new RegExp(`${PFX}bg-destructive(?![\\w-])`);
+  const WHITE = new RegExp(`${PFX}(?:text-white|text-destructive-foreground|text-\\[#fff[^\\]]*\\])(?![\\w-])`, "i");
+  const check = (s: string) => {
+    if (RED.test(s) && WHITE.test(s)) out.push(s.trim().slice(0, 120));
+  };
+  const visit = (n: ts.Node) => {
+    // A className is checked whole (its classes may be split over `cn()`
+    // arguments), so its own literals are not checked again.
+    if (ts.isJsxAttribute(n) && n.name.getText(sf) === "className" && n.initializer) return check(n.initializer.getText(sf));
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) check(n.text);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+/** The value after `color:` up to the end of that property: a string, a ternary, a template. */
+function valueAfter(text: string, i: number): string {
+  let depth = 0;
+  let j = i;
+  for (; j < text.length; j++) {
+    const c = text[j];
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (c === "," || c === ";" || c === "\n")) break;
+  }
+  return text.slice(i, j);
+}
+
+/** A token no stylesheet declares, inside a text-colour class or a `color:` value: even with a fallback, only the fallback ever shows. */
+function undeclared(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/text-\[var\((--[a-z0-9-]+)/g)) if (!isKnownToken(m[1], text)) out.push(m[0]);
+  for (const m of text.matchAll(/(?<![\w-])color:\s*/g)) {
+    for (const v of valueAfter(text, m.index + m[0].length).matchAll(/var\((--[a-z0-9-]+)/g)) {
+      if (!isKnownToken(v[1], text)) out.push(`color: var(${v[1]}`);
+    }
+  }
+  return out;
+}
+
+const RULES: Rule[] = [
+  { name: "text-destructive (the #EF4444 fill) as text: use text-danger", find: re(`${PFX}text-destructive(?![\\w-])`) },
+  {
+    name: "Tailwind red/rose text: use text-danger",
+    find: (t) => re(`${PFX}text-(?:red|rose)-\\d+(?![\\w-])`)(t.split(Q3_CHIP).join("")),
+  },
+  {
+    name: "a status fill token as a text class: use its -text token",
+    find: re(`text-\\[var\\((?:--status-${FILL}|--type-enabler)[),]`),
+    // USMCPO-114's sites (fill token with a fallback). 114 lowers these.
+    pins: {
+      "src/app/(dashboard)/[orgSlug]/projects/[projectKey]/settings/project-settings-client.tsx": 1,
+      "src/components/accounting/journal-entry-dialog.tsx": 1,
+      "src/components/pm-dashboard/blocker-tracker.tsx": 1,
+      "src/components/pm-dashboard/deliverable-tracker.tsx": 1,
+      "src/components/pm-dashboard/pm-dashboard.tsx": 3,
+      "src/components/pm-dashboard/risk-tracker.tsx": 1,
+      "src/components/pm-dashboard/schedule-tracker.tsx": 1,
+      "src/components/work-items/card-detail-sheet.tsx": 1,
+    },
+  },
+  {
+    name: "a status fill token as an inline text colour: use its -text token",
+    find: re(`(?<![\\w-])color:\\s*["'\`]?var\\(--status-${FILL}\\)`),
+    // What's New: an icon colour, not text (3:1 is enough for an icon).
+    pins: { "src/components/whats-new/whats-new-modal.tsx": 2 },
+  },
+  {
+    name: "a status fill token with a fallback, as a string value",
+    find: re(`["'\`]var\\(--status-${FILL},`),
+    // USMCPO-114's map entries (pills, StatCard accents). 114 lowers these.
+    pins: {
+      "src/components/pm-dashboard/pm-dashboard.tsx": 26,
+      "src/components/pm-dashboard/risk-tracker.tsx": 1,
+      "src/components/pm-dashboard/change-tracker.tsx": 1,
+    },
+  },
+  { name: "a colour name no stylesheet defines", find: re(`var\\(--${UNDEFINED}(?![\\w-])`) },
+  { name: "an undeclared token as text colour (even with a fallback)", find: undeclared },
+  { name: "white text on bg-destructive (#EF4444, 3.76:1): use bg-[var(--danger-fill)]", find: whiteOnRed },
+  { name: "red text with an opacity modifier (fades below 4.5:1)", find: re(`${PFX}text-danger\\/`) },
+  { name: "solid bg-danger (pale pink in dark mode; white on it is 1.45:1)", find: re(`${PFX}bg-danger(?![\\w/-])`) },
+  { name: "a hex text class: use a token", find: re(`${PFX}text-\\[#[0-9a-fA-F]{3,8}\\]`) },
+];
+
+describe("red text and status text (USMCPO-110)", () => {
+  for (const rule of RULES) {
+    it(rule.name, () => {
+      const bad: string[] = [];
+      for (const { file, text } of FILES) {
+        const hits = rule.find(text);
+        const pin = rule.pins?.[file];
+        if (pin === undefined) bad.push(...hits.map((h) => `${file}: ${h}`));
+        else if (hits.length !== pin) {
+          bad.push(
+            `${file}: ${hits.length} uses, pinned at ${pin}` +
+              (hits.length < pin ? " (fewer: good, update the pin)" : ""),
+          );
+        }
+      }
+      for (const f of Object.keys(rule.pins ?? {})) {
+        if (!FILES.some((x) => x.file === f)) bad.push(`${f}: pinned but missing (update the pin)`);
+      }
+      expect(bad).toEqual([]);
+    });
+  }
+
+  it("the Q3 priority/type chips (bg-red-500/20 text-red-400) stay where they are, and nowhere new", () => {
+    const got: Record<string, number> = {};
+    for (const { file, text } of FILES) {
+      const n = text.split(Q3_CHIP).length - 1;
+      if (n) got[file] = n;
+    }
+    expect(got).toEqual(Q3_PINS);
+  });
+
+  describe("each rule catches what it is for (fixtures)", () => {
+    const lint = (s: string) => RULES.flatMap((r) => r.find(v4(s)));
+    const BANNED = [
+      `className="text-destructive"`,
+      `className="hover:text-destructive"`,
+      `className="text-red-600 dark:text-red-400"`,
+      `className="dark:text-red-400"`,
+      `className="text-rose-600"`,
+      `className="text-[var(--status-done)]"`,
+      `className="text-[var(--status-critical,#ef4444)]"`,
+      `className="text-[var(--type-enabler)]"`,
+      `color: "var(--status-done)"`,
+      `style={{ color: \`var(--status-blocked)\` }}`,
+      `{ color: "var(--status-done, #16a34a)" }`,
+      `color: "var(--status-foo)"`,
+      `className="text-[var(--status-foo,#000)]"`,
+      `className="text-[var(--success,green)]"`,
+      `const c = "var(--warning, #d97706)";`,
+      `className="text-[var(--critical,#b91c1c)]"`,
+      `className="text-(--status-done)"`,
+      `className="text-(color:--status-done)"`,
+      `className="text-[color:var(--critical)]"`,
+      `className="hover:text-danger/50"`,
+      `className="text-danger/80"`,
+      `className="bg-danger"`,
+      `className="hover:bg-danger text-white"`,
+      `className="text-[#f59e0b]"`,
+      `<button className="rounded bg-destructive text-white" />`,
+      `<span className="bg-destructive text-destructive-foreground" />`,
+      `<span className={cn("x", "bg-destructive text-[#FFF]")} />`,
+    ];
+    const CONTROLS = [
+      `className="text-danger"`,
+      `className="hover:text-danger"`,
+      `className="text-destructive-foreground"`,
+      `className="bg-destructive/10 text-danger"`,
+      `className="bg-[var(--danger-fill)] text-white hover:bg-[var(--danger-fill)]/90"`,
+      `backgroundColor: "var(--status-done)"`,
+      `color: "var(--status-done-text)"`,
+      `className="text-[var(--status-done-text)]"`,
+      `className="bg-[var(--status-blocked)]/12"`,
+      `className="bg-danger/10"`,
+      `color: x ? "var(--status-blocked-text)" : "var(--text-muted)"`,
+      `className="bg-red-500/20 text-red-400"`,
+    ];
+    for (const s of BANNED) it(`flags ${s}`, () => expect(lint(s).length).toBeGreaterThan(0));
+    for (const s of CONTROLS) it(`passes ${s}`, () => expect(lint(s)).toEqual([]));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Binding table
+// ---------------------------------------------------------------------------
+//
+// The bans cannot see a wrong token in a map, a prop or an inline style, or a
+// fix that went to the wrong token (`--status-done-text` where amber was
+// meant). Each row names one site: a file, an anchor that finds it (a map key,
+// a prop, a nearby literal; not a line number), the unit the anchor sits in,
+// and the value each property must hold there:
+//   - a token, `var(--x)`, matched with its closing `)`, so `--status-blocked`
+//     never matches `--status-blocked-text`;
+//   - or a utility class, matched whole with its prefix and modifier.
+// The value has to be in THAT property of THAT unit (the same JSX element,
+// object literal or `return`), so a row cannot pass on a neighbour's fix.
+
+type Unit = "jsx" | "object" | "return";
+type Row = {
+  file: string;
+  /** Matches exactly once in the file. */
+  anchor: string | RegExp;
+  /** When the anchor starts outside the unit, the part of it inside the unit. */
+  focus?: string;
+  unit: Unit;
+  /** Property → expected values. `style.<key>` reads an inline style; `return` the returned value. */
+  want: Record<string, string[]>;
+};
+
+const SIGN_IN = "src/app/(dashboard)/admin/sign-in-providers/sign-in-providers-manager.tsx";
+const DELIVERY = "src/components/boards/dashboard/delivery-panels.tsx";
+const STAFFING = "src/components/pm-dashboard/staffing-tracker.tsx";
+const PM = "src/components/pm-dashboard/pm-dashboard.tsx";
+const RAID = "src/components/boards/raid/raid-view.tsx";
+const TIMELINE = "src/components/boards/timeline/timeline-view.tsx";
+const CLIN_EVM = "src/components/pm-dashboard/clin-evm-panel.tsx";
+
+const DONE_T = "var(--status-done-text)";
+const BLOCKED_T = "var(--status-blocked-text)";
+const NEUTRAL_T = "var(--status-neutral-text)";
+const DONE_C = "text-[var(--status-done-text)]";
+const BLOCKED_C = "text-[var(--status-blocked-text)]";
+const NEUTRAL_C = "text-[var(--status-neutral-text)]";
+const MUTED_12 = "bg-[color-mix(in_oklab,var(--text-muted)_12%,transparent)]";
+
+const ROWS: Row[] = [
+  // --- the 8 undefined colour names (finding 6), less the 4 state maps the component tests cover
+  { file: SIGN_IN, anchor: "${ms.enabled ?", unit: "jsx", want: { className: [DONE_C] } },
+  { file: SIGN_IN, anchor: "No trusted domains are set.", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: SIGN_IN, anchor: "(ms?.warnings ?? []).map(", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: SIGN_IN, anchor: /\{copied \? \(\s*<CheckCircle2/, focus: "<CheckCircle2", unit: "jsx", want: { className: [DONE_C] } },
+  { file: SIGN_IN, anchor: "${status.google.enabled ?", unit: "jsx", want: { className: [DONE_C] } },
+  { file: SIGN_IN, anchor: /\{gCopied \? \(\s*<CheckCircle2/, focus: "<CheckCircle2", unit: "jsx", want: { className: [DONE_C] } },
+  {
+    file: "src/app/(dashboard)/[orgSlug]/team/invite-member-button.tsx",
+    anchor: /\{!result\.emailSent && !result\.existingAccount && \(\s*<div/,
+    focus: "<div",
+    unit: "jsx",
+    want: { className: ["border-[var(--status-blocked)]/40"] },
+  },
+  {
+    file: "src/app/(dashboard)/[orgSlug]/team/invite-member-button.tsx",
+    anchor: /\{!result\.emailSent && !result\.existingAccount && \(\s*<div/,
+    focus: "<div",
+    unit: "jsx",
+    want: { className: ["bg-[var(--status-blocked)]/5"] },
+  },
+  { file: "src/components/settings/org-tenant-class.tsx", anchor: "Platform administrator only", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: "src/components/settings/org-general-settings.tsx", anchor: "Changing this changes your workspace URL", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: "src/components/settings/org-general-settings.tsx", anchor: /\{copied \? \(\s*<Check /, focus: "<Check", unit: "jsx", want: { className: [DONE_C] } },
+  { file: "src/components/settings/plugins-panel.tsx", anchor: "Requires the {plugin.sectors", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: "src/components/settings/plugins-panel.tsx", anchor: "{field.required && <span", focus: "<span", unit: "jsx", want: { className: ["text-danger"] } },
+  { file: "src/components/security/account-security-panel.tsx", anchor: "${status.mfaEnabled ?", unit: "jsx", want: { className: [DONE_C] } },
+  { file: "src/components/boards/roadmap/roadmap-view.tsx", anchor: "style={{ width: `${pct}%` }}", unit: "jsx", want: { className: ["bg-[var(--status-done)]"] } },
+  { file: "src/components/boards/roadmap/roadmap-view.tsx", anchor: "{done && <Check", unit: "jsx", want: { className: ["bg-[var(--status-done)]", "text-white"] } },
+  { file: DELIVERY, anchor: "excluded for finishing before they started.", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: DELIVERY, anchor: /\{truncated \? \(\s*<span/, focus: "<span", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: DELIVERY, anchor: "+{r.added}", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: DELIVERY, anchor: "slipped {r.carriedOut}", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: DELIVERY, anchor: 'data-testid="repeat-offenders"', unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: DELIVERY, anchor: "{blockedFor(b.daysBlocked)}", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: STAFFING, anchor: "if (ok)", unit: "return", want: { return: [DONE_T] } },
+  { file: STAFFING, anchor: "if (warn)", unit: "return", want: { return: [BLOCKED_T] } },
+  { file: STAFFING, anchor: /^\s+Compliant$/m, unit: "jsx", want: { "style.color": [DONE_T] } },
+  { file: STAFFING, anchor: /^\s+Compliant$/m, unit: "jsx", want: { "style.background": [DONE_T] } },
+  { file: STAFFING, anchor: /^\s+Compliant$/m, unit: "jsx", want: { "style.border": [DONE_T] } },
+  { file: STAFFING, anchor: "{cacPending}", unit: "jsx", want: { "style.color": [BLOCKED_T] } },
+  { file: STAFFING, anchor: "{trainingBad}", unit: "jsx", want: { "style.color": [BLOCKED_T] } },
+  { file: STAFFING, anchor: "{accessPending}", unit: "jsx", want: { "style.color": [BLOCKED_T] } },
+  { file: STAFFING, anchor: "{ndaBad}", unit: "jsx", want: { "style.color": [BLOCKED_T] } },
+  { file: "src/components/pm-dashboard/deliverable-tracker.tsx", anchor: ": isEarly", unit: "jsx", want: { className: [DONE_C] } },
+  { file: "src/components/pm-dashboard/vendor-tracker.tsx", anchor: ">On file<", focus: "On file", unit: "jsx", want: { "style.color": [DONE_T] } },
+  { file: PM, anchor: 'label="Schedule"', unit: "jsx", want: { accent: [BLOCKED_T] } },
+  { file: PM, anchor: 'label="Open risks"', unit: "jsx", want: { accent: [BLOCKED_T] } },
+  { file: PM, anchor: 'label="Personnel compliant"', unit: "jsx", want: { accent: [BLOCKED_T] } },
+  { file: PM, anchor: "{c.scheduleDaysImpact > 0 ? `+", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: PM, anchor: 'Deliverable: "#7c3aed",', unit: "object", want: { Risk: [BLOCKED_T] } },
+  { file: PM, anchor: 'label: "At risk"', unit: "object", want: { color: [BLOCKED_T], bar: ["var(--status-blocked)"] } },
+  { file: PM, anchor: 'label: "Medium"', unit: "object", want: { color: [BLOCKED_T] } },
+  { file: PM, anchor: 'label: "In govt review"', unit: "object", want: { color: [BLOCKED_T] } },
+  { file: PM, anchor: 'label: "Revision required"', unit: "object", want: { color: [BLOCKED_T] } },
+  { file: PM, anchor: 'label: "Gov"', unit: "object", want: { color: [BLOCKED_T] } },
+  { file: PM, anchor: 'label: "Under review"', unit: "object", want: { color: [BLOCKED_T] } },
+  { file: "src/components/pm-dashboard/allocation-panel.tsx", anchor: "Team split {teamSum}%", unit: "jsx", want: { className: [BLOCKED_C] } },
+  { file: "src/components/pm-dashboard/change-tracker.tsx", anchor: /const STATUS_COLOR: Record<\w+, string> = \{/, focus: "{", unit: "object", want: { UNDER_REVIEW: [BLOCKED_T] } },
+  { file: "src/components/pm-dashboard/risk-tracker.tsx", anchor: 'label: "Medium"', unit: "object", want: { color: [BLOCKED_T] } },
+  { file: "src/components/import/work-item-import-wizard.tsx", anchor: '<CheckCircle2 className="mx-auto mb-3', unit: "jsx", want: { className: [DONE_C] } },
+  { file: "src/components/import/import-wizard.tsx", anchor: '<CheckCircle2 className="mx-auto mb-3', unit: "jsx", want: { className: [DONE_C] } },
+  // --- props and maps (D, E)
+  { file: RAID, anchor: 'columnLabel: "Risks"', unit: "object", want: { ink: ["var(--danger)"] } },
+  { file: TIMELINE, anchor: 'label="Critical path"', unit: "jsx", want: { accent: ["var(--danger)"] } },
+  { file: TIMELINE, anchor: 'label="Blocked"', unit: "jsx", want: { accent: ["var(--danger)"] } },
+  { file: TIMELINE, anchor: "label={HIDE_DONE_LABEL}", unit: "jsx", want: { accent: [DONE_T] } },
+  { file: TIMELINE, anchor: /^\s+Enabler$/m, unit: "jsx", want: { className: ["text-[var(--status-review-text)]", "bg-[var(--type-enabler)]/15"] } },
+  { file: "src/components/boards/dependencies/dependency-map.tsx", anchor: /⟳\s*<\/text>/, unit: "jsx", want: { fill: ["var(--danger)"] } },
+  { file: CLIN_EVM, anchor: 'label: "Forecast (EAC)"', unit: "object", want: { ink: ["var(--danger)"] } },
+  { file: CLIN_EVM, anchor: 'value: "Ceiling"', unit: "object", want: { fill: ["var(--danger)"] } },
+  {
+    file: "src/components/boards/shared/board-scope-notice.tsx",
+    anchor: '{scope.kind === "filter"',
+    unit: "jsx",
+    want: { className: ["bg-[var(--status-blocked)]/12", BLOCKED_C] },
+  },
+  // --- hand-built neutral chips (G)
+  { file: RAID, anchor: "{priorityLabel[item.priority]}", unit: "jsx", want: { className: [NEUTRAL_C, MUTED_12] } },
+  { file: RAID, anchor: "{prettifyStatus(item.columnKey)}", unit: "jsx", want: { className: [NEUTRAL_C, MUTED_12] } },
+  { file: RAID, anchor: 'label="Unclassified"', unit: "jsx", want: { ink: [NEUTRAL_T] } },
+  { file: STAFFING, anchor: /^\s+Pending$/m, unit: "jsx", want: { "style.color": [NEUTRAL_T] } },
+  // --- red text on a solid red-100 chip (D): both grounds stay, the ink is --danger
+  {
+    file: "src/components/meetings/meeting-detail.tsx",
+    anchor: 'label: "Cancelled"',
+    unit: "object",
+    want: { color: ["bg-red-100", "text-danger", "dark:bg-red-900"] },
+  },
+  {
+    file: "src/components/meetings/meetings-list.tsx",
+    anchor: 'label: "Cancelled"',
+    unit: "object",
+    want: { color: ["bg-red-100", "text-danger", "dark:bg-red-900"] },
+  },
+  {
+    file: "src/components/time-tracking/time-tracker.tsx",
+    anchor: /const STATUS_COLORS: Record<[^>]+> = \{/,
+    focus: "{",
+    unit: "object",
+    want: { REJECTED: ["bg-red-100", "text-danger", "dark:bg-red-900"] },
+  },
+  // --- the hover card's "Started Nd late" (E)
+  { file: TIMELINE, anchor: "Started {sd}d late", unit: "jsx", want: { className: [BLOCKED_C] } },
+];
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `utility` as a whole class (with its own prefix and modifier, nothing more) in `text`. */
+function hasUtility(text: string, utility: string): boolean {
+  return new RegExp(`(?<![^\\s"'\`{(])${esc(utility)}(?![^\\s"'\`})])`).test(text);
+}
+
+function holds(text: string, want: string): boolean {
+  return want.startsWith("var(") ? text.includes(want) : hasUtility(text, want);
+}
+
+/** Nodes from the root down to the deepest one containing `pos`. */
+function path(sf: ts.SourceFile, pos: number): ts.Node[] {
+  const out: ts.Node[] = [];
+  const visit = (n: ts.Node) => {
+    if (pos < n.getStart(sf) || pos >= n.getEnd()) return;
+    out.push(n);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+function propName(n: ts.PropertyName, sf: ts.SourceFile): string {
+  return ts.isStringLiteral(n) || ts.isIdentifier(n) ? n.text : n.getText(sf);
+}
+
+function objectProp(obj: ts.ObjectLiteralExpression, key: string, sf: ts.SourceFile): string | undefined {
+  for (const p of obj.properties) {
+    if (ts.isPropertyAssignment(p) && propName(p.name, sf) === key) return p.initializer.getText(sf);
+  }
+  return undefined;
+}
+
+/** The text of `prop` in the unit around `pos`, or why there is none. */
+function read(sf: ts.SourceFile, pos: number, unit: Unit, prop: string): { value?: string; error?: string } {
+  const nodes = path(sf, pos).reverse();
+  if (unit === "object") {
+    const obj = nodes.find(ts.isObjectLiteralExpression);
+    if (!obj) return { error: "no object literal around the anchor" };
+    const value = objectProp(obj, prop, sf);
+    return value === undefined ? { error: `no "${prop}" in that object` } : { value };
+  }
+  if (unit === "return") {
+    const st = nodes.find((n) => ts.isIfStatement(n) || ts.isReturnStatement(n));
+    const ret = st && ts.isIfStatement(st) ? st.thenStatement : st;
+    if (!ret || !ts.isReturnStatement(ret) || !ret.expression) return { error: "no return statement at the anchor" };
+    return { value: ret.expression.getText(sf) };
+  }
+  const el = nodes.find((n) => ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n));
+  if (!el) return { error: "no JSX element around the anchor" };
+  const attrs = (ts.isJsxElement(el) ? el.openingElement : (el as ts.JsxSelfClosingElement)).attributes.properties;
+  const [name, key] = prop.split(".");
+  const attr = attrs.find((a): a is ts.JsxAttribute => ts.isJsxAttribute(a) && a.name.getText(sf) === name);
+  if (!attr?.initializer) return { error: `no ${name}= on that element` };
+  if (!key) return { value: attr.initializer.getText(sf) };
+  const expr = ts.isJsxExpression(attr.initializer) ? attr.initializer.expression : undefined;
+  if (!expr || !ts.isObjectLiteralExpression(expr)) return { error: `${name}= is not an object literal` };
+  const value = objectProp(expr, key, sf);
+  return value === undefined ? { error: `no ${prop}` } : { value };
+}
+
+function anchorAt(raw: string, row: Row): { pos?: number; error?: string } {
+  const src = typeof row.anchor === "string" ? esc(row.anchor) : row.anchor.source;
+  const flags = typeof row.anchor === "string" ? "g" : `${row.anchor.flags.replace("g", "")}g`;
+  const hits = [...raw.matchAll(new RegExp(src, flags))];
+  if (hits.length !== 1) return { error: `anchor ${String(row.anchor)} matches ${hits.length} times (needs exactly 1)` };
+  const m = hits[0];
+  const at = row.focus ? m[0].indexOf(row.focus) : m[0].search(/\S/);
+  if (at < 0) return { error: `focus "${row.focus}" not in the anchor` };
+  return { pos: m.index + at };
+}
+
+describe("binding table (USMCPO-110)", () => {
+  it("has one row per site: 66", () => {
+    expect(ROWS.length).toBe(66);
+  });
+
+  const parsed = new Map<string, { raw: string; sf: ts.SourceFile }>();
+  const source = (file: string) => {
+    let p = parsed.get(file);
+    if (!p) {
+      const raw = readFileSync(join(ROOT, file), "utf8");
+      p = { raw, sf: ts.createSourceFile(file, raw, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX) };
+      parsed.set(file, p);
+    }
+    return p;
+  };
+
+  it("every site holds the expected colour", () => {
+    const bad: string[] = [];
+    for (const row of ROWS) {
+      const where = `${row.file} @ ${String(row.anchor)}`;
+      const { raw, sf } = source(row.file);
+      const a = anchorAt(raw, row);
+      if (a.error !== undefined || a.pos === undefined) {
+        bad.push(`${where}: ${a.error}`);
+        continue;
+      }
+      for (const [prop, wants] of Object.entries(row.want)) {
+        const r = read(sf, a.pos, row.unit, prop);
+        if (r.value === undefined) {
+          bad.push(`${where}: ${r.error}`);
+          continue;
+        }
+        for (const w of wants) if (!holds(r.value, w)) bad.push(`${where}: ${prop} is ${r.value.slice(0, 140)}, expected ${w}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("the matchers: a token needs its closing ), a utility is matched whole", () => {
+    expect(holds('"var(--status-blocked-text)"', "var(--status-blocked)")).toBe(false);
+    expect(holds('"text-[var(--status-blocked-text)]"', BLOCKED_C)).toBe(true);
+    expect(holds('"hover:text-danger"', "text-danger")).toBe(false);
+    expect(holds('"text-danger/50"', "text-danger")).toBe(false);
+    expect(holds('"bg-[var(--status-blocked)]"', "bg-[var(--status-blocked)]/12")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Replacement floors
+// ---------------------------------------------------------------------------
+//
+// red-text.floors.json: per file, per variant prefix, the number of old
+// sites USMCPO-110 moved to each new spelling (counted on main before the
+// change, with the old spellings mapped to the new ones; a dropped `dark:`
+// partner is not a site). The bans stop the old spellings coming back; this stops a
+// fixed site being swapped to something else (a plain `text-muted-foreground`
+// where the slip label was red). New uses only raise a count.
+
+const NEW_SPELLINGS = [
+  "text-danger",
+  "text-[var(--status-done-text)]",
+  "text-[var(--status-blocked-text)]",
+  "text-[var(--status-neutral-text)]",
+  "text-[var(--status-review-text)]",
+];
+
+function spellingCounts(text: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const u of NEW_SPELLINGS) {
+    // Whole utility, no `/` modifier; the prefix is everything up to the utility in that class token.
+    const m = text.matchAll(new RegExp(`(?<![^\\s"'\`{(])((?:[^\\s"'\`{}()]*?:)?)${esc(u)}(?![\\w/-])`, "g"));
+    for (const [, p] of m) out[`${p}|${u}`] = (out[`${p}|${u}`] ?? 0) + 1;
+  }
+  return out;
+}
+
+describe("replacement floors (USMCPO-110)", () => {
+  const floors = FLOORS as Record<string, Record<string, number>>;
+
+  it("cover the 189 sites in 95 files", () => {
+    expect(Object.keys(floors).length).toBe(95);
+    expect(Object.values(floors).flatMap((f) => Object.values(f)).reduce((a, b) => a + b, 0)).toBe(189);
+  });
+
+  it("no file has fewer red/status text classes than USMCPO-110 put there", () => {
+    const bad: string[] = [];
+    for (const [file, want] of Object.entries(floors)) {
+      const f = FILES.find((x) => x.file === file);
+      if (!f) {
+        bad.push(`${file}: missing; if it moved, move its floor too`);
+        continue;
+      }
+      const got = spellingCounts(f.text);
+      for (const [k, n] of Object.entries(want)) {
+        if ((got[k] ?? 0) < n) {
+          const [p, u] = k.split("|");
+          bad.push(
+            `${file}: ${got[k] ?? 0} × ${p}${u}, floor ${n}. A red/status text class was removed here; ` +
+              "if on purpose, lower this file's floor in the table.",
+          );
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+});

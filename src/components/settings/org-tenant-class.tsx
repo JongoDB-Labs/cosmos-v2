@@ -133,7 +133,7 @@ export function OrgTenantClass({ orgId, current, isOwner }: OrgTenantClassProps)
                       {CLASS_BLURB[cls]}
                     </span>
                     {!allowed && (
-                      <span className="mt-1 block text-[11px] font-medium text-[var(--status-warning-text,#b45309)]">
+                      <span className="mt-1 block text-[11px] font-medium text-[var(--status-blocked-text)]">
                         Platform administrator only — reducing masking requires a platform
                         administrator. Contact them to request this change.
                       </span>
@@ -146,7 +146,7 @@ export function OrgTenantClass({ orgId, current, isOwner }: OrgTenantClassProps)
 
           {staged && (
             <div className="flex gap-2 rounded-md border border-[var(--status-critical)]/40 bg-[var(--status-critical)]/5 p-3">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-critical)]" />
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
               <p className="text-xs text-[var(--text)]">
                 Increasing protection to <span className="font-semibold">{selected}</span> masks
                 more of this organization&apos;s content from the AI assistant

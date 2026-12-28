@@ -100,7 +100,7 @@ export function TimeOffBalances({ orgId }: { orgId: string }) {
           <Figure
             label="Remaining"
             value={me.allowance === null ? "No allowance set" : h(me.remaining)}
-            tone={me.remaining !== null && me.remaining < 0 ? "text-red-600 dark:text-red-400" : undefined}
+            tone={me.remaining !== null && me.remaining < 0 ? "text-danger" : undefined}
           />
         </dl>
       )}
@@ -153,7 +153,7 @@ export function TimeOffBalances({ orgId }: { orgId: string }) {
                   <td
                     className={cn(
                       "px-3 py-2 text-right tabular-nums",
-                      r.remaining !== null && r.remaining < 0 && "text-red-600 dark:text-red-400",
+                      r.remaining !== null && r.remaining < 0 && "text-danger",
                     )}
                   >
                     {h(r.remaining)}

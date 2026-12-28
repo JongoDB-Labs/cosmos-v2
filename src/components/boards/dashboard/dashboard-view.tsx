@@ -805,7 +805,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
           <MetricCard
             label={SLIPPAGE_LABEL}
             value={slipped.length}
-            color="text-red-500"
+            color="text-danger"
             trend={slipped.length > 0 ? "down" : "flat"}
             trendValue={slipped.length > 0 ? "Action needed" : "On track"}
             onClick={() => setDrill({ kind: "overview", list: "overdue" })}

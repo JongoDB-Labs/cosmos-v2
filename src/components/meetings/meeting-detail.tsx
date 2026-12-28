@@ -104,7 +104,7 @@ const STATUS_CONFIG: Record<SyncMeeting["status"], { label: string; color: strin
   },
   CANCELLED: {
     label: "Cancelled",
-    color: "bg-red-100 text-red-700 dark:bg-red-900 dark:text-red-300",
+    color: "bg-red-100 text-danger dark:bg-red-900",
   },
 };
 

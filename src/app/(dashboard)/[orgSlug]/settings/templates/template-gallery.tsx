@@ -305,7 +305,7 @@ function TemplateCard({
               size="sm"
               variant="ghost"
               onClick={() => setDeleteOpen(true)}
-              className="gap-1.5 text-destructive hover:text-destructive"
+              className="gap-1.5 text-danger hover:text-danger"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Delete

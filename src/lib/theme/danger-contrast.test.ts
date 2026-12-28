@@ -85,6 +85,28 @@ describe("--danger contrast (USMCPO-92, USMCPO-110)", () => {
     expect(t["--danger"]).toBe(DANGER.light);
   });
 
+  it("--danger-fill (solid red under white text) clears 4.5:1 against white, solid and at its /90 hover, in every skin and mode", () => {
+    // The chat delete button, the feedback attachment "×" and the mobile nav
+    // badge (USMCPO-110). #EF4444 (`bg-destructive`) under white is 3.76:1.
+    const fails: string[] = [];
+    for (const p of SKIN_PRESETS) {
+      for (const mode of MODES) {
+        const t = resolve(p.id, mode);
+        const fill = t["--danger-fill"];
+        for (const g of PAGE) {
+          for (const [what, bg] of [
+            ["solid", fill],
+            ["90% (hover)", over(fill, 0.9, t[g])],
+          ] as const) {
+            const r = ratio("#FFFFFF", bg);
+            if (r < 4.5) fails.push(`${p.id}, ${mode.name}: white on ${what} --danger-fill over ${g} (${bg}): ${r.toFixed(2)}:1`);
+          }
+        }
+      }
+    }
+    expect(fails).toEqual([]);
+  });
+
   it("globals.css's fallback --danger is the same pair: light in :root, dark in both dark blocks", () => {
     const values = GLOBAL_RULES.filter((r) => "--danger" in r.decls).map((r) => r.decls["--danger"].toUpperCase());
     expect(values).toEqual([DANGER.light, DANGER.dark, DANGER.dark]);

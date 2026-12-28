@@ -486,7 +486,7 @@ export function BoardBuilder({
                               e.stopPropagation();
                               removeWidget(widget.id);
                             }}
-                            className="text-muted-foreground hover:text-destructive transition-colors"
+                            className="text-muted-foreground hover:text-danger transition-colors"
                           >
                             <X className="h-3.5 w-3.5" aria-hidden />
                           </button>

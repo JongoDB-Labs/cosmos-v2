@@ -33,6 +33,7 @@ import { PmEntityDrawer, type PmField } from "@/components/pm-dashboard/pm-entit
 import { PmDataTable } from "@/components/pm-dashboard/pm-data-table";
 import { bulkFanOut } from "@/lib/pm/bulk";
 import type { ActionMenuGroup } from "@/components/ui/action-menu";
+import { BURN_BAR, BURN_TEXT, burnState } from "@/components/pm-dashboard/burn-state";
 
 type ClinStatus = "active" | "on_hold" | "closed";
 
@@ -99,12 +100,8 @@ function BurnBar({ percentConsumed }: { percentConsumed: number | null }) {
     return <span className="text-[var(--text-muted)]">—</span>;
   }
   const pct = percentConsumed;
-  const barColor =
-    pct > 100
-      ? "var(--status-blocked,#dc2626)"
-      : pct >= 80
-        ? "var(--status-warn,#d97706)"
-        : "#16a34a";
+  // Over 100% red, 80%+ amber, else green (burn-state.ts).
+  const state = burnState(pct, 80);
   const width = `${Math.min(100, pct)}%`;
   return (
     <div className="flex items-center gap-2">
@@ -113,11 +110,11 @@ function BurnBar({ percentConsumed }: { percentConsumed: number | null }) {
         style={{ backgroundColor: "var(--border)" }}
       >
         <div
-          style={{ width, backgroundColor: barColor }}
+          style={{ width, backgroundColor: BURN_BAR[state] }}
           className="absolute inset-y-0 left-0 rounded-full transition-all"
         />
       </div>
-      <span className="tabular-nums text-xs" style={{ color: barColor }}>
+      <span className="tabular-nums text-xs" style={{ color: BURN_TEXT[state] }}>
         {pct.toFixed(1)}%
       </span>
     </div>
@@ -411,7 +408,7 @@ export function ClinBurnTracker({ orgId, projectId, moneyVisible = true }: ClinB
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive"
+                    className="text-danger"
                     onClick={async () => {
                       if (!window.confirm(`Delete ${ids.length} CLIN${ids.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
                       await bulkFanOut(ids, (id) => jsonFetch(`${apiBase}/${id}`, { method: "DELETE" }));
@@ -468,7 +465,7 @@ export function ClinBurnTracker({ orgId, projectId, moneyVisible = true }: ClinB
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" /> Delete CLIN
+              <AlertTriangle className="size-5 text-danger" /> Delete CLIN
             </DialogTitle>
             <DialogDescription>
               Permanently delete <span className="font-medium">{deleting?.code}</span> —{" "}

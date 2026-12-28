@@ -221,7 +221,7 @@ export function AccountSecurityPanel() {
           <h3 className="text-sm font-semibold">Two-factor authentication</h3>
           {status && (
             <span
-              className={`ml-auto text-xs ${status.mfaEnabled ? "text-[var(--status-success-text,green)]" : "text-[var(--text-muted)]"}`}
+              className={`ml-auto text-xs ${status.mfaEnabled ? "text-[var(--status-done-text)]" : "text-[var(--text-muted)]"}`}
             >
               {status.mfaEnabled
                 ? `Enabled · ${status.recoveryCodesRemaining} recovery codes left`

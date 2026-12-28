@@ -597,11 +597,11 @@ export function FinanceDashboard({ orgId, userId }: FinanceDashboardProps) {
             <TrendingDown
               className={cn(
                 "size-5",
-                (summary?.totalExpenses || 0) > 0 ? "text-red-500" : "text-muted-foreground",
+                (summary?.totalExpenses || 0) > 0 ? "text-danger" : "text-muted-foreground",
               )}
             />
           }
-          accent={(summary?.totalExpenses || 0) > 0 ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}
+          accent={(summary?.totalExpenses || 0) > 0 ? "text-danger" : "text-muted-foreground"}
         />
         <SummaryCard
           title="Net Income"
@@ -611,7 +611,7 @@ export function FinanceDashboard({ orgId, userId }: FinanceDashboardProps) {
             (summary?.netIncome || 0) > 0
               ? "text-green-600 dark:text-green-400"
               : (summary?.netIncome || 0) < 0
-                ? "text-red-600 dark:text-red-400"
+                ? "text-danger"
                 : "text-muted-foreground"
           }
         />

@@ -263,7 +263,7 @@ export function OrgBrandingSection({
       </div>
 
       {error && (
-        <div className="rounded-md border border-[var(--status-critical)]/30 bg-[var(--status-critical)]/10 px-3 py-2 text-sm text-[var(--status-critical)]">
+        <div className="rounded-md border border-[var(--status-critical)]/30 bg-[var(--status-critical)]/10 px-3 py-2 text-sm text-danger">
           {error}
         </div>
       )}

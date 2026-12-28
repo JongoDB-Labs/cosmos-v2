@@ -22,7 +22,7 @@ import { fetchErrorOf } from "@/lib/query/json-fetcher";
 export const RAG_META = {
   GREEN: { label: "On track", dot: "bg-green-500", ring: "ring-green-500", text: "text-green-600" },
   YELLOW: { label: "At risk", dot: "bg-yellow-500", ring: "ring-yellow-500", text: "text-yellow-600" },
-  RED: { label: "Behind", dot: "bg-red-500", ring: "ring-red-500", text: "text-red-600" },
+  RED: { label: "Behind", dot: "bg-red-500", ring: "ring-red-500", text: "text-danger" },
 } as const;
 
 type Rag = keyof typeof RAG_META;

@@ -391,7 +391,7 @@ export function GoalsBoard({ orgId, projectId }: GoalsBoardProps) {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" />
+              <AlertTriangle className="size-5 text-danger" />
               Delete goal
             </DialogTitle>
             <DialogDescription>

@@ -213,7 +213,7 @@ export function OrgEmailDelivery({
             aria-invalid={fromError ? true : undefined}
           />
           {fromError && (
-            <p className="text-xs text-[var(--status-critical)]">{fromError}</p>
+            <p className="text-xs text-danger">{fromError}</p>
           )}
         </div>
 
@@ -259,12 +259,12 @@ export function OrgEmailDelivery({
           >
             {testResult.ok ? (
               <>
-                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--status-done)]" />
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[var(--status-done-text)]" />
                 <span>Test email sent — check your inbox.</span>
               </>
             ) : (
               <>
-                <XCircle className="mt-0.5 size-4 shrink-0 text-[var(--status-critical)]" />
+                <XCircle className="mt-0.5 size-4 shrink-0 text-danger" />
                 <span>
                   Test failed: {testResult.error || "email delivery is not configured."}
                 </span>

@@ -195,7 +195,7 @@ export function TourAsk({
               <p className="ml-6 rounded bg-[var(--surface-raised,var(--border))] px-2.5 py-1.5 text-sm">{turn.question}</p>
               <div className="rounded bg-[var(--primary-tint)] px-2.5 py-2 text-sm">
                 {turn.error ? (
-                  <span className="text-red-600">{turn.error}</span>
+                  <span className="text-danger">{turn.error}</span>
                 ) : turn.answer ? (
                   // The SAME renderer and prose classes the assistant panel uses, so a
                   // list, a table or a code block reads identically wherever the
