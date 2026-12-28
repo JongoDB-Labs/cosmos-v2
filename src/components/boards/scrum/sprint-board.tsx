@@ -36,7 +36,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * A SCRUM board = the proven Kanban scoped to the active sprint, with a sprint
- * context header (name, goal, dates, days remaining, progress). The Kanban is
+ * context header (name, goal, dates, and progress: days remaining in classic,
+ * "Day X of Y" and points in Team layout). The Kanban is
  * seeded with the active sprint via `initialIntervalId`; the user can still widen
  * the scope from the board's filter bar.
  */
@@ -55,7 +56,8 @@ export function SprintBoard({
   // back to the active sprint.
   const [selectedId, setSelectedId] = useState<string | null | undefined>(undefined);
   // Team layout (USMCPO-58 1b-ii): the sprint picker lists one Program
-  // Increment at a time (§14) and "N items" counts the picked team (§13).
+  // Increment at a time (§14). Since USMCPO-109 B3 the strip shows no item
+  // count; its points ("N of M pts") follow the picked team.
   const { teamLayout, standup, setStandup, writeTabPrefs } = useTeamLayout();
   const eff = useEffectiveTeam();
   // Stand-up (USMCPO-58 1d): only where the team step is active, which inside
@@ -202,7 +204,9 @@ export function SprintBoard({
           here, on a single line that wraps only when it must — see
           SprintSummaryLine.
           And that line is now the END of the pill row, not a second row: on a
-          wide screen the whole band is one line. */}
+          wide screen the whole band is one line. That is the classic strip;
+          Team layout (USMCPO-109 B3) puts the pills in a popover behind one
+          sprint button instead (SprintPicker's strip mode, TeamSprintSummary). */}
       {intervals === null ? (
         <div className="border-b border-[var(--border)] px-6 py-2">
           <Skeleton className="h-4 w-64" />
@@ -660,6 +664,7 @@ export function SprintPicker({
             <Popover.Root open={stripOpen} onOpenChange={setStripOpen}>
               <Popover.Trigger
                 ref={buttonRef}
+                title={label}
                 className="inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-[var(--primary-tint)]"
               >
                 <span className="truncate">{label}</span>
@@ -670,7 +675,7 @@ export function SprintPicker({
                 <Popover.Positioner side="bottom" align="start" sideOffset={4} className="isolate z-50">
                   <Popover.Popup
                     aria-label="Sprints"
-                    className="z-50 max-w-[min(40rem,calc(100vw-2rem))] rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
+                    className="z-50 max-h-(--available-height) max-w-[min(40rem,calc(100vw-2rem))] overflow-y-auto rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
                   >
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">{pills}</div>
                   </Popover.Popup>
@@ -1050,9 +1055,11 @@ function SprintGoalButton({ goal }: { goal: string }) {
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="start" sideOffset={4} className="isolate z-50">
-          <Popover.Popup className="z-50 max-w-xs rounded-lg bg-popover p-3 text-xs text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none">
-            <Popover.Title className="mb-1 font-medium">Sprint goal</Popover.Title>
-            <p className="whitespace-pre-wrap">{goal}</p>
+          <Popover.Popup className="z-50 max-h-(--available-height) max-w-xs overflow-y-auto rounded-lg bg-popover p-3 text-xs text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none">
+            <Popover.Title render={<p />} className="mb-1 font-medium">
+              Sprint goal
+            </Popover.Title>
+            <p className="whitespace-pre-wrap break-words">{goal}</p>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

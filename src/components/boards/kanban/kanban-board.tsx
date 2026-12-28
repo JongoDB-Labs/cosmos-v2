@@ -241,7 +241,8 @@ function KanbanBoardInner({
   const [teams, setTeams] = useState<TeamLike[]>([]);
   // Which board's items last loaded successfully (null after a failed read),
   // and whose teams last loaded successfully (kept when a later refresh
-  // fails). The Sprint board's team count waits for both (plan §13).
+  // fails). The Sprint board's points report waits for both when a team is
+  // picked (USMCPO-109 B3).
   const [itemsLoadedFor, setItemsLoadedFor] = useState<string | null>(null);
   const [teamsLoadedFor, setTeamsLoadedFor] = useState<string | null>(null);
   // Board identity whose last roster read failed. Only matters while no roster

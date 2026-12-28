@@ -400,12 +400,16 @@ describe("KanbanBoard — sprint points (onPointsChange, USMCPO-109 B3)", () => 
     releaseA();
     await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
     releaseB();
-    // Warm cache: B (now cached) and back to A again; A's points come straight back.
+    // Warm cache: B (now cached) and back to A again; A's points come straight
+    // back from the cache. A fresh read of A would hang, so it cannot pass that way.
     delete h.srv.holdBoard.b1;
     r.rerender(ui("b2"));
     await waitFor(() => expect(last(onPointsChange)?.boardId).toBe("b2"));
+    h.srv.holdBoard.b1 = new Promise<void>(() => {});
+    const b1Reads = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/boards/b1")).length;
     r.rerender(ui("b1"));
     await waitFor(() => expect(last(onPointsChange)).toEqual(ready({ done: 6, total: 11, estimated: true })));
+    expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/boards/b1")).length).toBe(b1Reads);
   });
 
   it("CONTROL: classic (no onPointsChange) makes no statuses?archived=true read", async () => {

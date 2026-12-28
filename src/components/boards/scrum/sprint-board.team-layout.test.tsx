@@ -224,6 +224,7 @@ describe("SprintBoard Team layout strip: button, popover, goal", () => {
     renderBoard();
     await screen.findByTestId("kanban");
     expect(sprintButton().textContent).toBe("Sprint 2");
+    expect(sprintButton().getAttribute("title")).toBe("Sprint 2");
     expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
     fireEvent.click(sprintButton());
     const pop = await screen.findByRole("dialog", { name: "Sprints" });
@@ -253,6 +254,9 @@ describe("SprintBoard Team layout strip: button, popover, goal", () => {
     fireEvent.keyDown(within(pop).getByRole("button", { name: "Sprint 2" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Sprints" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(sprintButton()));
+    // keepMounted: the closed popup stays in the page (hidden), so its pills
+    // are not rebuilt on the next open.
+    expect(document.querySelector('[aria-label="Sprints"]')).not.toBeNull();
   });
 
   it("Manage closes the popover and opens its sheet; closing the sheet returns focus to the sprint button", async () => {
@@ -266,6 +270,8 @@ describe("SprintBoard Team layout strip: button, popover, goal", () => {
     fireEvent.keyDown(sheet, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Manage sprints" })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(sprintButton()));
+    // The popover stays closed once the sheet is gone.
+    expect(screen.queryByRole("dialog", { name: "Sprints" })).toBeNull();
   });
 
   it("the goal is an icon button that opens its text", async () => {
@@ -274,6 +280,8 @@ describe("SprintBoard Team layout strip: button, popover, goal", () => {
     expect(screen.queryByText("Ship the importer")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Sprint goal: Ship the importer" }));
     expect(await screen.findByText("Ship the importer")).toBeTruthy();
+    // Its title is a plain line, not a second <h2> next to the sprint's.
+    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(1);
   });
 
   it("no intervals at all: no button; today's line and New sprint stay", async () => {

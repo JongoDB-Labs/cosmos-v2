@@ -4,6 +4,7 @@
 // sprint-board suites mock the Kanban): each pick changes the cards and the
 // strip's points, the points never show another scope's numbers, and a sprint
 // change made inside the board (the filter bar) shows the new sprint's points.
+import { Profiler } from "react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -28,6 +29,9 @@ if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => 
 const h = vi.hoisted(() => ({
   items: [] as unknown[],
   realtime: null as null | (() => void),
+  // Called on every React commit of the board (a Profiler), so a test can
+  // sample what each render drew, not only what a DOM observer happens to see.
+  onCommit: null as null | (() => void),
 }));
 
 vi.mock("@/components/providers/permissions-provider", async (orig) => ({
@@ -100,11 +104,13 @@ function renderBoard() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <TeamLayoutProvider teamLayout orgId="o1" projectId="p1" teams={[]} initialPrefs={EMPTY_TEAM_LAYOUT_PREFS}>
-        <LayoutBoardProvider boardType="SCRUM" boardTeamId={null}>
-          <SprintBoard orgId="o1" projectId="p1" projectKey="P1" boardId="b1" />
-        </LayoutBoardProvider>
-      </TeamLayoutProvider>
+      <Profiler id="board" onRender={() => h.onCommit?.()}>
+        <TeamLayoutProvider teamLayout orgId="o1" projectId="p1" teams={[]} initialPrefs={EMPTY_TEAM_LAYOUT_PREFS}>
+          <LayoutBoardProvider boardType="SCRUM" boardTeamId={null}>
+            <SprintBoard orgId="o1" projectId="p1" projectKey="P1" boardId="b1" />
+          </LayoutBoardProvider>
+        </TeamLayoutProvider>
+      </Profiler>
     </QueryClientProvider>,
   );
 }
@@ -126,6 +132,7 @@ async function pick(name: RegExp | string) {
 beforeEach(() => {
   h.items = ITEMS;
   h.realtime = null;
+  h.onCommit = null;
   installFetch();
 });
 afterEach(() => {
@@ -164,14 +171,22 @@ describe("SprintBoard + real KanbanBoard: points follow the shown sprint", () =>
     h.realtime!();
     await waitFor(() => expect(screen.getAllByText("A todo")).toBeTruthy());
     await new Promise((r) => setTimeout(r, 700));
-    // From here on, every render: never A's old "2 of 5 pts".
+    // From here on, every commit: never A's old "2 of 5 pts".
     const seen: (string | null)[] = [];
-    const mo = new MutationObserver(() => seen.push(points()));
-    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+    h.onCommit = () => seen.push(points());
     await pick("Sprint A");
     await waitFor(() => expect(points()).toBe("5 of 5 pts"));
-    mo.disconnect();
+    h.onCommit = null;
+    expect(seen.length).toBeGreaterThan(0);
     expect(seen).not.toContain("2 of 5 pts");
+  });
+
+  it("same sprint: a live refresh with new numbers replaces the shown points", async () => {
+    renderBoard();
+    await waitFor(() => expect(points()).toBe("2 of 5 pts"));
+    h.items = ITEMS.map((i) => (i.id === "w1" ? { ...i, columnKey: "done" } : i));
+    h.realtime!();
+    await waitFor(() => expect(points()).toBe("5 of 5 pts"));
   });
 
   it("a sprint change from the filter bar's interval select shows the new sprint and its points", async () => {
