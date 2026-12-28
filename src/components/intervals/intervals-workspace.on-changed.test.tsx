@@ -88,9 +88,12 @@ type Fail = { method: string; url: RegExp };
 let list: unknown[];
 let fails: Fail[];
 let calls: { method: string; url: string }[];
+/** Sprint-list reads the server has answered. */
+let listAnswered: number;
 
 function installFetch() {
   calls = [];
+  listAnswered = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -99,7 +102,10 @@ function installFetch() {
       if (fails.some((f) => f.method === method && f.url.test(url))) {
         return new Response(JSON.stringify({ error: "boom" }), { status: 500 });
       }
-      if (method === "GET" && url.endsWith("/intervals")) return new Response(JSON.stringify(list), { status: 200 });
+      if (method === "GET" && url.endsWith("/intervals")) {
+        listAnswered += 1;
+        return new Response(JSON.stringify(list), { status: 200 });
+      }
       if (method === "GET") return new Response(JSON.stringify({ workItems: [] }), { status: 200 });
       if (method === "POST" && url.endsWith("/intervals")) return new Response(JSON.stringify({ id: "new" }), { status: 201 });
       if (method === "DELETE") return new Response(null, { status: 204 });
@@ -119,6 +125,17 @@ async function setup(intervals: unknown[] = [ACTIVE, PLANNED, PHASE, PI], failin
   render(<IntervalsWorkspace orgId="o1" projectId="p1" projectKey="ENG" onChanged={onChanged} />);
   await screen.findAllByText((intervals[0] as { name: string }).name);
   return { onChanged, user };
+}
+
+/**
+ * Called exactly `n` times, and still `n` once every write and re-read has
+ * settled: a late duplicate call fails this (a bare waitFor would pass on
+ * the way to it).
+ */
+async function expectCalledTimes(fn: ReturnType<typeof vi.fn>, n: number) {
+  await waitFor(() => expect(fn).toHaveBeenCalledTimes(n));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(fn).toHaveBeenCalledTimes(n);
 }
 
 /** The card of the interval with this name. */
@@ -147,7 +164,7 @@ describe("IntervalsWorkspace onChanged — once after each successful write (USM
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-09-01" } });
     fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-09-14" } });
     await user.click(screen.getByRole("button", { name: /^(Create|Plan)/ }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
     expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/intervals"))).toBe(true);
   });
 
@@ -158,37 +175,41 @@ describe("IntervalsWorkspace onChanged — once after each successful write (USM
     await user.clear(input);
     await user.type(input, "Sprint Bee");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
   });
 
-  it("start a sprint through the Start sprint dialog", async () => {
+  it("start a sprint through the Start sprint dialog: once, after the sheet's own re-read", async () => {
     const { onChanged, user } = await setup();
+    const answeredAtCall: number[] = [];
+    onChanged.mockImplementation(() => answeredAtCall.push(listAnswered));
     await user.click(card("Sprint B").getByRole("button", { name: "Start" }));
+    const before = listAnswered;
     await user.click(await screen.findByRole("button", { name: "mock: sprint started" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
+    expect(answeredAtCall).toEqual([before + 1]);
   });
 
   it("start a non-sprint interval directly (activateInterval)", async () => {
     const { onChanged, user } = await setup();
     await user.click(card("Phase P").getByRole("button", { name: "Start" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
     expect(calls.some((c) => c.method === "PUT" && c.url.endsWith("/intervals/p"))).toBe(true);
   });
 
   it("complete (called before the roll-over dialog), then start-next of the planned sprint", async () => {
     const { onChanged, user } = await setup();
     await completeA(user);
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
     await user.click(await screen.findByRole("button", { name: "Start sprint" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+    await expectCalledTimes(onChanged, 2);
   });
 
   it("start-next that creates a new sprint", async () => {
     const { onChanged, user } = await setup([ACTIVE]);
     await completeA(user);
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
     await user.click(await screen.findByRole("button", { name: "Start sprint" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+    await expectCalledTimes(onChanged, 2);
     expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/intervals"))).toBe(true);
   });
 
@@ -196,13 +217,13 @@ describe("IntervalsWorkspace onChanged — once after each successful write (USM
     const { onChanged, user } = await setup();
     await user.click(card("Sprint B").getByRole("button", { name: "Delete interval" }));
     await user.click(await screen.findByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
   });
 
   it("assign to a Program Increment", async () => {
     const { onChanged, user } = await setup();
     await user.click(card("Sprint B").getByRole("button", { name: "option: PI One" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
     expect(calls.some((c) => c.method === "PUT" && c.url.endsWith("/intervals/b"))).toBe(true);
   });
 
@@ -210,16 +231,16 @@ describe("IntervalsWorkspace onChanged — once after each successful write (USM
     const { onChanged, user } = await setup();
     await user.click(card("Sprint B").getByRole("button", { name: "Add work items" }));
     await user.click(await screen.findByRole("button", { name: "mock: items added" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
   });
 
   it("start-next where the new sprint was created but could not be started: once, and the sheet re-reads", async () => {
     const { onChanged, user } = await setup([ACTIVE], [{ method: "PUT", url: /\/intervals\/new$/ }]);
     await completeA(user);
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    await expectCalledTimes(onChanged, 1);
     const before = listReads();
     await user.click(await screen.findByRole("button", { name: "Start sprint" }));
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+    await expectCalledTimes(onChanged, 2);
     // The sheet shows the sprint that was created, too.
     await waitFor(() => expect(listReads()).toBe(before + 1));
   });

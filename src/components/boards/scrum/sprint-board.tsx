@@ -137,12 +137,18 @@ export function SprintBoard({
   if (readyFor !== projectId && intervalsQ.isFetchedAfterMount) {
     setReadyFor(projectId);
   }
-  const intervals: IntervalWithCount[] | null =
-    readyFor === projectId ? (intervalsQ.data ?? NO_INTERVALS) : null;
   // A failed re-read (the Kanban's, after a Manage write) keeps the last list
   // and raises the shared "Couldn't refresh" toast.
   const intervalsLoad = useLoadState([{ queryKey: intervalsKey, query: intervalsQ }]);
   useRefreshFailedNotice(intervalsLoad.refreshFailed, intervalsLoad.noticeKey);
+  // Refused (401/403): no sprints, even with a list still in the cache from an
+  // earlier read. It stays so until a read of the list succeeds again.
+  const intervals: IntervalWithCount[] | null =
+    readyFor !== projectId
+      ? null
+      : intervalsLoad.accessDenied
+        ? NO_INTERVALS
+        : (intervalsQ.data ?? NO_INTERVALS);
   // Bumped after each Manage write; the Kanban re-reads on each new value.
   const [refreshSignal, setRefreshSignal] = useState(0);
   const handleManageChanged = useCallback(() => setRefreshSignal((n) => n + 1), []);
@@ -260,13 +266,14 @@ export function SprintBoard({
 
       <div className="min-h-0 flex-1">
         {/* Gate the Kanban mount until intervals resolve. The board seeds its
-            sprint scope ONCE, from initialIntervalId in a useState initializer
-            (kanban-board.tsx) — so mounting before the active sprint is known
-            would pass initialIntervalId=undefined and the board would show every
-            item, never re-scoping when the sprint resolves a tick later. Waiting
-            for the fetch means a SCRUM board opens already focused on its active
-            sprint. (intervals===null only until this mount's first read ends,
-            success or error, so this can't hang.) */}
+            sprint scope from initialIntervalId at mount (a useState initializer
+            in kanban-board.tsx), and re-scopes later when that prop changes.
+            Mounting before the active sprint is known would pass
+            initialIntervalId=undefined: the board would open on every item and
+            then jump to the sprint a moment later. Waiting for the fetch means
+            a SCRUM board opens already focused on its active sprint.
+            (intervals===null only until this mount's first read ends, success
+            or error, so this can't hang.) */}
         {intervals === null ? (
           <KanbanBoardMountSkeleton />
         ) : (

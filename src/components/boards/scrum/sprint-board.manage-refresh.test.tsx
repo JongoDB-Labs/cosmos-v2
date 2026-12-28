@@ -190,6 +190,30 @@ describe("SprintBoard — Manage changes reach the strip and the board (USMCPO-1
   });
 });
 
+describe("SprintBoard — review follow-ups (USMCPO-116)", () => {
+  it("warm cache, then the sprint-list read is refused (403): the strip shows no sprints, not the cached ones", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    qc.setQueryData(KEY, [sp("old", "Old Sprint", 1, "ACTIVE")]);
+    server.status = 403;
+    renderBoard(qc);
+    await screen.findByTestId("kanban");
+    expect(screen.queryAllByText("Old Sprint")).toHaveLength(0);
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+    expect(screen.getByText(/No active sprint/)).toBeTruthy();
+    expect(last().initialIntervalId).toBeUndefined();
+  });
+
+  it("the Kanban's own control switches to all items while a sprint is shown: the strip follows, it does not snap back", async () => {
+    renderBoard();
+    await screen.findByTestId("kanban");
+    await waitFor(() => expect(last().initialIntervalId).toBe("s1"));
+    act(() => last().onIntervalChange!(null));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(last().initialIntervalId).toBeUndefined();
+    expect(screen.getByText(/No active sprint/)).toBeTruthy();
+  });
+});
+
 describe("SprintBoard — controls (USMCPO-116)", () => {
   it("an explicit All items stays All items when the list changes", async () => {
     const { qc } = renderBoard();

@@ -357,8 +357,9 @@ function KanbanBoardInner({
   const intervalsKey = useMemo(() => ["org", orgSlug, "intervals", projectId], [orgSlug, projectId]);
   // The sprint list is the shared cache entry, the same one the Sprint board's
   // strip reads (USMCPO-116), so a read of it by either one updates both.
-  // `enabled: false`: this only subscribes. fetchData below is still the one
-  // place that fetches it, with its own timing and staleTime.
+  // `enabled: false`: this only subscribes. In this component, fetchData
+  // below does the fetching, with its own timing and staleTime; on a Sprint
+  // board the strip's own query (sprint-board.tsx) reads the same key too.
   const intervalsQ = useQuery({
     queryKey: useOrgQueryKey("intervals", projectId),
     queryFn: () => jsonFetch<Interval[]>(`${basePath}/intervals`),
@@ -669,13 +670,20 @@ function KanbanBoardInner({
     if (refreshSignal === seenSignalRef.current) return;
     seenSignalRef.current = refreshSignal;
     void (async () => {
-      // A list read that started before the write must not land after ours:
-      // cancel it, so ours is a new request, not a join.
-      await qc.cancelQueries({ queryKey: intervalsKey, exact: true });
+      // A read that started before the write must not land after ours:
+      // cancel it, so ours is a new request, not a join. (An invalidate alone
+      // joins a first read that is still pending.)
+      const predicateKey = ["org", orgSlug, "board-predicate", projectId];
+      const idsKey = ["org", orgSlug, "board-ids", projectId];
+      await Promise.all([
+        qc.cancelQueries({ queryKey: intervalsKey, exact: true }),
+        qc.cancelQueries({ queryKey: predicateKey }),
+        qc.cancelQueries({ queryKey: idsKey }),
+      ]);
       // Query mode: a sprint function (currentSprint()) is resolved on the
       // server against sprint status, and its answer is cached. Ask again.
-      void qc.invalidateQueries({ queryKey: ["org", orgSlug, "board-predicate", projectId] });
-      void qc.invalidateQueries({ queryKey: ["org", orgSlug, "board-ids", projectId] });
+      void qc.invalidateQueries({ queryKey: predicateKey });
+      void qc.invalidateQueries({ queryKey: idsKey });
       await fetchData({ silent: true, fresh: true, afterItemWrite: true });
     })();
   }, [refreshSignal, qc, intervalsKey, orgSlug, projectId, fetchData]);

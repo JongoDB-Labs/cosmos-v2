@@ -70,7 +70,16 @@ const KEY = ["org", "acme", "intervals", "p1"];
 
 type Route = () => Promise<Response> | Response;
 const ok = (body: unknown) => new Response(JSON.stringify({ data: body }), { status: 200 });
-let server: { intervals: unknown[]; items: unknown[]; queryMode: boolean; intervalsRoute?: Route; itemsRoute?: Route };
+let server: {
+  intervals: unknown[];
+  items: unknown[];
+  queryMode: boolean;
+  intervalsRoute?: Route;
+  itemsRoute?: Route;
+  predicateRoute?: Route;
+  /** The ids the server settles for rows the browser can't decide. */
+  ids?: string[];
+};
 
 beforeEach(() => {
   nav.params = "";
@@ -92,7 +101,8 @@ beforeEach(() => {
       if (u.endsWith("/query-language")) return ok({ enabled: server.queryMode, canManage: false });
       if (u.endsWith("/cql/schema")) return server.queryMode ? ok(SCHEMA) : new Response("{}", { status: 404 });
       if (u.endsWith("/cql/validate")) return ok({ valid: true, diagnostics: [] });
-      if (u.endsWith("/cql/predicate")) return ok({ where: {} });
+      if (u.endsWith("/cql/predicate")) return server.predicateRoute ? server.predicateRoute() : ok({ where: {} });
+      if (u.endsWith("/work-items/query")) return ok({ ids: server.ids ?? [] });
       return ok([]);
     }),
   );
@@ -229,6 +239,51 @@ describe("KanbanBoard refreshSignal (USMCPO-116)", () => {
     b.signal(2);
     await waitFor(() => expect(toasts.dismiss).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText("Unfinished card")).toBeNull());
+  });
+});
+
+describe("KanbanBoard refreshSignal — query mode caches (USMCPO-116 review follow-ups)", () => {
+  it("a signal asks the server again which undecided cards match (board-ids), even with the same rows", async () => {
+    server.queryMode = true;
+    nav.params = "cql=watcher%20%3D%20me&mode=basic";
+    // The browser cannot decide a watcher clause: the server settles it by id.
+    server.predicateRoute = () => ok({ where: { watchers: { some: { userId: "me" } } } });
+    server.ids = [];
+    const b = renderKanban();
+    await waitFor(() => expect(hits("/work-items/query")).toBe(1), { timeout: 3000 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText("Unfinished card")).toBeNull();
+    // Manage changed something that makes the card match; its row is the same.
+    server.ids = ["i1"];
+    b.signal(1);
+    expect(await screen.findByText("Unfinished card", {}, { timeout: 3000 })).toBeTruthy();
+    expect(hits("/work-items/query")).toBe(2);
+  });
+
+  it("a signal while the first predicate read is still pending sends a new one, not a join of the old", async () => {
+    server.queryMode = true;
+    nav.params = "cql=sprint%20IN%20currentSprint()&mode=basic";
+    // First answer (asked before the write): the card's sprint is not current.
+    // Second answer (after the write): it is.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let asked = 0;
+    server.predicateRoute = async () => {
+      asked += 1;
+      if (asked === 1) {
+        await held;
+        return ok({ where: { priority: { in: ["HIGH"] } } });
+      }
+      return ok({ where: {} });
+    };
+    const b = renderKanban();
+    await waitFor(() => expect(asked).toBe(1), { timeout: 3000 });
+    b.signal(1);
+    await waitFor(() => expect(asked).toBe(2), { timeout: 3000 });
+    release();
+    expect(await screen.findByText("Unfinished card", {}, { timeout: 3000 })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText("Unfinished card")).toBeTruthy();
   });
 });
 
