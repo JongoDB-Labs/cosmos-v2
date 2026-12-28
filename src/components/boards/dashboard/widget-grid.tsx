@@ -36,6 +36,9 @@ interface WidgetGridProps {
   orgId: string;
   projectId: string;
   boardId: string;
+  /** Team layout: the desktop box carries the end room for the Claude button
+   *  (USMCPO-109 B1). Off, the markup is unchanged. */
+  endRoom?: boolean;
 }
 
 /** The catalogue's display name for a type, or the raw type if it has none. */
@@ -161,6 +164,7 @@ export function WidgetGrid({
   orgId,
   projectId,
   boardId,
+  endRoom = false,
 }: WidgetGridProps) {
   const rest = { data, orgId, projectId, boardId };
 
@@ -235,7 +239,7 @@ export function WidgetGrid({
           noCompactor is "nothing moves it for them". */}
       {/* board-end-room: the Dashboard's last block carries Team layout's end
           room for the Claude button (globals.css). */}
-      <div className="board-end-room hidden flex-1 overflow-auto p-4 md:block" tabIndex={0}>
+      <div className={endRoom ? "board-end-room hidden flex-1 overflow-auto p-4 md:block" : "hidden flex-1 overflow-auto p-4 md:block"} tabIndex={0}>
         {/* Measured on FitWidth's own unpadded wrapper, so the grid gets the
             room inside the `p-4` rather than overflowing it. */}
         <FitWidth>

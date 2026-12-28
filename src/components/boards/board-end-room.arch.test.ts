@@ -28,7 +28,6 @@ const ROOM: [string, string, "board-end-room" | "board-end-pad"][] = [
   ["components/boards/timeline/release-timeline-view.tsx", 'flex-1 overflow-auto">', "board-end-room"],
   ["components/boards/ceremony/ceremony-board.tsx", '"flex-1 overflow-y-auto py-6"', "board-end-room"],
   ["components/boards/dashboard/widget-grid.tsx", "overflow-auto p-4 md:block", "board-end-room"],
-  ["components/boards/dashboard/dashboard-view.tsx", "hidden md:block flex-1 overflow-auto p-4", "board-end-room"],
   ["components/boards/timeline/timeline-view.tsx", "relative flex flex-1 items-start overflow-auto", "board-end-pad"],
   ["components/boards/cfd/cfd-view.tsx", "flex-1 p-4 min-h-0", "board-end-pad"],
 ];
@@ -52,9 +51,12 @@ describe("each board view's scroll box carries Team layout's end room", () => {
     expect(line("components/boards/ceremony/ceremony-board.tsx", '"flex-1 overflow-y-auto py-6"')).toContain('!presenting && "board-end-room"');
   });
 
-  it("the Dashboard's health block carries it; the By team panels do not", () => {
+  it("the Dashboard's last blocks carry it in Team layout only; the By team panels do not", () => {
     const dash = src("components/boards/dashboard/dashboard-view.tsx");
-    expect(dash).toContain('<div className="board-end-room flex-1 overflow-auto p-4">');
+    expect(dash).toContain('const endRoom = useTeamLayout().teamLayout ? "board-end-room" : undefined;');
+    expect(dash).toContain('cn("flex-1 overflow-auto p-4", endRoom)');
+    expect(dash).toContain('cn("hidden md:block flex-1 overflow-auto p-4", endRoom)');
+    expect(dash).toContain("endRoom={!!endRoom}");
     expect(dash).toContain('<div className="p-3 md:p-4">\n          <TeamPanels');
   });
 });

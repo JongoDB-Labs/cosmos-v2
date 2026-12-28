@@ -24,7 +24,7 @@ vi.mock("react-grid-layout", () => ({
   verticalCompactor: () => [],
 }));
 vi.mock("@/components/work-items/card-detail-sheet", () => ({ CardDetailSheet: () => null }));
-vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff }));
+vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff, useTeamLayout: () => ({ teamLayout: true }) }));
 // Record what the two panels are given; the rest of the module stays real.
 vi.mock("./delivery-panels", async (orig) => ({
   ...((await orig()) as Record<string, unknown>),
