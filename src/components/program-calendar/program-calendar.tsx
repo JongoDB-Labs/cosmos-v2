@@ -59,7 +59,7 @@ interface ApiEvent {
 }
 
 /**
- * What turns the calendar's overlays on. Program Management passes it; the
+ * What turns the calendar's overlays on. Portfolio passes it; the
  * project tab does not, and renders exactly as it did before overlays existed.
  */
 export interface CalendarOverlays {

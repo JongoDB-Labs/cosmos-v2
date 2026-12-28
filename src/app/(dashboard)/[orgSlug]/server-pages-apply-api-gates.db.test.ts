@@ -15,7 +15,7 @@
 //   their APIs answer only to people who manage members.
 // - Saved analytics reports and the template editor loaded with no check.
 // - The PM calendar sent deliverables from every project the viewer could see,
-//   whatever their analytics access (and Program Management's calendar view,
+//   whatever their analytics access (and the Portfolio page's Calendar view,
 //   which carries that calendar org-wide, must keep the rule); the schedule and deliverables tabs sent
 //   timebox names the intervals API withholds; the vendors tab listed every
 //   partner to people without CRM access.

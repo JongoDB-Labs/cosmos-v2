@@ -4,6 +4,10 @@
  * (+ `.dark`), injected once by app/layout.tsx; the active one is chosen by a
  * `skin-<id>` class on <html> (set from the `skin` cookie by the no-FOUC script).
  * A skin owns the LOOK tokens only — semantic `--status-*` colors stay in globals.css.
+ * One exception: `--danger` (red text) is written into every block below, with
+ * the value for that block's mode (USMCPO-92). globals.css's own dark block
+ * follows the OS for every skin, but Atelier stays light in System mode, so a
+ * red set only there would paint pale red on Atelier's light page.
  */
 export type SkinId = string;
 
@@ -257,6 +261,13 @@ export function getSkinPreset(id: string | null | undefined): SkinPreset {
   return SKIN_PRESETS.find((p) => p.id === id) ?? SKIN_PRESETS[0];
 }
 
+/**
+ * Red text, one pair for every skin: at least 4.5:1 on each skin's bg, surface
+ * and overlay in its own mode (danger-contrast.test.ts). Not the badge red
+ * #F87171 in dark: it fails on Atelier's dark surface.
+ */
+export const DANGER = { light: "#B91C1C", dark: "#FCA5A5" } as const;
+
 function block(selector: string, tokens: Record<string, string>): string {
   const body = Object.entries(tokens).map(([k, v]) => `${k}: ${v};`).join(" ");
   return `${selector} { ${body} }`;
@@ -266,11 +277,13 @@ export function allSkinsCss(): string {
   const out: string[] = [];
   for (const p of SKIN_PRESETS) {
     const root = `:root.skin-${p.id}.skin-${p.id}`;
-    out.push(block(root, p.light));
-    out.push(block(`${root}.dark`, p.dark));
+    const light = { ...p.light, "--danger": DANGER.light };
+    const dark = { ...p.dark, "--danger": DANGER.dark };
+    out.push(block(root, light));
+    out.push(block(`${root}.dark`, dark));
     if (p.systemFollowsOs) {
       out.push(
-        `@media (prefers-color-scheme: dark) { ${block(`${root}:not(.light):not(.dark)`, p.dark)} }`,
+        `@media (prefers-color-scheme: dark) { ${block(`${root}:not(.light):not(.dark)`, dark)} }`,
       );
     }
     if (p.extras) out.push(p.extras);
