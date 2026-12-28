@@ -1,10 +1,12 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { contrastRatio } from "./contrast";
 import { SKIN_PRESETS } from "./skins";
-import { MODES, over, resolve, type Mode } from "./cascade.testkit";
+import { MODES, over, ratio, resolve, type Mode } from "./cascade.testkit";
+import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { WORK_ITEM_HIGHLIGHTS, WORK_ITEM_HIGHLIGHT_ORDER, highlightRowStyle } from "@/lib/work-items/highlights";
 
 /**
@@ -29,18 +31,42 @@ import { WORK_ITEM_HIGHLIGHTS, WORK_ITEM_HIGHLIGHT_ORDER, highlightRowStyle } fr
  * skin blocks), so a gate that leaks dark ink onto a light page fails here.
  */
 const ROOT = process.cwd();
-const BADGE = readFileSync(join(ROOT, "src/components/ui/badge.tsx"), "utf8");
+/**
+ * The colours come from rendering the real Badge, not from reading its source.
+ * framer-motion is replaced by a stand-in that records each motion span's start
+ * (`initial`) and settled (`animate`) styles, so both states are checked.
+ */
+type Styles = Record<string, string>;
+const motionSpans = vi.hoisted(() => [] as Array<{ initial: Styles; animate: Styles }>);
+vi.mock("framer-motion", async () => {
+  const { createElement } = await import("react");
+  const span = ({ initial, animate, children }: { initial: Styles; animate: Styles; children?: ReactNode }) => {
+    motionSpans.push({ initial, animate });
+    return createElement("span", null, children);
+  };
+  return { motion: { span } };
+});
 
-const TINT_PERCENT = Number(BADGE.match(/color-mix\(in oklab, \$\{tint\} (\d+)%, transparent\)/)?.[1]);
+const VARIANTS: BadgeVariant[] = ["blocked", "critical", "discovery", "done", "neutral", "progress", "review", "strategic"];
 
-/** `{ variant: "var(--token…" }` entries of one `const NAME: Record<BadgeVariant, string> = { … }` map in badge.tsx. */
-function badgeMap(name: string): Record<string, string> {
-  const body = BADGE.match(new RegExp(`const ${name}: Record<BadgeVariant, string> = \\{([^}]*)\\}`))?.[1] ?? "";
-  return Object.fromEntries([...body.matchAll(/(\w+): "var\((--[a-z-]+)/g)].map((m) => [m[1], m[2]]));
+/** The ink token, tint token and tint percent one Badge state paints. */
+function readState(st: Styles) {
+  const tint = st.backgroundColor?.match(/^color-mix\(in oklab, var\((--[a-z-]+)\) (\d+)%, transparent\)$/);
+  return { ink: st.color?.match(/^var\((--[a-z-]+)/)?.[1], tint: tint?.[1], pct: Number(tint?.[2]) };
 }
-const INK = badgeMap("VARIANT_TEXT");
-const TINT = badgeMap("VARIANT_TINT");
-const VARIANTS = Object.keys(INK);
+
+const RENDERED = Object.fromEntries(
+  VARIANTS.map((v) => {
+    motionSpans.length = 0;
+    renderToStaticMarkup(Badge({ variant: v, showDot: false, children: "x" })); // Badge has no hooks
+    const [label] = motionSpans;
+    return [v, { initial: readState(label.initial), animate: readState(label.animate) }];
+  }),
+) as Record<BadgeVariant, { initial: ReturnType<typeof readState>; animate: ReturnType<typeof readState> }>;
+
+const INK = Object.fromEntries(VARIANTS.map((v) => [v, RENDERED[v].animate.ink ?? ""])) as Record<BadgeVariant, string>;
+const TINT = Object.fromEntries(VARIANTS.map((v) => [v, RENDERED[v].animate.tint ?? ""])) as Record<BadgeVariant, string>;
+const TINT_PERCENT = RENDERED.progress.animate.pct;
 
 const WASH_PERCENT = Number(highlightRowStyle("GREEN")?.backgroundColor?.toString().match(/ (\d+)%/)?.[1]);
 const PAGE = ["--bg", "--surface", "--overlay"] as const;
@@ -67,8 +93,8 @@ function worst(t: Record<string, string>, ink: string, tint: string, pct: number
       [`${name}`, ground],
       [`${pct}% tint on ${name}`, over(tint, pct / 100, ground)],
     ] as const) {
-      const ratio = contrastRatio(ink, bg);
-      if (ratio < w.ratio) w = { ratio, where: `${ink} on ${label} (${bg})` };
+      const r = ratio(ink, bg);
+      if (r < w.ratio) w = { ratio: r, where: `${ink} on ${label} (${bg})` };
     }
   }
   return w;
@@ -80,9 +106,12 @@ describe("Badge label contrast", () => {
   it("reads the real tint, wash and variants", () => {
     expect(TINT_PERCENT).toBe(12);
     expect(WASH_PERCENT).toBe(12);
-    // Positive control: the variants badge.tsx renders are all found, in both maps.
-    expect(VARIANTS.sort()).toEqual(["blocked", "critical", "discovery", "done", "neutral", "progress", "review", "strategic"]);
-    expect(Object.keys(TINT).sort()).toEqual(VARIANTS.sort());
+    // The start and settled states paint the same ink, tint and percent, so the
+    // ratios below hold for the badge on screen, not only for its first frame.
+    for (const v of VARIANTS) {
+      expect(RENDERED[v].animate, `${v} settled`).toEqual(RENDERED[v].initial);
+      expect(RENDERED[v].animate.pct, `${v} tint %`).toBe(TINT_PERCENT);
+    }
   });
 
   it("badge.tsx wires each variant to its own ink and tint", () => {
@@ -97,7 +126,7 @@ describe("Badge label contrast", () => {
   it("the model reproduces axe's measurement of the old blocked ink", () => {
     const t = resolve("universe", MODES[0]);
     expect(over(t["--status-blocked"], 0.12, t["--surface"])).toBe("#f8eedf");
-    const r = contrastRatio("#B45309", over(t["--status-blocked"], 0.12, t["--surface"]));
+    const r = ratio("#B45309", over(t["--status-blocked"], 0.12, t["--surface"]));
     expect(r).toBeCloseTo(4.37, 2);
     expect(r).toBeLessThan(4.5);
   });
@@ -156,7 +185,7 @@ describe("A status label on a tint of its own colour", () => {
           for (const pct of SELF_TINT_PERCENTS) {
             for (const g of PAGE) {
               const bg = over(t[ink], pct / 100, t[g]);
-              const r = contrastRatio(t[ink], bg);
+              const r = ratio(t[ink], bg);
               if (r < 4.5) fails.push(`${ink} ${t[ink]} on its ${pct}% tint over ${g}: ${r.toFixed(2)}:1`);
             }
           }

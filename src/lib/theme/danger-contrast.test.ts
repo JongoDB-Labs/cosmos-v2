@@ -1,8 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { contrastRatio } from "./contrast";
 import { DANGER, SKIN_PRESETS } from "./skins";
-import { GLOBAL_RULES, MODES, OS_DARK, SKIN_RULES, over, resolve } from "./cascade.testkit";
+import { GLOBAL_RULES, MODES, OS_DARK, SKIN_RULES, over, ratio, resolve } from "./cascade.testkit";
 
 /**
  * `--danger` (red text: over-100% people, overdue counts, staffing pills) must
@@ -52,7 +51,7 @@ describe("--danger contrast (USMCPO-92, USMCPO-110)", () => {
         expect(danger, "--danger is the pair's value for this page").toBe(DANGER[scheme]);
         const fails: string[] = [];
         const check = (bg: string, what: string) => {
-          const r = contrastRatio(danger, bg);
+          const r = ratio(danger, bg);
           if (r < 4.5) fails.push(`${danger} on ${what} (${bg}): ${r.toFixed(2)}:1`);
         };
         for (const g of PAGE) {

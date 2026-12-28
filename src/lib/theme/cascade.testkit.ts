@@ -13,6 +13,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { contrastRatio } from "./contrast";
 import { allSkinsCss } from "./skins";
 
 export type Mode = { name: string; cls: "light" | "dark" | null; osDark: boolean };
@@ -313,4 +314,18 @@ export function over(colour: string, alpha: number, under: string): string {
   if (u.a !== 1) throw new Error(`ground must be opaque: ${under}`);
   const a = alpha * c.a;
   return toHex(c.rgb.map((v, i) => a * v + (1 - a) * u.rgb[i]));
+}
+
+/**
+ * WCAG contrast of two opaque literal colours, for the theme tests. Unlike the
+ * raw `contrastRatio` (6-digit hex only; anything else gives NaN, which slips
+ * past `<` and `>=` checks), it reads every form `parseColour` reads and throws
+ * on anything else, on a see-through colour, or on a NaN result.
+ */
+export function ratio(a: string, b: string): number {
+  const [ca, cb] = [parseColour(a), parseColour(b)];
+  if (ca.a !== 1 || cb.a !== 1) throw new Error(`contrast needs opaque colours: ${a} on ${b}`);
+  const r = contrastRatio(toHex(ca.rgb), toHex(cb.rgb));
+  if (!Number.isFinite(r)) throw new Error(`contrast is not a number: ${a} on ${b}`);
+  return r;
 }

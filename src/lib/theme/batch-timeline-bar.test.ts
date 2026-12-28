@@ -2,9 +2,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { contrastRatio } from "./contrast";
 import { SKIN_PRESETS } from "./skins";
-import { MODES, over, resolve } from "./cascade.testkit";
+import { MODES, over, ratio, resolve } from "./cascade.testkit";
 
 /**
  * The batch timeline's warning bars and diamonds (plan-items/batch-timeline.tsx)
@@ -37,7 +36,7 @@ describe("batch-timeline warning bar fill (USMCPO-110)", () => {
           "IP band": over(t["--primary"], 0.05, t["--bg"]),
         };
         for (const [name, g] of Object.entries(grounds)) {
-          const r = contrastRatio(fill, g);
+          const r = ratio(fill, g);
           expect(r, `${fill} on ${name} (${g}): ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(3);
         }
       });
