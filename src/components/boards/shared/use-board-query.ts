@@ -368,7 +368,7 @@ export function useBoardQuery(opts: {
     baselineCql: baseline.query && !scopePending ? printCql(baseline.query) : null,
     scopeLabel:
       teamLayout && sprint && sprint.kind === "SPRINT" && baseline.storedEmpty && !scopePending
-        ? sprint.name || (sprint.number != null ? `Sprint ${sprint.number}` : null)
+        ? sprint.name?.trim() || (sprint.number != null ? `Sprint ${sprint.number}` : null)
         : null,
     problem: baseline.problem ?? null,
     schema: cqlSchema.schema,

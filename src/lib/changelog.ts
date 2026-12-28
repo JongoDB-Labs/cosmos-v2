@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "improvement",
-        text: "Team layout: a sprint board that shows one sprint and nothing else now says \"Showing Sprint 12\" in its filter bar, instead of the raw query. Select Query to see the query itself. Classic projects do not change.",
+        text: "Team layout, with the query language on: a board showing one sprint and nothing else now says \"Showing Sprint 12\" in its filter bar, instead of the raw query. Select Query to see the query itself. Classic projects do not change.",
       },
     ],
   },

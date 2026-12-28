@@ -68,10 +68,11 @@ export function BoardQueryBar({
       This board shows nothing: {q.problem}.
     </p>
   ) : q.baselineCql && q.scopeLabel ? (
-    // Keyed by mode, so the Query toggle starts closed whenever the line changes mode.
-    <SprintScopeLine key="label" label={q.scopeLabel} cql={q.baselineCql} />
+    // A different component from ScopeLine, so a change of mode remounts it and
+    // the Query toggle starts closed again.
+    <SprintScopeLine label={q.scopeLabel} cql={q.baselineCql} />
   ) : q.baselineCql ? (
-    <ScopeLine key="cql" cql={q.baselineCql} />
+    <ScopeLine cql={q.baselineCql} />
   ) : null;
   return (
     <div className="relative border-b border-[var(--border)] px-4 py-2">

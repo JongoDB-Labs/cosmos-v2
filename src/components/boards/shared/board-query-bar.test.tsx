@@ -114,6 +114,15 @@ describe("Team layout, sprint-only scope: 'Showing <sprint>'", () => {
     expect(screen.getByText(/This board shows/)).toBeTruthy();
   });
 
+  it("an empty or blank name falls back to the number, including sprint 0", async () => {
+    for (const [name, number, want] of [["", 7, "Sprint 7"], ["   ", 7, "Sprint 7"], [undefined, 0, "Sprint 0"]] as const) {
+      show({ sprint: SPRINT({ name, number }), teamLayout: true });
+      await ready();
+      expect(screen.getByTestId("label").textContent).toBe(want);
+      cleanup();
+    }
+  });
+
   it("a saved filter that only listed projects counts as empty (the board pins its project)", async () => {
     show({ config: { savedFilter: { projectIds: ["p1", "p2"] } }, sprint: SPRINT(), teamLayout: true });
     await ready();
@@ -153,6 +162,24 @@ describe("unchanged", () => {
     await ready();
     expect(screen.getByRole("alert").textContent).toMatch(/This board shows nothing/);
     expect(screen.queryByText(/Showing/)).toBeNull();
+  });
+
+  it("the Query toggle starts closed again after the line changes mode", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (config: unknown) => (
+      <QueryClientProvider client={qc}>
+        <Harness config={config} sprint={SPRINT()} teamLayout />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view({}));
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "Show this board's query" }));
+    expect(screen.getByText("sprint = Sprint1")).toBeTruthy();
+    rerender(view({ savedFilter: { priorities: ["HIGH"] } }));
+    await waitFor(() => expect(screen.getByText(/This board shows/)).toBeTruthy());
+    rerender(view({}));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show this board's query" }).getAttribute("aria-expanded")).toBe("false"));
+    expect(screen.queryByText("sprint = Sprint1")).toBeNull();
   });
 
   it("classic (teamLayout false or not passed) + sprint scope: today's line, scopeLabel null", async () => {
