@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.592.3",
+    date: "2026-12-28",
+    title: "Long team names fit the ceremony board header",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Ceremony boards: a long team name on a team's own board no longer runs past the header; hover it to see the full name.",
+      },
+    ],
+  },
+  {
     version: "2.592.2",
     date: "2026-12-24",
     title: "Security updates to the database and web-proxy images",

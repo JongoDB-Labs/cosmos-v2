@@ -27,6 +27,7 @@ import { RetroColumns } from "./retro-columns";
 import { ActionItems } from "./action-items";
 import { CapacityPanel } from "./capacity-panel";
 import { LocalTimestamp } from "@/components/ui/local-timestamp";
+import { CutName } from "@/components/ui/long-name";
 import { useProjectTeams } from "@/hooks/use-project-teams";
 import { ALL_TEAMS, resolveCeremonyTeam } from "@/lib/teams/ceremony-team-scope";
 import { useEffectiveTeam } from "@/components/projects/team-layout-context";
@@ -382,10 +383,12 @@ export function CeremonyBoard({
 
         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
           {/* Whose ceremony this is. A board that belongs to a team states it
-              and offers no picker; an unscoped board lets the viewer choose. */}
+              and offers no picker; an unscoped board lets the viewer choose.
+              The chip is capped like the select (USMCPO-107); its tooltip
+              holds the name. */}
           {teamLocked ? (
-            <span className="inline-flex items-center rounded-full border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
-              {teamName ?? "Team"}
+            <span className="inline-flex min-w-0 max-w-48 items-center rounded-full border border-[var(--border)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
+              <CutName name={teamName ?? "Team"} />
             </span>
           ) : !eff.active && (teams ?? []).length > 0 ? (
             <>
