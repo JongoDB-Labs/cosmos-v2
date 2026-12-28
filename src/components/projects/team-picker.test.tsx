@@ -31,6 +31,7 @@ vi.mock("@/lib/errors/notify", () => ({ notifyError }));
 
 import { TeamPicker } from "./team-picker";
 import { TeamLayoutProvider } from "./team-layout-context";
+import { LONG_NAME_LIST, LONG_NAME_TEXT } from "@/components/ui/long-name";
 import { EMPTY_TEAM_LAYOUT_PREFS, SLOT_BOARD_TYPE, SLOTS, type LayoutBoard } from "@/lib/projects/team-layout";
 
 const BASE = "/acme/projects/PROJ";
@@ -396,6 +397,12 @@ describe("TeamPicker", () => {
       expect(popup).not.toHaveClass("w-(--anchor-width)");
       expect(popup).not.toHaveClass("min-w-36");
       expect(popup).toHaveAttribute("data-align-trigger", "false");
+      // USMCPO-108: a class added to a shared string must reach this picker too.
+      expect(popup).toHaveClass(...LONG_NAME_LIST.split(" "));
+      const all = screen.getByRole("option", { name: "All teams" }).querySelector("span");
+      expect(all).toHaveTextContent("All teams");
+      expect(all).toHaveClass(...LONG_NAME_TEXT.split(" "));
+      expect(text).toHaveClass(...LONG_NAME_TEXT.split(" "));
     });
   });
 });
