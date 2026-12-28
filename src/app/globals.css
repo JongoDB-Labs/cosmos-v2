@@ -18,13 +18,18 @@
  * mixed-appearance bug note there). Without this, every `dark:` utility
  * followed prefers-color-scheme alone, so OS-dark + app-light rendered
  * dark-mode styles (white prose bold, dark-tinted text colors) onto light
- * surfaces — barely-readable content. */
+ * surfaces — barely-readable content.
+ *
+ * Atelier is excluded from the OS fallback: it stays light in System mode
+ * (no `systemFollowsOs` in skins.ts), so an OS-dark rule must not reach its
+ * light page (USMCPO-110). The exclusion sits inside `:where()`, so it adds no
+ * specificity; os-dark-gate.test.ts holds every OS-dark gate to that. */
 @custom-variant dark {
   &:where(.dark, .dark *) {
     @slot;
   }
   @media (prefers-color-scheme: dark) {
-    &:where(:root:not(.light), :root:not(.light) *) {
+    &:where(:root:not(.light):not(.skin-atelier), :root:not(.light):not(.skin-atelier) *) {
       @slot;
     }
   }
@@ -97,9 +102,9 @@
   /* a11y: darkened from #64748B (~4.4:1 on --surface, fails WCAG AA) so small
      muted text clears 4.5:1. Dark mode already passes, so only light changes. */
   --text-muted: #5A6678;
-  /* Red text (USMCPO-92). Each skin block sets it too, per mode (skins.ts);
-     this is the fallback if a skin block ever lacks it. */
-  --danger: #B91C1C;
+  /* Red text (USMCPO-92, USMCPO-110). Each skin block sets it too, per mode
+     (skins.ts DANGER); this is the fallback if a skin block ever lacks it. */
+  --danger: #991B1B;
 
   --primary: #0F172A;
   --primary-hover: #1E293B;
@@ -117,21 +122,30 @@
    * distinct from business value. Used by the Gantt enabler lens. */
   --type-enabler: #0891B2;
 
-  /* WCAG-AA-safe text variants for use as foreground on the light surface.
-   * Pick these for badge labels and any other status text on a near-white
-   * background. The base tokens above stay for backgrounds, borders, and
-   * chart fills where contrast against text isn't the constraint. */
-  --status-progress-text: #1D4ED8;
-  --status-review-text:   #0E7490;
-  --status-done-text:     #047857;
-  /* #92400E, not #B45309: a Badge sits on a 12% tint of its own colour, and
-     #B45309 on the amber tint over --surface is 4.37:1, under AA. The badge
-     contrast test (src/lib/theme/badge-contrast.test.ts) holds every variant. */
-  --status-blocked-text:  #92400E;
-  --status-critical-text: #B91C1C;
-  --status-strategic-text:#BE185D;
-  --status-discovery-text:#6D28D9;
-  --status-neutral-text:  #475569;
+  /* Status TEXT colours: badge labels and other status text. Every skin block
+   * sets them too, per mode (skins.ts STATUS_TEXT, USMCPO-110); these are the
+   * same values, as the fallback. They clear 4.5:1 in every skin on a badge's
+   * own tint, on highlighted rows and under hover (badge-contrast.test.ts).
+   * The base tokens above stay for backgrounds, borders, and chart fills. */
+  --status-progress-text: #1E40AF;
+  --status-review-text:   #164E63;
+  --status-done-text:     #065F46;
+  --status-blocked-text:  #78350F;
+  --status-critical-text: #991B1B;
+  --status-strategic-text:#9D174D;
+  --status-discovery-text:#5B21B6;
+  --status-neutral-text:  #334155;
+
+  /* Card and row highlights (lib/work-items/highlights.ts): their own tokens,
+   * at the colours the status text had before USMCPO-110, so the six stay easy
+   * to tell apart (the paler dark badge inks would make blue and purple nearly
+   * the same). Fills, rings and washes, not text. */
+  --highlight-green:  #047857;
+  --highlight-amber:  #92400E;
+  --highlight-red:    #B91C1C;
+  --highlight-blue:   #1D4ED8;
+  --highlight-purple: #6D28D9;
+  --highlight-grey:   #475569;
 
   --shadow-soft: 0 1px 2px rgb(0 0 0 / .08), 0 4px 12px rgb(0 0 0 / .06);
   --shadow-glow: 0 0 0 1px var(--border), 0 8px 24px rgb(0 0 0 / .08);
@@ -140,7 +154,9 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not(.light) {
+  /* Not Atelier: it stays light in System mode (see the dark variant above).
+     Inside :where(), so the gate keeps its (0,2,0) and every skin block wins. */
+  :root:not(.light):where(:not(.skin-atelier)) {
     color-scheme: dark;
     --bg: #0B0E1A;
     --surface: #141828;
@@ -148,17 +164,24 @@
     --border: #252B40;
     --text: #E8EAF2;
     --text-muted: #8B8FA8;
-    --danger: #FCA5A5;
+    --danger: #FECACA;
 
-    /* Brighter status text for legible badge labels on dark tints (AA). */
-    --status-progress-text: #60A5FA;
-    --status-review-text:   #22D3EE;
-    --status-done-text:     #34D399;
-    --status-blocked-text:  #FBBF24;
-    --status-critical-text: #F87171;
-    --status-strategic-text:#F472B6;
-    --status-discovery-text:#C4B5FD;
-    --status-neutral-text:  #B4B9CC;
+    /* Paler status text for legible badge labels on dark tints (AA). */
+    --status-progress-text: #BFDBFE;
+    --status-review-text:   #A5F3FC;
+    --status-done-text:     #A7F3D0;
+    --status-blocked-text:  #FDE68A;
+    --status-critical-text: #FECACA;
+    --status-strategic-text:#FBCFE8;
+    --status-discovery-text:#DDD6FE;
+    --status-neutral-text:  #E2E8F0;
+
+    --highlight-green:  #34D399;
+    --highlight-amber:  #FBBF24;
+    --highlight-red:    #F87171;
+    --highlight-blue:   #60A5FA;
+    --highlight-purple: #C4B5FD;
+    --highlight-grey:   #B4B9CC;
 
     --primary: #F8F9FC;
     --primary-hover: #E8EAF2;
@@ -179,17 +202,24 @@
   --border: #252B40;
   --text: #E8EAF2;
   --text-muted: #8B8FA8;
-  --danger: #FCA5A5;
+  --danger: #FECACA;
 
-  /* Brighter status text for legible badge labels on dark tints (AA). */
-  --status-progress-text: #60A5FA;
-  --status-review-text:   #22D3EE;
-  --status-done-text:     #34D399;
-  --status-blocked-text:  #FBBF24;
-  --status-critical-text: #F87171;
-  --status-strategic-text:#F472B6;
-  --status-discovery-text:#C4B5FD;
-  --status-neutral-text:  #B4B9CC;
+  /* Paler status text for legible badge labels on dark tints (AA). */
+  --status-progress-text: #BFDBFE;
+  --status-review-text:   #A5F3FC;
+  --status-done-text:     #A7F3D0;
+  --status-blocked-text:  #FDE68A;
+  --status-critical-text: #FECACA;
+  --status-strategic-text:#FBCFE8;
+  --status-discovery-text:#DDD6FE;
+  --status-neutral-text:  #E2E8F0;
+
+  --highlight-green:  #34D399;
+  --highlight-amber:  #FBBF24;
+  --highlight-red:    #F87171;
+  --highlight-blue:   #60A5FA;
+  --highlight-purple: #C4B5FD;
+  --highlight-grey:   #B4B9CC;
 
   --primary: #F8F9FC;
   --primary-hover: #E8EAF2;
@@ -493,7 +523,7 @@
   color: color-mix(in srgb, rgb(var(--chip-tint)) 28%, white);
 }
 @media (prefers-color-scheme: dark) {
-  :where(:root:not(.light)) .pc-chip {
+  :where(:root:not(.light):not(.skin-atelier)) .pc-chip {
     color: color-mix(in srgb, rgb(var(--chip-tint)) 28%, white);
   }
 }

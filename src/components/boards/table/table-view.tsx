@@ -922,8 +922,8 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
                 // main. The other `text-red-400` uses in this file sit on a
                 // `bg-red-500/20` chip and are a different case; this one is
                 // bare text. `--status-critical-text` is the house token for
-                // exactly this and flips per theme — #B91C1C on light,
-                // #F87171 on dark, where that value IS readable.
+                // exactly this and flips per theme (#991B1B on light,
+                // #FECACA on dark; skins.ts STATUS_TEXT).
                 isOverdue && "text-[var(--status-critical-text)]",
               )}
               onClick={() =>

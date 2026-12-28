@@ -110,7 +110,7 @@ export function BatchTimeline({ rows, refs, piIntervalId, onOpenRow }: BatchTime
                             onClick={() => onOpenRow({ index: lane.index, tempId: lane.tempId })}
                             className={cn(
                               "absolute top-2 h-5 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                              warn ? "bg-[var(--status-review-text)]" : "bg-primary",
+                              warn ? "bg-[var(--status-review)]" : "bg-primary",
                             )}
                             style={{ left: pct(s.start - axis.start), width: pct(s.end - s.start + 1) }}
                           />
@@ -123,7 +123,7 @@ export function BatchTimeline({ rows, refs, piIntervalId, onOpenRow }: BatchTime
                             onClick={() => onOpenRow({ index: lane.index, tempId: lane.tempId })}
                             className={cn(
                               "absolute top-2.5 h-4 w-4 -translate-x-1/2 rotate-45 rounded-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                              warn ? "bg-[var(--status-review-text)]" : "bg-primary",
+                              warn ? "bg-[var(--status-review)]" : "bg-primary",
                             )}
                             style={{ left: pct(s.day - axis.start + 0.5) }}
                           />

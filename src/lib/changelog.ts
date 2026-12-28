@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.593.0",
+    date: "2026-12-28",
+    title: "Easier-to-read status colours on every skin",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Status badges are easier to read on every skin, in light and dark mode, including on highlighted rows. Red error text is a deeper red.",
+      },
+      {
+        kind: "fix",
+        text: "Atelier now stays fully light when your theme is set to System and your computer is in dark mode.",
+      },
+    ],
+  },
+  {
     version: "2.592.5",
     date: "2026-12-28",
     title: "Long names in drop-down lists",
