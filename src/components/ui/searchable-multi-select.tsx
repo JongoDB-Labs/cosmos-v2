@@ -60,9 +60,10 @@ export function SearchableMultiSelect({
   contentClassName?: string;
   disabled?: boolean;
   /**
-   * As on <SearchableSelect> (USMCPO-96): for lists of long names. The
-   * trigger's tooltip lists EVERY pick (its text stops at `maxLabels`), the
-   * popup gets a steady width that can be wider than the trigger, and rows wrap.
+   * As on <SearchableSelect> (USMCPO-96): for lists of long names, the popup
+   * gets a steady width that can be wider than the trigger. Rows wrap and the
+   * trigger's tooltip lists EVERY pick (its text stops at `maxLabels`) with or
+   * without it (USMCPO-106).
    */
   longLabels?: boolean;
   id?: string;
@@ -130,7 +131,7 @@ export function SearchableMultiSelect({
             ) : (
               <span
                 className="line-clamp-1 flex-1 text-left"
-                title={longLabels ? vals.map((v) => v.label).join(", ") : undefined}
+                title={vals.map((v) => v.label).join(", ")}
               >
                 {vals
                   .slice(0, maxLabels)
@@ -151,7 +152,7 @@ export function SearchableMultiSelect({
         <Combobox.Positioner sideOffset={4} className="isolate z-50">
           <Combobox.Popup
             className={cn(
-              "relative isolate z-50 max-h-(--available-height) w-(--anchor-width) min-w-[12rem] origin-(--transform-origin) overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+              "relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-[12rem] origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
               longLabels && LONG_NAME_SEARCH_LIST,
               contentClassName,
             )}
@@ -166,7 +167,9 @@ export function SearchableMultiSelect({
             <Combobox.Empty className="px-3 py-6 text-center text-sm text-muted-foreground">
               {emptyText}
             </Combobox.Empty>
-            <Combobox.List className="max-h-[min(18rem,var(--available-height))] overflow-y-auto p-1">
+            {/* USMCPO-106: a column, so on a short screen the list shrinks to the
+                room left under the search box and its end stays reachable. */}
+            <Combobox.List className="max-h-[min(18rem,var(--available-height))] min-h-0 flex-1 overflow-y-auto p-1">
               {(item: SearchableOption) => (
                 <Combobox.Item
                   key={item.value}
@@ -183,13 +186,13 @@ export function SearchableMultiSelect({
                 >
                   {item.description ? (
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className={longLabels ? LONG_NAME_TEXT : "line-clamp-1"}>{item.label}</span>
+                      <span className={LONG_NAME_TEXT}>{item.label}</span>
                       <span id={`${descId}-${item.value}`} aria-hidden="true" className="line-clamp-2 text-xs text-muted-foreground">
                         {item.description}
                       </span>
                     </span>
                   ) : (
-                    <span className={cn("flex-1", longLabels ? LONG_NAME_TEXT : "line-clamp-1")}>{item.label}</span>
+                    <span className={cn("flex-1", LONG_NAME_TEXT)}>{item.label}</span>
                   )}
                   <Combobox.ItemIndicator
                     render={

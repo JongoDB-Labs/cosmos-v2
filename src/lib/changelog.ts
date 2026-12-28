@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.592.5",
+    date: "2026-12-28",
+    title: "Long names in drop-down lists",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Long names in drop-down lists now wrap onto more lines instead of being cut off. Hover a searchable picker to see its full value.",
+      },
+    ],
+  },
+  {
     version: "2.592.4",
     date: "2026-12-28",
     title: "Team picker tidy-up",

@@ -174,3 +174,62 @@ describe("SelectContent stacking inside a Dialog (COSMOS-173)", () => {
     expect(within(dialog).getByText("Draft")).toBeInTheDocument();
   });
 });
+
+// USMCPO-106: a long name in a shared Select list wraps onto more lines instead
+// of being cut at the list's edge. Placement and width stay as they were.
+describe("SelectItem long names wrap (USMCPO-106)", () => {
+  const LONG = "S".repeat(100);
+  const cls = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
+
+  function LongPicker() {
+    const [v, setV] = React.useState<string | null>("short");
+    return (
+      <Select value={v} onValueChange={setV}>
+        <SelectTrigger aria-label="Sprint">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="short">Short</SelectItem>
+          <SelectItem value="long">{LONG}</SelectItem>
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  async function openLong() {
+    const user = userEvent.setup();
+    render(<LongPicker />);
+    await user.click(screen.getByLabelText("Sprint"));
+    const option = await screen.findByRole("option", { name: LONG });
+    const popup = document.querySelector("[data-slot=select-content]");
+    return { option, popup };
+  }
+
+  it("the row text can shrink and wraps, breaking inside a long word", async () => {
+    const { option } = await openLong();
+    const text = option.querySelector("[data-slot=select-item-text]");
+    expect(text).not.toBeNull();
+    expect(text).toHaveTextContent(LONG);
+    expect(cls(text)).toEqual(expect.arrayContaining(["min-w-0", "flex-1", "whitespace-normal", "[overflow-wrap:anywhere]"]));
+    expect(cls(text)).not.toContain("whitespace-nowrap");
+    expect(cls(text)).not.toContain("shrink-0");
+  });
+
+  it("in a list over the trigger, the row text may run into the check mark's space", async () => {
+    const { popup } = await openLong();
+    expect(cls(popup)).toContain("data-[align-trigger=true]:**:data-[slot=select-item-text]:-mr-7");
+  });
+
+  it("guard: placement and width are unchanged", async () => {
+    const { popup } = await openLong();
+    expect(popup).toHaveAttribute("data-align-trigger", "true");
+    expect(cls(popup)).toEqual(expect.arrayContaining(["w-(--anchor-width)", "min-w-36"]));
+  });
+
+  it("guard: the closed value still shows the label, not the value id", () => {
+    render(<LongPicker />);
+    const trigger = screen.getByLabelText("Sprint");
+    expect(trigger).toHaveTextContent("Short");
+    expect(trigger).not.toHaveTextContent("short");
+  });
+});

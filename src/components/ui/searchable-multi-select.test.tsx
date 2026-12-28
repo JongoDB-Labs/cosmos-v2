@@ -149,6 +149,7 @@ describe("SearchableMultiSelect longLabels (USMCPO-96)", () => {
     { value: "t-alpha", label: "Alpha" },
     { value: "t-bravo", label: "Bravo" },
     { value: "t-long", label: LONG },
+    { value: "t-desc", label: `D${LONG}`, description: "Team with a note" },
   ];
   const cls = (el: Element | null) => (el?.getAttribute("class") ?? "").split(/\s+/);
 
@@ -186,12 +187,33 @@ describe("SearchableMultiSelect longLabels (USMCPO-96)", () => {
     expect(cls(text ?? null)).not.toContain("line-clamp-1");
   });
 
-  it("without longLabels: no tooltip, rows keep line-clamp-1", async () => {
+  // USMCPO-106: on a short screen the list shrinks to the room under the
+  // search box (popup is a column, list can shrink), so its end stays reachable.
+  it("the popup is a column and the list can shrink inside it", async () => {
     render(<LongHarness value={["t-long"]} />);
-    expect(screen.getByLabelText("Team values").querySelector("span[title]")).toBeNull();
+    const { popup } = await openTeam();
+    expect(cls(popup)).toEqual(expect.arrayContaining(["flex", "flex-col", "max-h-(--available-height)", "overflow-hidden"]));
+    expect(cls(screen.getByRole("listbox"))).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
+  });
+
+  // USMCPO-106: rows wrap (both row shapes) and the tooltip lists every pick by
+  // default; only the wider list stays behind `longLabels`.
+  it("without longLabels: tooltip holds every pick, rows wrap, popup stays trigger-wide", async () => {
+    render(<LongHarness value={["t-alpha", "t-bravo", "t-long"]} />);
+    const value = screen.getByLabelText("Team values").querySelector("span[title]");
+    expect(value).toHaveAttribute("title", `Alpha, Bravo, ${LONG}`);
+    expect(value).toHaveTextContent("Alpha, Bravo +1");
     const { option, popup } = await openTeam();
     expect(cls(popup)).toContain("w-(--anchor-width)");
+    expect(cls(popup)).not.toContain("w-[max(var(--anchor-width),min(20rem,calc(100vw-2rem)))]");
+    const wraps = ["min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]"];
     const text = [...option.querySelectorAll("span")].filter((s) => s.textContent === LONG).pop();
-    expect(cls(text ?? null)).toContain("line-clamp-1");
+    expect(cls(text ?? null)).toEqual(expect.arrayContaining(wraps));
+    expect(cls(text ?? null)).not.toContain("line-clamp-1");
+    // The row with a description is built differently; its label wraps too.
+    const described = screen.getByRole("option", { name: `D${LONG}` });
+    const label = [...described.querySelectorAll("span")].filter((s) => s.textContent === `D${LONG}`).pop();
+    expect(cls(label ?? null)).toEqual(expect.arrayContaining(wraps));
+    expect(cls(label ?? null)).not.toContain("line-clamp-1");
   });
 });

@@ -169,13 +169,26 @@ describe("SearchableSelect longLabels (USMCPO-96)", () => {
     expect(cls(text ?? null)).not.toContain("line-clamp-1");
   });
 
-  it("without longLabels: no tooltip, rows keep line-clamp-1, popup is trigger-wide", async () => {
+  // USMCPO-106: rows wrap and the value has its tooltip by default; only the
+  // wider list stays behind `longLabels`.
+  it("without longLabels: tooltip and wrapping rows, but the popup stays trigger-wide", async () => {
     render(<LongHarness />);
-    expect(screen.getByLabelText("Team").querySelector("span[title]")).toBeNull();
+    expect(screen.getByLabelText("Team").querySelector("span[title]")).toHaveAttribute("title", LONG);
     const { option, popup } = await openTeam();
     expect(cls(popup)).toContain("w-(--anchor-width)");
+    expect(cls(popup)).not.toContain("w-[max(var(--anchor-width),min(20rem,calc(100vw-2rem)))]");
     const text = [...option.querySelectorAll("span")].filter((s) => s.textContent === LONG).pop();
-    expect(cls(text ?? null)).toContain("line-clamp-1");
+    expect(cls(text ?? null)).toEqual(expect.arrayContaining(["min-w-0", "whitespace-normal", "[overflow-wrap:anywhere]"]));
+    expect(cls(text ?? null)).not.toContain("line-clamp-1");
+  });
+
+  // USMCPO-106: on a short screen the list shrinks to the room under the
+  // search box (popup is a column, list can shrink), so its end stays reachable.
+  it("the popup is a column and the list can shrink inside it", async () => {
+    render(<LongHarness />);
+    const { popup } = await openTeam();
+    expect(cls(popup)).toEqual(expect.arrayContaining(["flex", "flex-col", "max-h-(--available-height)", "overflow-hidden"]));
+    expect(cls(screen.getByRole("listbox"))).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
   });
 
   it("with longLabels: an unknown value shows the placeholder and no tooltip", () => {

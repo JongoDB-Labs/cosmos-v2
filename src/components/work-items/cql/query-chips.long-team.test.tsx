@@ -66,11 +66,13 @@ describe("QueryChips — long team names (USMCPO-96)", () => {
     expect(team.querySelector("span[title]")).toHaveAttribute("title", LONG);
   });
 
-  it("a Label chip keeps today's look (no longLabels, no cap)", () => {
+  // USMCPO-106: every values picker now has the value tooltip; the Label chip
+  // keeps its own width rules (no cap).
+  it("a Label chip keeps its width rules (no cap) and gets the value tooltip", () => {
     renderChips();
     const label = screen.getByLabelText("Label values");
     expect(cls(label)).not.toContain("max-w-48");
     expect(cls(label)).toContain("min-w-24");
-    expect(label.querySelector("span[title]")).toBeNull();
+    expect(label.querySelector("span[title]")).toHaveAttribute("title", "urgent");
   });
 });
