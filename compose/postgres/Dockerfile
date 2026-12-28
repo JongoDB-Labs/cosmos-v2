@@ -1,13 +1,20 @@
 # Cosmos Postgres image: pgvector (for the embeddings migration) + pgBackRest
 # (for WAL archiving + base backups to the in-boundary MinIO S3 repo — CP-9/10).
 #
-# Pinned by digest (DSOP supply-chain hygiene); matches the base used elsewhere.
+# Pinned by digest (DSOP supply-chain hygiene): pgvector 0.8.2 on PostgreSQL 16.14, Debian bookworm
+# (the `0.8.2-pg16-bookworm` tag). CI and scripts use the unpinned `pgvector/pgvector:pg16` tag instead.
+# Newer `pg16-bookworm` builds carry pgvector 1.0.0, an extension major upgrade: not taken here (USMCPO-105).
 FROM pgvector/pgvector@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc
 
-# pgBackRest from Debian bookworm. --no-install-recommends keeps the runtime lean
-# (least functionality — 3.4.6/3.4.7). Clean apt lists to shrink the layer.
+# pgBackRest from the PostgreSQL project's apt repo (PGDG), which the pgvector base has set up.
+# --no-install-recommends keeps the runtime lean (least functionality — 3.4.6/3.4.7). Clean apt
+# lists to shrink the layer.
+# libgnutls30 --only-upgrade: takes bookworm-security's fix for CVE-2026-33845 and CVE-2026-42010
+# (3.7.9-2+deb12u7) on this base (USMCPO-105). Drop the line when the FROM pin moves to a base with
+# deb12u7 or newer.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends pgbackrest ca-certificates \
+ && apt-get install -y --no-install-recommends --only-upgrade libgnutls30 \
  && rm -rf /var/lib/apt/lists/*
 
 # pgBackRest needs writable log + spool dirs owned by the postgres user (the image's
