@@ -12,6 +12,12 @@ vi.mock("@/components/boards/shared/board-ids-live-refresh", () => ({
   },
 }));
 
+const layout = vi.hoisted(() => ({ teamLayout: false }));
+vi.mock("@/components/projects/team-layout-context", async (orig) => ({
+  ...(await orig<typeof import("@/components/projects/team-layout-context")>()),
+  useTeamLayout: () => ({ teamLayout: layout.teamLayout }),
+}));
+
 import { BOARD_VIEWS, BoardRenderer } from "./board-renderer";
 
 /**
@@ -56,5 +62,42 @@ describe("live refresh of server-settled filters (USMCPO-78)", () => {
     };
     render(<BoardRenderer boardType="TABLE" orgId="o1" projectId="p1" projectKey="ENG" boardId="b1" />);
     expect(mounted).toEqual(["refresh o1 p1", "view"]);
+  });
+});
+
+describe("Team layout boards run to the bottom (USMCPO-109 B1)", () => {
+  const table = BOARD_VIEWS.TABLE;
+  afterEach(() => {
+    BOARD_VIEWS.TABLE = table;
+    layout.teamLayout = false;
+    cleanup();
+    document.getElementById("main")?.remove();
+  });
+  const withMain = () => {
+    const main = document.createElement("main");
+    main.id = "main";
+    document.body.appendChild(main);
+    return main;
+  };
+  const renderBoard = () => {
+    BOARD_VIEWS.TABLE = function renderNothing() {
+      return null;
+    };
+    return render(<BoardRenderer boardType="TABLE" orgId="o1" projectId="p1" projectKey="ENG" boardId="b1" />);
+  };
+
+  it("marks <main> while a Team layout board shows, and clears it on unmount", () => {
+    const main = withMain();
+    layout.teamLayout = true;
+    const { unmount } = renderBoard();
+    expect(main.hasAttribute("data-team-board")).toBe(true);
+    unmount();
+    expect(main.hasAttribute("data-team-board")).toBe(false);
+  });
+
+  it("never marks <main> on a classic board", () => {
+    const main = withMain();
+    renderBoard();
+    expect(main.hasAttribute("data-team-board")).toBe(false);
   });
 });

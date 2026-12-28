@@ -1048,8 +1048,12 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
         />
       )}
 
+      {/* board-end-room on the last block of each branch: the view is a
+          fragment, so the project content box scrolls and the end room goes at
+          the bottom of what it shows (Team layout only, globals.css). Not on
+          the By team panels: a grid always follows them. */}
       {healthView !== "current" ? (
-        <div className="flex-1 overflow-auto p-4">
+        <div className="board-end-room flex-1 overflow-auto p-4">
           {healthView === "burndown" ? (
             <BurndownView intervals={intervals} items={filteredItems} columns={columns} />
           ) : (
@@ -1194,7 +1198,7 @@ export function DashboardView({ orgId, projectId, projectKey, boardId }: Dashboa
       </div>
 
       {/* Desktop: react-grid-layout. Hidden via CSS below md. */}
-      <div className="hidden md:block flex-1 overflow-auto p-4">
+      <div className="board-end-room hidden md:block flex-1 overflow-auto p-4">
         <FitWidth>
           {(width) => (
             <GridLayout

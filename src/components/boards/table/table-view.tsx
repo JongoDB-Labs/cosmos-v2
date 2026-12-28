@@ -1123,7 +1123,8 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
       {/* Table */}
       <div
         className={cn(
-          "flex-1 overflow-auto",
+          // board-end-room: Team layout's end room for the Claude button (globals.css).
+          "board-end-room flex-1 overflow-auto",
           // Compact tightens the data-table's fixed cell padding (it hardcodes
           // md:py-3) so more rows fit on screen, PM-tool style.
           density === "compact" && "[&_td]:md:py-1.5 [&_th]:md:py-2",
@@ -1161,7 +1162,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
 
       {/* Bulk-action toolbar — floats over the table while rows are selected */}
       {selectedCount > 0 && (canBulkEdit || canBulkDelete) && (
-        <div className="pointer-events-none sticky bottom-4 z-20 flex justify-center px-4">
+        <div className="board-end-bar pointer-events-none sticky bottom-4 z-20 flex justify-center px-4">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border bg-popover/95 px-3 py-2 shadow-lg ring-1 ring-foreground/10 supports-backdrop-filter:backdrop-blur">
             <span className="text-xs font-medium text-foreground">
               {selectedCount} selected

@@ -156,7 +156,9 @@ export function CfdView({ orgId, projectId, projectKey, boardId }: CfdViewProps)
           </p>
         </div>
       ) : (
-      <div className="flex-1 p-4 min-h-0">
+      <div className="board-end-pad flex-1 p-4 min-h-0 [--board-end-base:1rem]">
+        {/* board-end-pad: Team layout's room for the Claude button, as padding
+            so the 100%-high chart shrinks instead of overflowing (globals.css). */}
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart
             data={cfdData}

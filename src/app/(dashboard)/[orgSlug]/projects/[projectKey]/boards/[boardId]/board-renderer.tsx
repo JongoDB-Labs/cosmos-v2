@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { BoardType } from "@prisma/client";
 import { KanbanBoard } from "@/components/boards/kanban/kanban-board";
 import { TableView } from "@/components/boards/table/table-view";
@@ -16,7 +16,7 @@ import { RaidView } from "@/components/boards/raid/raid-view";
 import { OkrBoard } from "@/components/okrs/okr-board";
 import { CeremonyBoard } from "@/components/boards/ceremony/ceremony-board";
 import { BoardIdsLiveRefresh } from "@/components/boards/shared/board-ids-live-refresh";
-import { LayoutBoardProvider } from "@/components/projects/team-layout-context";
+import { LayoutBoardProvider, useTeamLayout } from "@/components/projects/team-layout-context";
 
 export interface BoardViewProps {
   orgId: string;
@@ -104,6 +104,27 @@ interface BoardRendererProps extends BoardViewProps {
   boardType: BoardType;
 }
 
+/**
+ * Team layout only (USMCPO-109 B1): marks `<main>` while a board page is
+ * showing, so its bottom room for the floating Claude button goes away on
+ * desktop and each view's own scroll box carries that room instead
+ * (globals.css, `main[data-team-board]`). Set in an effect and removed in its
+ * cleanup: Next keeps visited pages mounted but hidden (`cacheComponents`), and
+ * React runs this cleanup when a page is hidden, so the mark never outlives the
+ * board on screen. Classic projects never set it.
+ */
+function TeamBoardMain() {
+  const { teamLayout } = useTeamLayout();
+  useEffect(() => {
+    if (!teamLayout) return;
+    const main = document.getElementById("main");
+    if (!main) return;
+    main.setAttribute("data-team-board", "");
+    return () => main.removeAttribute("data-team-board");
+  }, [teamLayout]);
+  return null;
+}
+
 export function BoardRenderer({ boardType, ...viewProps }: BoardRendererProps) {
   // Tells the views which board they render, for the Team layout team step
   // (`useEffectiveTeam`). Inert while a project's Team layout is off.
@@ -111,6 +132,7 @@ export function BoardRenderer({ boardType, ...viewProps }: BoardRendererProps) {
     <LayoutBoardProvider boardType={boardType} boardTeamId={viewProps.boardTeamId ?? null}>
       {/* Before the view: it marks old filter answers before the view reads them. */}
       <BoardIdsLiveRefresh orgId={viewProps.orgId} projectId={viewProps.projectId} />
+      <TeamBoardMain />
       {BOARD_VIEWS[boardType](viewProps)}
     </LayoutBoardProvider>
   );

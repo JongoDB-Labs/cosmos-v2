@@ -233,7 +233,9 @@ export function WidgetGrid({
           either; only removing both re-flows the layout. Both are kept because
           they say different things — static is "the reader cannot move this",
           noCompactor is "nothing moves it for them". */}
-      <div className="hidden flex-1 overflow-auto p-4 md:block" tabIndex={0}>
+      {/* board-end-room: the Dashboard's last block carries Team layout's end
+          room for the Claude button (globals.css). */}
+      <div className="board-end-room hidden flex-1 overflow-auto p-4 md:block" tabIndex={0}>
         {/* Measured on FitWidth's own unpadded wrapper, so the grid gets the
             room inside the `p-4` rather than overflowing it. */}
         <FitWidth>
