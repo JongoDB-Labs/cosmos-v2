@@ -42,7 +42,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
-vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff }));
+vi.mock("@/components/projects/team-layout-context", () => ({ useEffectiveTeam: () => h.eff, useTeamLayout: () => ({ teamLayout: false }) }));
 vi.mock("@/components/boards/shared/new-work-item-button", () => ({
   NewWorkItemButton: () => <button type="button">New work item</button>,
 }));

@@ -42,6 +42,7 @@ import {
   type BoardFilters,
 } from "@/components/boards/shared/filter-bar";
 import { useTeamStep, passesTeamStep, newItemTeamId } from "@/components/boards/shared/team-step";
+import { useTeamLayout } from "@/components/projects/team-layout-context";
 import { useCustomFields } from "@/hooks/use-custom-fields";
 import { useProjectStatuses } from "@/hooks/use-project-statuses";
 import { CardDetailSheet } from "@/components/work-items/card-detail-sheet";
@@ -698,6 +699,8 @@ function KanbanBoardInner({
   // Team layout (USMCPO-58 1b-ii): on a SCRUM board with the switch on, the
   // header's team replaces the FilterBar's team. Inactive → a pass-through.
   const teamStep = useTeamStep(filters, setFilters);
+  // Team layout names a sprint-only scope plainly ("Showing Sprint 12") in the query bar (USMCPO-109 B2).
+  const { teamLayout } = useTeamLayout();
   const presentLabelNames = useMemo(() => presentLabels(items), [items]);
   // One instant for the whole pass: reading the clock per item lets a date
   // filter change its mind mid-list across a midnight boundary.
@@ -731,10 +734,11 @@ function KanbanBoardInner({
     projectId,
     config: board?.config,
     sprint: filters.intervalId
-      ? { id: filters.intervalId, name: selectedInterval?.name, kind: selectedInterval?.intervalKind }
+      ? { id: filters.intervalId, name: selectedInterval?.name, kind: selectedInterval?.intervalKind, number: selectedInterval?.number }
       : null,
     scopePending: !!filters.intervalId && !intervalsSettled,
     rows: items as unknown as Record<string, unknown>[],
+    teamLayout,
   });
   // The same PI selection with the query language off: the PI's own work and
   // any sprint under it (3d90c48e). Work can be planned into a PI directly as
