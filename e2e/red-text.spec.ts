@@ -47,6 +47,7 @@ for (const c of CASES) {
       while (card && getComputedStyle(card).backgroundColor === "rgba(0, 0, 0, 0)") card = card.parentElement;
       return {
         classes: [...html.classList],
+        dangerVar: getComputedStyle(html).getPropertyValue("--danger").trim().toLowerCase(),
         osDark: matchMedia("(prefers-color-scheme: dark)").matches,
         color: getComputedStyle(el).color,
         danger,
@@ -60,6 +61,9 @@ for (const c of CASES) {
     expect(got.classes).toContain(c.theme);
     expect(got.osDark).toBe(c.theme === "dark");
 
+    // --danger itself is set (an unset one would leave the probe on the
+    // inherited text colour, and the equality below would still hold).
+    expect(got.dangerVar, "--danger is set").toMatch(/^#[0-9a-f]{6}$/);
     expect(got.color, "the text is painted with --danger").toBe(got.danger);
     expect(got.groundIsCard, "the nearest painted ground is the card").toBe(true);
     const r = contrastRatio(hex(got.color), hex(got.ground));

@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "fix",
-        text: "Error messages, overdue counts, delete links and other red text now use one darker red that is easy to read in every theme, light and dark. Before, some red text was too faint, mostly in dark mode.",
+        text: "Error messages, overdue counts, delete links and other red text now use one darker red that is easy to read in every theme, light and dark. Before, some red text was too faint, most of all in light mode.",
       },
       {
         kind: "fix",

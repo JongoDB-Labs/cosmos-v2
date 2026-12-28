@@ -4,8 +4,8 @@
 // tested to be readable (USMCPO-110).
 //
 // Before this, red text came in a dozen spellings: `text-destructive` and
-// `text-[var(--status-critical)]` (both the #EF4444 FILL colour, 3.76:1 on a
-// white page and worse in dark), Tailwind `text-red-500/600/700` with or
+// `text-[var(--status-critical)]` (both the #EF4444 FILL colour: 3.0–3.8:1 on every
+// light page, and under 4.5:1 on some dark ones), Tailwind `text-red-500/600/700` with or
 // without a `dark:` partner, `text-rose-600`, and tokens no stylesheet
 // defines (`--critical`, `--warning`, `--success`, `--status-warn` ...), whose
 // hex fallback was the only thing that ever showed. Status FILL tokens
@@ -37,12 +37,20 @@ const FILES = sources.map((f) => {
 /**
  * Tailwind v4 also accepts `text-(--x)`, `text-(color:--x)` and
  * `text-[color:var(--x)]`. Rewrite them to `text-[var(--x)]` so every rule
- * below sees one spelling. (None are used today.)
+ * below sees one spelling. Then fold the variables behind a named utility
+ * back to its name (`text-[var(--color-destructive)]` is `text-destructive`,
+ * `bg-[var(--status-critical)]` is `bg-destructive`, `bg-[var(--danger)]` is
+ * `bg-danger`), keeping any `/opacity`, so the
+ * `text-destructive`, `bg-destructive`, `text-danger/` and `bg-danger`
+ * rules see them too. (None are used today.)
  */
 function v4(text: string): string {
   return text
     .replace(/(?<![\w-])(text|bg)-\((?:color:)?(--[a-z0-9-]+)(,[^)]*)?\)/g, "$1-[var($2$3)]")
-    .replace(/(?<![\w-])(text|bg)-\[color:var\(/g, "$1-[var(");
+    .replace(/(?<![\w-])(text|bg)-\[color:var\(/g, "$1-[var(")
+    .replace(/(?<![\w-])(text|bg)-\[var\(--color-(destructive|danger)\)\]/g, "$1-$2")
+    .replace(/(?<![\w-])bg-\[var\(--(?:status-critical|destructive)\)\]/g, "bg-destructive")
+    .replace(/(?<![\w-])(text|bg)-\[var\(--danger\)\]/g, "$1-danger");
 }
 
 /** A variant prefix (`hover:`, `dark:`, `data-[x=y]:`, `*:[svg]:` ...) before a utility. */
@@ -61,9 +69,9 @@ type Rule = {
 
 const re = (src: string) => (text: string) => [...text.matchAll(new RegExp(src, "g"))].map((m) => m[0]);
 
-/** The Q3 priority/type chips (Noa: leave). Removed before the red/rose rule runs; pinned below. */
-const Q3_CHIP = "bg-red-500/20 text-red-400";
-const Q3_PINS = {
+/** The red priority/type chips, kept as they are on purpose (a light ink on its own tint). Removed before the red/rose rule runs; pinned below. */
+const RED_CHIP = "bg-red-500/20 text-red-400";
+const RED_CHIP_PINS = {
   "src/components/boards/calendar/calendar-view.tsx": 1,
   "src/components/boards/kanban/kanban-column.tsx": 1,
   "src/components/boards/shared/filter-bar.tsx": 2,
@@ -122,7 +130,7 @@ const RULES: Rule[] = [
   { name: "text-destructive (the #EF4444 fill) as text: use text-danger", find: re(`${PFX}text-destructive(?![\\w-])`) },
   {
     name: "Tailwind red/rose text: use text-danger",
-    find: (t) => re(`${PFX}text-(?:red|rose)-\\d+(?![\\w-])`)(t.split(Q3_CHIP).join("")),
+    find: (t) => re(`${PFX}text-(?:red|rose)-\\d+(?![\\w-])`)(t.split(RED_CHIP).join("")),
   },
   {
     name: "a status fill token as a text class: use its -text token",
@@ -185,45 +193,52 @@ describe("red text and status text (USMCPO-110)", () => {
     });
   }
 
-  it("the Q3 priority/type chips (bg-red-500/20 text-red-400) stay where they are, and nowhere new", () => {
+  it("the red priority/type chips (bg-red-500/20 text-red-400) stay where they are, and nowhere new", () => {
     const got: Record<string, number> = {};
     for (const { file, text } of FILES) {
-      const n = text.split(Q3_CHIP).length - 1;
+      const n = text.split(RED_CHIP).length - 1;
       if (n) got[file] = n;
     }
-    expect(got).toEqual(Q3_PINS);
+    expect(got).toEqual(RED_CHIP_PINS);
   });
 
   describe("each rule catches what it is for (fixtures)", () => {
-    const lint = (s: string) => RULES.flatMap((r) => r.find(v4(s)));
-    const BANNED = [
-      `className="text-destructive"`,
-      `className="hover:text-destructive"`,
-      `className="text-red-600 dark:text-red-400"`,
-      `className="dark:text-red-400"`,
-      `className="text-rose-600"`,
-      `className="text-[var(--status-done)]"`,
-      `className="text-[var(--status-critical,#ef4444)]"`,
-      `className="text-[var(--type-enabler)]"`,
-      `color: "var(--status-done)"`,
-      `style={{ color: \`var(--status-blocked)\` }}`,
-      `{ color: "var(--status-done, #16a34a)" }`,
-      `color: "var(--status-foo)"`,
-      `className="text-[var(--status-foo,#000)]"`,
-      `className="text-[var(--success,green)]"`,
-      `const c = "var(--warning, #d97706)";`,
-      `className="text-[var(--critical,#b91c1c)]"`,
-      `className="text-(--status-done)"`,
-      `className="text-(color:--status-done)"`,
-      `className="text-[color:var(--critical)]"`,
-      `className="hover:text-danger/50"`,
-      `className="text-danger/80"`,
-      `className="bg-danger"`,
-      `className="hover:bg-danger text-white"`,
-      `className="text-[#f59e0b]"`,
-      `<button className="rounded bg-destructive text-white" />`,
-      `<span className="bg-destructive text-destructive-foreground" />`,
-      `<span className={cn("x", "bg-destructive text-[#FFF]")} />`,
+    // Each fixture names the rule that must catch it, so one rule cannot
+    // break while another happens to flag the same string.
+    const BANNED: [fixture: string, rule: string][] = [
+      [`className="text-destructive"`, "text-destructive (the"],
+      [`className="hover:text-destructive"`, "text-destructive (the"],
+      [`className="text-red-600 dark:text-red-400"`, "red/rose"],
+      [`className="dark:text-red-400"`, "red/rose"],
+      [`className="text-rose-600"`, "red/rose"],
+      [`className="text-[var(--status-done)]"`, "as a text class"],
+      [`className="text-[var(--status-critical,#ef4444)]"`, "as a text class"],
+      [`className="text-[var(--type-enabler)]"`, "as a text class"],
+      [`color: "var(--status-done)"`, "inline text colour"],
+      [`style={{ color: \`var(--status-blocked)\` }}`, "inline text colour"],
+      [`{ color: "var(--status-done, #16a34a)" }`, "as a string value"],
+      [`color: "var(--status-foo)"`, "undeclared"],
+      [`className="text-[var(--status-foo,#000)]"`, "undeclared"],
+      [`className="text-[var(--success,green)]"`, "no stylesheet defines"],
+      [`const c = "var(--warning, #d97706)";`, "no stylesheet defines"],
+      [`className="text-[var(--critical,#b91c1c)]"`, "no stylesheet defines"],
+      [`className="text-(--status-done)"`, "as a text class"],
+      [`className="text-(color:--status-done)"`, "as a text class"],
+      [`className="text-[color:var(--critical)]"`, "no stylesheet defines"],
+      [`className="hover:text-danger/50"`, "opacity"],
+      [`className="text-danger/80"`, "opacity"],
+      [`className="bg-danger"`, "solid bg-danger"],
+      [`className="hover:bg-danger text-white"`, "solid bg-danger"],
+      [`className="text-[#f59e0b]"`, "hex text class"],
+      [`<button className="rounded bg-destructive text-white" />`, "white text"],
+      [`<span className="bg-destructive text-destructive-foreground" />`, "white text"],
+      [`<span className={cn("x", "bg-destructive text-[#FFF]")} />`, "white text"],
+      [`className="text-(--color-destructive)"`, "text-destructive (the"],
+      [`className="text-[var(--color-destructive)]"`, "text-destructive (the"],
+      [`className="text-(--danger)/50"`, "opacity"],
+      [`className="bg-(--danger)"`, "solid bg-danger"],
+      [`<span className="bg-[var(--status-critical)] text-white" />`, "white text"],
+      [`<span className="bg-(--color-destructive) text-white" />`, "white text"],
     ];
     const CONTROLS = [
       `className="text-danger"`,
@@ -238,9 +253,32 @@ describe("red text and status text (USMCPO-110)", () => {
       `className="bg-danger/10"`,
       `color: x ? "var(--status-blocked-text)" : "var(--text-muted)"`,
       `className="bg-red-500/20 text-red-400"`,
+      `className="text-(--danger)"`,
+      `className="bg-(--danger)/10"`,
     ];
-    for (const s of BANNED) it(`flags ${s}`, () => expect(lint(s).length).toBeGreaterThan(0));
+    const lint = (s: string) => RULES.flatMap((r) => r.find(v4(s)));
+    for (const [s, key] of BANNED) {
+      it(`"${key}" flags ${s}`, () => {
+        const rules = RULES.filter((r) => r.name.includes(key));
+        expect(rules).toHaveLength(1);
+        expect(rules[0].find(v4(s)).length).toBeGreaterThan(0);
+      });
+    }
     for (const s of CONTROLS) it(`passes ${s}`, () => expect(lint(s)).toEqual([]));
+  });
+
+  it("text-danger is the --danger ink (the @theme mapping danger-contrast.test.ts measures)", () => {
+    const css = readFileSync(join(ROOT, "src/app/globals.css"), "utf8");
+    const theme = css.slice(css.indexOf("@theme"), css.indexOf("}", css.indexOf("@theme")));
+    expect(theme).toMatch(/--color-danger:\s*var\(--danger\);/);
+  });
+
+  it("a --danger-fill hover fades it no further than danger-contrast.test.ts measures (90%)", () => {
+    const fades = FILES.flatMap(({ file, text }) =>
+      [...text.matchAll(/bg-\[var\(--danger-fill\)\]\/(\d+)/g)].map((m) => ({ file, pct: Number(m[1]) })),
+    );
+    expect(fades.length).toBeGreaterThan(0);
+    expect(fades.filter((f) => f.pct < 90)).toEqual([]);
   });
 });
 
@@ -288,7 +326,7 @@ const NEUTRAL_C = "text-[var(--status-neutral-text)]";
 const MUTED_12 = "bg-[color-mix(in_oklab,var(--text-muted)_12%,transparent)]";
 
 const ROWS: Row[] = [
-  // --- the 8 undefined colour names (finding 6), less the 4 state maps the component tests cover
+  // --- the 8 undefined colour names (none is declared anywhere), less the 4 state maps the component tests cover
   { file: SIGN_IN, anchor: "${ms.enabled ?", unit: "jsx", want: { className: [DONE_C] } },
   { file: SIGN_IN, anchor: "No trusted domains are set.", unit: "jsx", want: { className: [BLOCKED_C] } },
   { file: SIGN_IN, anchor: "(ms?.warnings ?? []).map(", unit: "jsx", want: { className: [BLOCKED_C] } },
@@ -350,7 +388,7 @@ const ROWS: Row[] = [
   { file: "src/components/pm-dashboard/risk-tracker.tsx", anchor: 'label: "Medium"', unit: "object", want: { color: [BLOCKED_T] } },
   { file: "src/components/import/work-item-import-wizard.tsx", anchor: '<CheckCircle2 className="mx-auto mb-3', unit: "jsx", want: { className: [DONE_C] } },
   { file: "src/components/import/import-wizard.tsx", anchor: '<CheckCircle2 className="mx-auto mb-3', unit: "jsx", want: { className: [DONE_C] } },
-  // --- props and maps (D, E)
+  // --- props and maps
   { file: RAID, anchor: 'columnLabel: "Risks"', unit: "object", want: { ink: ["var(--danger)"] } },
   { file: TIMELINE, anchor: 'label="Critical path"', unit: "jsx", want: { accent: ["var(--danger)"] } },
   { file: TIMELINE, anchor: 'label="Blocked"', unit: "jsx", want: { accent: ["var(--danger)"] } },
@@ -365,12 +403,12 @@ const ROWS: Row[] = [
     unit: "jsx",
     want: { className: ["bg-[var(--status-blocked)]/12", BLOCKED_C] },
   },
-  // --- hand-built neutral chips (G)
+  // --- hand-built neutral chips
   { file: RAID, anchor: "{priorityLabel[item.priority]}", unit: "jsx", want: { className: [NEUTRAL_C, MUTED_12] } },
   { file: RAID, anchor: "{prettifyStatus(item.columnKey)}", unit: "jsx", want: { className: [NEUTRAL_C, MUTED_12] } },
   { file: RAID, anchor: 'label="Unclassified"', unit: "jsx", want: { ink: [NEUTRAL_T] } },
   { file: STAFFING, anchor: /^\s+Pending$/m, unit: "jsx", want: { "style.color": [NEUTRAL_T] } },
-  // --- red text on a solid red-100 chip (D): both grounds stay, the ink is --danger
+  // --- red text on a solid red-100 chip: both grounds stay, the ink is --danger
   {
     file: "src/components/meetings/meeting-detail.tsx",
     anchor: 'label: "Cancelled"',
@@ -390,7 +428,7 @@ const ROWS: Row[] = [
     unit: "object",
     want: { REJECTED: ["bg-red-100", "text-danger", "dark:bg-red-900"] },
   },
-  // --- the hover card's "Started Nd late" (E)
+  // --- the hover card's "Started Nd late"
   { file: TIMELINE, anchor: "Started {sd}d late", unit: "jsx", want: { className: [BLOCKED_C] } },
 ];
 
