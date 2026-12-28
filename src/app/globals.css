@@ -425,6 +425,54 @@
   background-color: var(--text);
 }
 
+/* Team layout boards run to the window bottom (USMCPO-109 B1). On a Team
+ * layout board page `<main>` carries `data-team-board` (BoardRenderer), so on
+ * desktop it drops its bottom room for the floating Claude button and each
+ * view's own scroll box carries that room instead, at its end, so the last
+ * card or row still scrolls clear of the button. Unlayered on purpose: these
+ * must beat `<main>`'s Tailwind `md:pb-*` utilities, which live in a layer.
+ * `48rem` is Tailwind 4's `md`, the breakpoint `<main>`'s padding switches at.
+ * Every rule is under `main[data-team-board]`, so classic boards, non-board
+ * pages and phones are untouched. */
+@media (width >= 48rem) {
+  main[data-team-board] {
+    padding-bottom: 0;
+    scroll-padding-bottom: 0;
+  }
+  /* A spacer, not padding: it adds to the box's own bottom gutter instead of
+   * replacing it, works where Safari ignores a flex column's bottom padding,
+   * and is 0 when the button is hidden. `--board-end-gap` cancels a flex
+   * `gap` before it (the swimlane box). */
+  main[data-team-board] .board-end-room {
+    scroll-padding-bottom: var(--cosmos-launcher-clear, 0px);
+  }
+  main[data-team-board] .board-end-room::after {
+    content: "";
+    display: block;
+    flex-shrink: 0;
+    height: var(--cosmos-launcher-clear, 0px);
+    margin-top: calc(-1 * var(--board-end-gap, 0px));
+  }
+  /* Padding where a spacer does not fit: a flex row (Gantt) would put it beside
+   * the content, and a 100%-high chart (CFD) would be pushed out of its box.
+   * `--board-end-base` is the box's own bottom padding, kept. */
+  main[data-team-board] .board-end-pad {
+    padding-bottom: calc(var(--board-end-base, 0px) + var(--cosmos-launcher-clear, 0px));
+    scroll-padding-bottom: var(--cosmos-launcher-clear, 0px);
+  }
+  /* A sticky bar at a board's bottom (Table's bulk actions) stays above the
+   * button, where `<main>`'s room used to hold it; wide bars reach the
+   * button's corner on narrow desktops. */
+  main[data-team-board] .board-end-bar {
+    bottom: calc(1rem + var(--cosmos-launcher-clear, 0px));
+  }
+  /* Keyboard room only, for a box that scrolls but whose end is a child's
+   * spacer (the project content box under a Dashboard). */
+  main[data-team-board] .board-scroll-room {
+    scroll-padding-bottom: var(--cosmos-launcher-clear, 0px);
+  }
+}
+
 @keyframes shimmer {
   100% { transform: translateX(100%); }
 }

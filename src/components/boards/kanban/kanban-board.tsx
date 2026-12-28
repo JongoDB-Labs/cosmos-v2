@@ -1627,7 +1627,7 @@ function KanbanBoardInner({
           // across lanes (a drop changes columnKey/status; the lane it lands in
           // follows from the unchanged grouping attribute).
           <div
-            className="flex flex-col gap-4 overflow-auto flex-1 p-4"
+            className="board-end-room flex flex-col gap-4 overflow-auto flex-1 p-4 [--board-end-gap:1rem]"
             onClick={handleBackgroundClick}
           >
             {lanes.map((lane) => (
@@ -1709,6 +1709,7 @@ function KanbanBoardInner({
                 onCtrlSelect={ctrlSelect}
                 onRangeSelect={handleRangeSelect}
                 unavailable={isUnavailable(col.key)}
+                endRoom
               />
             ))}
           </div>

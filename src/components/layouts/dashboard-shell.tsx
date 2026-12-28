@@ -163,7 +163,9 @@ export function DashboardShell({ user, orgs, isSystemAdmin = false, children }: 
           // scrolled clear too) keeps the page's last row out from under the
           // corner assistant button, which never moves (see
           // FloatingAgentBubble's --cosmos-launcher-clear). Phones add the
-          // bottom nav's height.
+          // bottom nav's height. On a Team layout board on desktop, BoardRenderer
+          // marks this element and globals.css moves the room into the board's
+          // own scroll box (`main[data-team-board]`).
           className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-[calc(4rem+env(safe-area-inset-bottom)+var(--cosmos-launcher-clear,0px))] scroll-pb-[calc(4rem+env(safe-area-inset-bottom)+var(--cosmos-launcher-clear,0px))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary)] md:pb-[var(--cosmos-launcher-clear,0px)] md:scroll-pb-[var(--cosmos-launcher-clear,0px)]"
           // Focusable because it is the page's scroll container: a long page
           // with nothing focusable in view could not be scrolled from the

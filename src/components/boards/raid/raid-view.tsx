@@ -518,7 +518,7 @@ function RaidColumn({
       </div>
 
       {/* Cards — this area is the column's drop zone. */}
-      <div ref={setNodeRef} className="flex-1 overflow-y-auto px-2 pb-2 space-y-2 min-h-[60px]">
+      <div ref={setNodeRef} className="board-end-room flex-1 overflow-y-auto px-2 pb-2 space-y-2 min-h-[60px]">
         {items.map((item) => (
           <RaidCard
             key={item.id}

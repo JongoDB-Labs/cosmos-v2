@@ -172,3 +172,23 @@ describe("KanbanColumn while a card that can't move here is dragged", () => {
     expect(col.className).not.toContain("opacity-40");
   });
 });
+
+describe("KanbanColumn end room (USMCPO-109 B1)", () => {
+  afterEach(() => cleanup());
+  const list = (endRoom?: boolean) => {
+    render(
+      <DndContext>
+        <KanbanColumn column={makeColumn()} items={[]} members={[]} onCardClick={vi.fn()} endRoom={endRoom} />
+      </DndContext>,
+    );
+    return screen.getByTestId("kanban-column-todo");
+  };
+
+  it("the card list carries the end room only when asked (the flat board's columns)", () => {
+    expect(list(true).className).toContain("board-end-room");
+  });
+
+  it("a swimlane's columns (no endRoom) get none, so lanes do not grow", () => {
+    expect(list().className).not.toContain("board-end-room");
+  });
+});

@@ -49,7 +49,7 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.593.0",
+    version: "2.593.1",
     date: "2026-12-28",
     title: "Easier-to-read status colours on every skin",
     highlights: [
@@ -60,6 +60,17 @@ const RELEASES: Release[] = [
       {
         kind: "fix",
         text: "Atelier now stays fully light when your theme is set to System and your computer is in dark mode.",
+      },
+    ],
+  },
+  {
+    version: "2.593.0",
+    date: "2026-12-28",
+    title: "Team layout boards use the whole window",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Team layout: boards now run to the bottom of the window. The room for the Claude button moved inside each board, so you can still scroll the last card or row clear of it. Classic projects and phones do not change.",
       },
     ],
   },

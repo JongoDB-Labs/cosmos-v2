@@ -2174,7 +2174,10 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
         ref={scrollRef}
         onScroll={onScroll}
         onWheel={onWheel}
-        className="relative flex flex-1 items-start overflow-auto"
+        // board-end-pad: Team layout's room for the Claude button, as padding
+        // (a spacer would sit beside this flex row). Full screen pads its own
+        // fixed wrapper instead.
+        className={cn("relative flex flex-1 items-start overflow-auto", !fullscreen && "board-end-pad")}
       >
         {/* Left column - item labels. Narrower on phones so the chart isn't
             crowded off-screen; the SVG rows align by height, not this width. */}
