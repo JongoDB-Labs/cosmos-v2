@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "fix",
-        text: "Status badges are easier to read on every skin, in light and dark mode, including on highlighted rows. Red error text is a deeper red.",
+        text: "Status badges are easier to read on every skin, in light and dark mode, including on highlighted rows. Red error text is easier to read.",
       },
       {
         kind: "fix",

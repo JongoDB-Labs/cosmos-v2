@@ -37,7 +37,7 @@ const GATES = GLOBAL_RULES.filter((r) => r.path.includes(OS_DARK));
 const EXPECTED: Array<{ match: RegExp; spec: [number, number, number]; what: string }> = [
   { match: /^&:where\(/, spec: [0, 0, 0], what: "the `dark:` variant (the utility adds its own)" },
   { match: /^:root:not\(\.light\)\S*$/, spec: [0, 2, 0], what: "the dark token block" },
-  { match: /^:where\(.*\) \.pc-chip$/, spec: [0, 1, 0], what: "the person-chip ink" },
+  { match: /^:where\(.*\) \.pc-chip$/, spec: [0, 1, 0], what: "the program-calendar chip ink" },
 ];
 /** Exceptions: these gates do not need to exclude a skin, and why. */
 const EXCEPTIONS: Array<{ match: RegExp; why: string }> = [

@@ -5,7 +5,7 @@ import { DANGER, SKIN_PRESETS } from "./skins";
 import { GLOBAL_RULES, MODES, OS_DARK, SKIN_RULES, over, resolve } from "./cascade.testkit";
 
 /**
- * `--danger` (red text: over-100% people, overdue counts, form errors) must
+ * `--danger` (red text: over-100% people, overdue counts, staffing pills) must
  * clear WCAG AA, 4.5:1, on every ground, in every skin and mode (USMCPO-92),
  * and on the red tints red text sits on (USMCPO-110).
  *
@@ -24,7 +24,7 @@ const PAGE = ["--bg", "--surface", "--overlay"] as const;
  */
 const RED_TINTS = ["--status-critical", "#fb2c36", "#ff2056"];
 const MAX_TINT = { light: 20, dark: 30 } as const;
-/** Solid red grounds under `text-danger`: `bg-red-100` and `dark:bg-red-900` (time-tracker, meeting-detail, meetings-list). */
+/** Solid red grounds that red text sits on: `bg-red-100` and `dark:bg-red-900` (time-tracker, meeting-detail, meetings-list). */
 const SOLID = { light: "#ffe2e2", dark: "#82181a" } as const;
 
 const schemeOf = (t: Record<string, string>) => (t["color-scheme"] === "dark" ? "dark" : "light");

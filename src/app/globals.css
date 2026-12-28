@@ -113,6 +113,10 @@
 
   --status-progress: #3B82F6;
   --status-review: #06B6D4;
+  /* Batch-timeline warning bars and diamonds (USMCPO-110). One value for every
+   * skin and mode: clears 3:1 against the page in light and dark, and stays
+   * apart from the `bg-primary` bars (batch-timeline-bar.test.ts). */
+  --status-review-bar: #0891B2;
   --status-done: #10B981;
   --status-blocked: #F59E0B;
   --status-critical: #EF4444;
