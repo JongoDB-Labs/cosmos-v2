@@ -367,7 +367,7 @@ function SaveIndicator({ state }: { state: SaveState }) {
   const text =
     state.kind === "saving" ? "Saving draft…" : state.kind === "saved" ? "Draft saved" : state.kind === "error" ? "Not saved" : "";
   return (
-    <span role="status" aria-live="polite" className={cn("text-xs text-muted-foreground", state.kind === "error" && "text-red-500")}>
+    <span role="status" aria-live="polite" className={cn("text-xs text-muted-foreground", state.kind === "error" && "text-danger")}>
       {text}
     </span>
   );

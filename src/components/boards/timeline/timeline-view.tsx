@@ -1788,7 +1788,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
         CRITICAL_MODES.find((m) => m.key === criticalMode)?.hint ??
         "Highlight the driving chain of dependencies"
       }
-      accent="var(--status-critical)"
+      accent="var(--danger)"
     />
     {/* What "critical" MEANS is a judgement about the plan, not something
         this board can decide — so the definition is the user's, and the
@@ -1847,7 +1847,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
       icon={<Ban className="size-3.5" />}
       label="Blocked"
       title="Show impeded work in red, with arrows to whatever is blocking it"
-      accent="var(--status-critical)"
+      accent="var(--danger)"
     />
     <LensToggle
       active={hideDone}
@@ -1855,7 +1855,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
       icon={<EyeOff className="size-3.5" />}
       label={HIDE_DONE_LABEL}
       title="Drop finished work from the chart so what is still in play has room"
-      accent="var(--status-done)"
+      accent="var(--status-done-text)"
     />
     <LensToggle
       active={showDeps}
@@ -1878,7 +1878,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
         type="button"
         onClick={() => setShowDeps(true)}
         title="A predecessor still finishes after the item waiting on it. Show the dependency arrows."
-        className="inline-flex items-center gap-1.5 rounded-md border border-[var(--status-critical)]/40 bg-[var(--status-critical)]/10 px-2 py-1 text-xs font-medium text-[var(--status-critical)] transition-colors hover:bg-[var(--status-critical)]/20"
+        className="inline-flex items-center gap-1.5 rounded-md border border-[var(--status-critical)]/40 bg-[var(--status-critical)]/10 px-2 py-1 text-xs font-medium text-danger transition-colors hover:bg-[var(--status-critical)]/20"
       >
         <AlertTriangle className="size-3.5" />
         {violations.length} scheduling{" "}
@@ -3306,7 +3306,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
                 <p>
                   Type: {hoveredItem.workItemType?.name ?? "Unknown"}
                   {hoveredItem.workCategory === "ENABLER" && (
-                    <span className="ml-1 rounded-sm bg-[var(--type-enabler)]/15 px-1 text-[var(--type-enabler)]">
+                    <span className="ml-1 rounded-sm bg-[var(--type-enabler)]/15 px-1 text-[var(--status-review-text)]">
                       Enabler
                     </span>
                   )}
@@ -3337,7 +3337,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
                       if (slip === null) return null;
                       if (slip === 0) return <p>Finished on plan</p>;
                       return (
-                        <p className={slip > 0 ? "text-[var(--status-critical)]" : "text-[var(--status-done)]"}>
+                        <p className={slip > 0 ? "text-danger" : "text-[var(--status-done-text)]"}>
                           {slip > 0 ? `Finished ${slip}d late` : `Finished ${-slip}d early`}
                         </p>
                       );
@@ -3349,7 +3349,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
                     if (left === 0) return <p>Due today</p>;
                     if (left > 0) return <p>{left}d left</p>;
                     return (
-                      <p className="text-[var(--status-critical)]">{-left}d past due</p>
+                      <p className="text-danger">{-left}d past due</p>
                     );
                   })()}
                 {/* Start delta — Actual Start later than Planned Start (slow start). */}
@@ -3374,7 +3374,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
                     const recovered =
                       hoveredItem.completedAt != null && fSlip != null && fSlip <= 0;
                     return (
-                      <p className="text-[#f59e0b]">
+                      <p className="text-[var(--status-blocked-text)]">
                         Started {sd}d late{recovered ? " — recovered ✓" : ""}
                       </p>
                     );

@@ -291,7 +291,7 @@ export function FeedbackDetailDialog({
                         title="Delete"
                         onClick={() => setConfirmDeleteId(detailItem.id)}
                       >
-                        <Trash2 className="h-4 w-4 text-destructive" />
+                        <Trash2 className="h-4 w-4 text-danger" />
                       </Button>
                       {canManage && (
                         <Select

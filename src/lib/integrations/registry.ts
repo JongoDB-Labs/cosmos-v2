@@ -20,12 +20,12 @@ export const CATEGORY_META: Record<
   hr:             { label: "HR & People",             order: 8,  tint: "bg-orange-500/15 text-orange-600 dark:text-orange-400" },
   support:        { label: "Support & Helpdesk",      order: 9,  tint: "bg-teal-500/15 text-teal-600 dark:text-teal-400" },
   storage:        { label: "Storage & Files",         order: 10, tint: "bg-amber-500/15 text-amber-600 dark:text-amber-400" },
-  docs_esign:     { label: "Docs & eSign",            order: 11, tint: "bg-rose-500/15 text-rose-600 dark:text-rose-400" },
+  docs_esign:     { label: "Docs & eSign",            order: 11, tint: "bg-rose-500/15 text-danger" },
   marketing:      { label: "Marketing",               order: 12, tint: "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400" },
   analytics:      { label: "Analytics & BI",          order: 13, tint: "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400" },
   identity:       { label: "Identity & SSO",          order: 14, tint: "bg-slate-500/15 text-slate-600 dark:text-slate-400" },
   automation:     { label: "Automation & iPaaS",      order: 15, tint: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400" },
-  gov:            { label: "Government & Defense",     order: 16, tint: "bg-red-500/15 text-red-600 dark:text-red-400" },
+  gov:            { label: "Government & Defense",     order: 16, tint: "bg-red-500/15 text-danger" },
 };
 
 export interface IntegrationProvider {

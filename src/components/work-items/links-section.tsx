@@ -232,7 +232,7 @@ export function WorkItemLinksSection({
                     type="button"
                     onClick={() => removeLink(l.id)}
                     aria-label="Remove link"
-                    className="shrink-0 text-muted-foreground opacity-100 hover:text-destructive sm:opacity-0 sm:group-hover/link:opacity-100"
+                    className="shrink-0 text-muted-foreground opacity-100 hover:text-danger sm:opacity-0 sm:group-hover/link:opacity-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

@@ -88,7 +88,7 @@ function NumberingEditor({
           aria-invalid={!!patternError}
         />
         {patternError ? (
-          <p className="text-xs text-destructive">{patternError}</p>
+          <p className="text-xs text-danger">{patternError}</p>
         ) : example ? (
           <p className="text-xs text-muted-foreground">
             The first project this year would be <span className="font-mono">{example}</span>
@@ -115,7 +115,7 @@ function NumberingEditor({
           aria-invalid={!!nameError}
         />
         {nameError ? (
-          <p className="text-xs text-destructive">{nameError}</p>
+          <p className="text-xs text-danger">{nameError}</p>
         ) : np && example ? (
           <p className="text-xs text-muted-foreground">
             e.g. {applyNamePattern(np, { name: "Riverside Library", number: example })}

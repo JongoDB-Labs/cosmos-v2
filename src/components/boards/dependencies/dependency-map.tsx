@@ -321,7 +321,7 @@ export function DependencyMap({ orgId, projectId, projectKey }: DependencyMapPro
           <title>{status.label}</title>
         </circle>
         {inInterval && (
-          <text x={NODE_W - 26} y={NODE_H - 8} style={{ fontSize: 11 }} fill="var(--status-critical)">
+          <text x={NODE_W - 26} y={NODE_H - 8} style={{ fontSize: 11 }} fill="var(--danger)">
             ⟳
           </text>
         )}
@@ -352,7 +352,7 @@ export function DependencyMap({ orgId, projectId, projectKey }: DependencyMapPro
         <Stat icon={<Ban className="size-3.5 text-amber-500" />} label="blocked" value={graph.blockedCount} />
         <Stat icon={<Zap className="size-3.5 text-blue-500" />} label="blockers" value={graph.blockerCount} />
         {graph.cycleNodes.size > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-critical)]/10 px-2 py-0.5 text-xs font-medium text-[var(--status-critical)]">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--status-critical)]/10 px-2 py-0.5 text-xs font-medium text-danger">
             <AlertTriangle className="size-3.5" /> {graph.cycleNodes.size} in a cycle
           </span>
         )}
@@ -371,7 +371,7 @@ export function DependencyMap({ orgId, projectId, projectKey }: DependencyMapPro
         <span className="flex items-center gap-1"><span className="inline-block size-2 rounded-full" style={{ background: "#22c55e" }} /> done</span>
         <span className="flex items-center gap-1"><span className="inline-block size-2 rounded-full" style={{ background: "#f59e0b" }} /> open</span>
         <span className="flex items-center gap-1"><span className="inline-block size-2 rounded-full" style={{ background: "#ef4444" }} /> overdue</span>
-        <span className="flex items-center gap-1 text-[var(--status-critical)]">⟳ cycle</span>
+        <span className="flex items-center gap-1 text-danger">⟳ cycle</span>
         <span className="ml-auto">Click a node to trace its chain</span>
       </div>
 

@@ -688,7 +688,7 @@ export function SecuritySettingsPanel({
                               s.status === "ACTIVE" &&
                                 "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
                               s.status === "REVOKED" &&
-                                "bg-red-500/15 text-red-700 dark:text-red-400"
+                                "bg-red-500/15 text-danger"
                             )}
                           >
                             {s.status}
@@ -812,7 +812,7 @@ export function SecuritySettingsPanel({
                               aria-label={`Remove ${entry.cidr}`}
                               onClick={() => setDeleteIpTarget(entry)}
                             >
-                              <Trash2 className="size-3 text-destructive" />
+                              <Trash2 className="size-3 text-danger" />
                             </Button>
                           </td>
                         </tr>
@@ -918,7 +918,7 @@ export function SecuritySettingsPanel({
                               aria-label={`Revoke token ${token.prefix}`}
                               onClick={() => setDeleteTokenTarget(token)}
                             >
-                              <Trash2 className="size-3 text-destructive" />
+                              <Trash2 className="size-3 text-danger" />
                             </Button>
                           </td>
                         </tr>
@@ -1211,7 +1211,7 @@ function CapField({
         {hint}
       </p>
       {problem && (
-        <p id={`${id}-problem`} className="text-xs text-red-700 dark:text-red-400">
+        <p id={`${id}-problem`} className="text-xs text-danger">
           {problem}
         </p>
       )}

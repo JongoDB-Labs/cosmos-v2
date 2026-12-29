@@ -343,6 +343,12 @@ describe("Blocked Work ages while the page sits open", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("a blocked item's age reads in the amber text ink (USMCPO-110)", () => {
+    render(<ImpedimentsPanel items={items} links={links} />);
+    const span = [...screen.getByTestId("blocked-vA").querySelectorAll("span")].find((e) => /day/.test(e.textContent ?? "")) as HTMLElement;
+    expect(span.className.split(/\s+/)).toContain("text-[var(--status-blocked-text)]");
+  });
+
   it("with `now` given: no timer and a fixed age", () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     vi.setSystemTime(new Date("2026-03-12T08:59:30.000Z"));

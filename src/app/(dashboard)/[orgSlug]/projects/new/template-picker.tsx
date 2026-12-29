@@ -71,7 +71,7 @@ export function TemplatePicker({
       )}
 
       {isError && (
-        <p className="text-sm text-destructive">
+        <p className="text-sm text-danger">
           Failed to load templates. Please try again.
         </p>
       )}

@@ -719,8 +719,8 @@ export function ProjectSettingsClient({
       {/* Danger zone */}
       <div className="rounded-lg border border-destructive/30">
         <div className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-3 rounded-t-lg">
-          <AlertTriangle className="h-4 w-4 text-destructive" />
-          <h3 className="text-sm font-semibold text-destructive">
+          <AlertTriangle className="h-4 w-4 text-danger" />
+          <h3 className="text-sm font-semibold text-danger">
             Danger zone
           </h3>
         </div>

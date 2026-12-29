@@ -196,7 +196,7 @@ export function CustomFieldInput({
       <Label id={labelId} htmlFor={labelId} className="text-xs">
         {field.name}
         {showRequiredMark && field.required && (
-          <span className="ml-0.5 text-destructive" aria-hidden>
+          <span className="ml-0.5 text-danger" aria-hidden>
             *
           </span>
         )}

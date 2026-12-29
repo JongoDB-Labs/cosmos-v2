@@ -78,7 +78,10 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
   const overCeiling = data.eacVsCeiling > 0;
   const eacTone = overCeiling ? CEILING : ACTUAL;
 
-  const cards: { label: string; value: string; sub: string; tone: string }[] = [
+  // `tone` is the card's top border; `ink`, when set, is its sub-line text.
+  // Over the ceiling the sub-line is red text, so it takes --danger, which
+  // clears 4.5:1; #dc2626 does not in dark mode (USMCPO-110).
+  const cards: { label: string; value: string; sub: string; tone: string; ink?: string }[] = [
     {
       label: "Contract Ceiling",
       value: money(data.ceiling),
@@ -102,6 +105,7 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
       value: money(data.eac),
       sub: `${money(Math.abs(data.eacVsCeiling))} ${overCeiling ? "over" : "under"} ceiling`,
       tone: eacTone,
+      ink: overCeiling ? "var(--danger)" : undefined,
     },
   ];
 
@@ -124,7 +128,7 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
           >
             <div className="text-xs uppercase tracking-wide text-[var(--text-muted)]">{c.label}</div>
             <div className="mt-1 text-2xl font-bold tabular-nums text-[var(--text)]">{c.value}</div>
-            <div className="mt-0.5 text-xs" style={{ color: c.tone }}>
+            <div className="mt-0.5 text-xs" style={{ color: c.ink ?? c.tone }}>
               {c.sub}
             </div>
           </div>
@@ -160,7 +164,7 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
                 y={data.ceiling}
                 stroke={CEILING}
                 strokeDasharray="5 4"
-                label={{ value: "Ceiling", position: "insideTopRight", fontSize: 10, fill: CEILING }}
+                label={{ value: "Ceiling", position: "insideTopRight", fontSize: 10, fill: "var(--danger)" }}
               />
               <ReferenceLine
                 y={data.funded}

@@ -310,9 +310,9 @@ function TemplatePicker({
                 </label>
               ),
             )}
-            {missing.length > 0 && <p className="text-xs text-destructive">This project has no status for &ldquo;{missing[0].label}&rdquo;. Add one in its workflow first.</p>}
+            {missing.length > 0 && <p className="text-xs text-danger">This project has no status for &ldquo;{missing[0].label}&rdquo;. Add one in its workflow first.</p>}
             {issues.length > 0 && (
-              <ul role="alert" className="list-disc pl-5 text-xs text-destructive">
+              <ul role="alert" className="list-disc pl-5 text-xs text-danger">
                 {issues.map((x, i) => (
                   <li key={i}>{x.message}</li>
                 ))}

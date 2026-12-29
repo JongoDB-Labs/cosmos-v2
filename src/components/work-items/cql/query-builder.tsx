@@ -720,7 +720,7 @@ function AskAi({ orgId, onQuery }: { orgId: string; onQuery: (cql: string) => vo
         <Sparkles className="h-3.5 w-3.5" aria-hidden /> {state.busy ? "Building…" : "Build query"}
       </Button>
       {(state.note || state.error) && (
-        <p role="status" className={cn("w-full text-xs", state.error ? "text-destructive" : "text-[var(--text-muted)]")}>
+        <p role="status" className={cn("w-full text-xs", state.error ? "text-danger" : "text-[var(--text-muted)]")}>
           {state.error ?? state.note}
         </p>
       )}

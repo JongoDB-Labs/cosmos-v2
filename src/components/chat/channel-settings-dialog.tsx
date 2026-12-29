@@ -231,7 +231,7 @@ export function ChannelSettingsDialog({
                   onClick={() => removeMember(m.userId)}
                   disabled={memberBusy}
                   aria-label={`Remove ${m.displayName}`}
-                  className="shrink-0 text-muted-foreground opacity-100 hover:text-destructive disabled:opacity-40 sm:opacity-0 sm:group-hover/m:opacity-100"
+                  className="shrink-0 text-muted-foreground opacity-100 hover:text-danger disabled:opacity-40 sm:opacity-0 sm:group-hover/m:opacity-100"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -300,7 +300,7 @@ export function ChannelSettingsDialog({
               <button
                 type="button"
                 onClick={() => setConfirmArchive(true)}
-                className="flex items-center gap-1.5 text-sm text-destructive hover:underline"
+                className="flex items-center gap-1.5 text-sm text-danger hover:underline"
               >
                 <Archive className="h-3.5 w-3.5" />
                 Archive channel

@@ -121,7 +121,7 @@ export function NewDmDialog({
               </button>
             ))}
           </div>
-          {error && <p className="text-xs text-destructive">{error}</p>}
+          {error && <p className="text-xs text-danger">{error}</p>}
           <div className="flex justify-end gap-2">
             <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
             <Button onClick={go} disabled={picked.length === 0}>

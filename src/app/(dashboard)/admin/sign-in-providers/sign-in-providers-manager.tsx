@@ -196,7 +196,7 @@ export function SignInProvidersManager() {
           <h3 className="text-sm font-semibold">Microsoft (Entra ID)</h3>
           {ms?.configured && (
             <span
-              className={`ml-auto inline-flex items-center gap-1 text-xs ${ms.enabled ? "text-[var(--status-success-text,green)]" : "text-[var(--text-muted)]"}`}
+              className={`ml-auto inline-flex items-center gap-1 text-xs ${ms.enabled ? "text-[var(--status-done-text)]" : "text-[var(--text-muted)]"}`}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               {ms.enabled ? "Configured · enabled" : "Configured · disabled"}
@@ -215,7 +215,7 @@ export function SignInProvidersManager() {
               aria-invalid={clientId.trim().length > 0 && !clientIdValid}
             />
             {clientId.trim().length > 0 && !clientIdValid && (
-              <p className="text-[11px] text-[var(--status-critical)]">
+              <p className="text-[11px] text-danger">
                 Should be a GUID — the Application (client) ID from the app&apos;s
                 Overview page (not the secret, not the tenant ID).
               </p>
@@ -292,7 +292,7 @@ export function SignInProvidersManager() {
               </p>
             )}
             {noTrustedDomains && (
-              <p role="status" className="text-[11px] font-medium text-[var(--status-warning-text,#b45309)]">
+              <p role="status" className="text-[11px] font-medium text-[var(--status-blocked-text)]">
                 No trusted domains are set. Unless your app registration sends the{" "}
                 <span className="font-mono">xms_edov</span> claim, people who already have
                 an account here can&apos;t sign in with Microsoft until they connect it from
@@ -337,7 +337,7 @@ export function SignInProvidersManager() {
           </div>
 
           {(ms?.warnings ?? []).length > 0 && (
-            <ul role="status" className="space-y-1 text-[11px] font-medium text-[var(--status-warning-text,#b45309)]">
+            <ul role="status" className="space-y-1 text-[11px] font-medium text-[var(--status-blocked-text)]">
               {(ms?.warnings ?? []).map((w) => (
                 <li key={w}>{w}</li>
               ))}
@@ -386,7 +386,7 @@ export function SignInProvidersManager() {
             {typeof window !== "undefined" ? window.location.origin : ""}
             {REDIRECT_HINT}
             {copied ? (
-              <CheckCircle2 className="h-3 w-3 text-[var(--status-success-text,green)]" />
+              <CheckCircle2 className="h-3 w-3 text-[var(--status-done-text)]" />
             ) : (
               <Copy className="h-3 w-3" />
             )}
@@ -400,7 +400,7 @@ export function SignInProvidersManager() {
           <h3 className="text-sm font-semibold">Google</h3>
           {status.google?.configured && (
             <span
-              className={`ml-auto inline-flex items-center gap-1 text-xs ${status.google.enabled ? "text-[var(--status-success-text,green)]" : "text-[var(--text-muted)]"}`}
+              className={`ml-auto inline-flex items-center gap-1 text-xs ${status.google.enabled ? "text-[var(--status-done-text)]" : "text-[var(--text-muted)]"}`}
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
               {status.google.enabled ? "Configured · enabled" : "Configured · disabled"}
@@ -480,7 +480,7 @@ export function SignInProvidersManager() {
             {typeof window !== "undefined" ? window.location.origin : ""}
             {GOOGLE_REDIRECT_HINT}
             {gCopied ? (
-              <CheckCircle2 className="h-3 w-3 text-[var(--status-success-text,green)]" />
+              <CheckCircle2 className="h-3 w-3 text-[var(--status-done-text)]" />
             ) : (
               <Copy className="h-3 w-3" />
             )}

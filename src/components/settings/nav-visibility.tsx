@@ -115,7 +115,7 @@ export function NavVisibility({
             Saved — reload to see the sidebar change.
           </span>
         )}
-        {error && <span className="text-sm text-red-600">{error}</span>}
+        {error && <span className="text-sm text-danger">{error}</span>}
       </div>
     </div>
   );

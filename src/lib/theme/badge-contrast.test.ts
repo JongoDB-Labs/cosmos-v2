@@ -195,3 +195,44 @@ describe("A status label on a tint of its own colour", () => {
     }
   }
 });
+
+/**
+ * Hand-built neutral chips (USMCPO-110): the neutral Badge ink,
+ * `--status-neutral-text`, on a `--text-muted` tint at a percentage other than
+ * the Badge's 12%. The percentages are read from the sources, and each pattern
+ * must be found once, so moving a tint cannot drop a site silently:
+ *   - the staffing tracker's "Pending" pill, 10%;
+ *   - the RAID board's column count chip, 14% of the column colour, which is
+ *     `--text-muted` for the Unclassified column.
+ */
+const NEUTRAL_TINT_SOURCES = [
+  { file: "src/components/pm-dashboard/staffing-tracker.tsx", re: /background: "color-mix\(in srgb, var\(--text-muted\) (\d+)%, transparent\)"/g },
+  { file: "src/components/boards/raid/raid-view.tsx", re: /backgroundColor: `color-mix\(in oklab, \$\{color\} (\d+)%, transparent\)`/g },
+];
+const neutralTints = NEUTRAL_TINT_SOURCES.map((s) => {
+  const hits = [...readFileSync(join(ROOT, s.file), "utf8").matchAll(s.re)];
+  return { file: s.file, found: hits.length, pct: Number(hits[0]?.[1]) };
+});
+
+describe("The neutral ink on a --text-muted tint (hand-built chips)", () => {
+  it("finds each tint once, and reads today's 10% and 14%", () => {
+    expect(neutralTints.map((n) => [n.file, n.found, n.pct])).toEqual([
+      [NEUTRAL_TINT_SOURCES[0].file, 1, 10],
+      [NEUTRAL_TINT_SOURCES[1].file, 1, 14],
+    ]);
+  });
+
+  for (const p of SKIN_PRESETS) {
+    for (const mode of MODES) {
+      it(`--status-neutral-text clears 4.5:1 on each tint over every ground: ${label(p.label, mode)}`, () => {
+        const t = resolve(p.id, mode);
+        const fails: string[] = [];
+        for (const n of neutralTints) {
+          const w = worst(t, t["--status-neutral-text"], t["--text-muted"], n.pct);
+          if (w.ratio < 4.5) fails.push(`${n.file} (${n.pct}%): ${w.where}: ${w.ratio.toFixed(2)}:1`);
+        }
+        expect(fails).toEqual([]);
+      });
+    }
+  }
+});

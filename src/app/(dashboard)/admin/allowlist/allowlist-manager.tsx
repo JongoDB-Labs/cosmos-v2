@@ -112,7 +112,7 @@ export function AllowlistManager() {
       </form>
 
       {error ? (
-        <p className="text-sm text-destructive">{error}</p>
+        <p className="text-sm text-danger">{error}</p>
       ) : null}
 
       <div className="rounded-md border">

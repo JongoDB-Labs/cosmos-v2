@@ -109,7 +109,7 @@ export function CommentItem({
                 <button
                   type="button"
                   aria-label="Delete comment"
-                  className="text-muted-foreground hover:text-destructive"
+                  className="text-muted-foreground hover:text-danger"
                   onClick={onDelete}
                 >
                   <Trash2 className="h-3 w-3" />

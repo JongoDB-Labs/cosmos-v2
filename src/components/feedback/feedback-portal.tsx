@@ -794,7 +794,7 @@ export function FeedbackPortal({ orgId }: { orgId: string }) {
                         type="button"
                         aria-label={`Remove ${a.filename}`}
                         onClick={() => removePending(a.id)}
-                        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-destructive text-[10px] leading-none text-white"
+                        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--danger-fill)] text-[10px] leading-none text-white"
                       >
                         ×
                       </button>

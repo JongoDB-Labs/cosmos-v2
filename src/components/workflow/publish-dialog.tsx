@@ -57,7 +57,7 @@ export function IssueList({ issues }: { issues: DefinitionIssue[] }) {
       {issues.map((i, n) => (
         <li key={n} className="flex items-start gap-2">
           {i.severity === "error" ? (
-            <CircleX className="mt-0.5 h-4 w-4 shrink-0 text-red-500" aria-label="Error" />
+            <CircleX className="mt-0.5 h-4 w-4 shrink-0 text-danger" aria-label="Error" />
           ) : (
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-label="Warning" />
           )}

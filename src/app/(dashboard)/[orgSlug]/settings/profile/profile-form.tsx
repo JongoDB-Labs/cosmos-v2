@@ -286,7 +286,7 @@ export function ProfileForm({ initial }: ProfileFormProps) {
             </Button>
             <span className={
               pushState === "subscribed"
-                ? "text-xs text-[var(--status-done)]"
+                ? "text-xs text-[var(--status-done-text)]"
                 : "text-xs text-[var(--text-muted)]"
             }>
               {pushState === "subscribed" ? "On" : "Off"}
@@ -299,7 +299,7 @@ export function ProfileForm({ initial }: ProfileFormProps) {
       </div>
 
       {error && (
-        <div className="rounded-md border border-[var(--status-critical)]/30 bg-[var(--status-critical)]/10 px-3 py-2 text-sm text-[var(--status-critical)]">
+        <div className="rounded-md border border-[var(--status-critical)]/30 bg-[var(--status-critical)]/10 px-3 py-2 text-sm text-danger">
           {error}
         </div>
       )}

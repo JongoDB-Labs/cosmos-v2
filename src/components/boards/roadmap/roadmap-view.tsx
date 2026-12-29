@@ -314,7 +314,7 @@ export function RoadmapView({ orgId, projectId, boardId }: RoadmapViewProps) {
                   <div className="mt-1.5 flex items-center gap-2 pl-5">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--border)]">
                       <div
-                        className="h-full rounded-full bg-[var(--status-ok,#22c55e)]"
+                        className="h-full rounded-full bg-[var(--status-done)]"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -420,7 +420,7 @@ function FeatureCard({
       <span
         className={cn(
           "mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full",
-          done ? "bg-[var(--status-ok,#22c55e)] text-white" : "border border-[var(--border)]",
+          done ? "bg-[var(--status-done)] text-white" : "border border-[var(--border)]",
         )}
       >
         {done && <Check className="size-2.5" />}

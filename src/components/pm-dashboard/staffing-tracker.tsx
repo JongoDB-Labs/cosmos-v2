@@ -41,8 +41,8 @@ function ndaOk(s: NdaStatus) { return s === "executed"; }
 
 /** Return inline style color token for a status pill. */
 function pillColor(ok: boolean, warn: boolean): string {
-  if (ok)   return "var(--success, #16a34a)";
-  if (warn)  return "var(--warning, #d97706)";
+  if (ok)   return "var(--status-done-text)";
+  if (warn)  return "var(--status-blocked-text)";
   return "var(--danger, #dc2626)";
 }
 
@@ -91,9 +91,9 @@ function OverallPill({ compliant }: { compliant: boolean }) {
     return (
       <span
         style={{
-          color: "var(--success, #16a34a)",
-          background: "color-mix(in srgb, var(--success, #16a34a) 12%, transparent)",
-          border: "1px solid color-mix(in srgb, var(--success, #16a34a) 30%, transparent)",
+          color: "var(--status-done-text)",
+          background: "color-mix(in srgb, var(--status-done-text) 12%, transparent)",
+          border: "1px solid color-mix(in srgb, var(--status-done-text) 30%, transparent)",
           borderRadius: "9999px",
           padding: "2px 8px",
           fontSize: "0.75rem",
@@ -108,7 +108,7 @@ function OverallPill({ compliant }: { compliant: boolean }) {
   return (
     <span
       style={{
-        color: "var(--text-muted)",
+        color: "var(--status-neutral-text)",
         background: "color-mix(in srgb, var(--text-muted) 10%, transparent)",
         border: "1px solid color-mix(in srgb, var(--text-muted) 25%, transparent)",
         borderRadius: "9999px",
@@ -339,28 +339,28 @@ function ComplianceSummary({ staff }: ComplianceSummaryProps) {
       </div>
 
       <div style={chipBase}>
-        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: cacPending > 0 ? "var(--warning, #d97706)" : "var(--text-muted)" }}>
+        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: cacPending > 0 ? "var(--status-blocked-text)" : "var(--text-muted)" }}>
           {cacPending}
         </span>
         <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>CAC issues</span>
       </div>
 
       <div style={chipBase}>
-        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: trainingBad > 0 ? "var(--warning, #d97706)" : "var(--text-muted)" }}>
+        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: trainingBad > 0 ? "var(--status-blocked-text)" : "var(--text-muted)" }}>
           {trainingBad}
         </span>
         <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Training incomplete</span>
       </div>
 
       <div style={chipBase}>
-        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: accessPending > 0 ? "var(--warning, #d97706)" : "var(--text-muted)" }}>
+        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: accessPending > 0 ? "var(--status-blocked-text)" : "var(--text-muted)" }}>
           {accessPending}
         </span>
         <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>Access pending</span>
       </div>
 
       <div style={chipBase}>
-        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: ndaBad > 0 ? "var(--warning, #d97706)" : "var(--text-muted)" }}>
+        <span style={{ fontSize: "0.85rem", fontWeight: 600, color: ndaBad > 0 ? "var(--status-blocked-text)" : "var(--text-muted)" }}>
           {ndaBad}
         </span>
         <span style={{ fontSize: "0.68rem", color: "var(--text-muted)" }}>NDAs not executed</span>

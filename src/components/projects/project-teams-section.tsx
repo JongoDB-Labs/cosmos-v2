@@ -224,7 +224,7 @@ export function ProjectTeamsSection({
                       disabled={busy}
                       onClick={() => deleteTeam(t.id, t.name)}
                     >
-                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                      <Trash2 className="h-3.5 w-3.5 text-danger" />
                     </Button>
                   )}
                 </div>

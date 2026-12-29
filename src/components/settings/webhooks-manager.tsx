@@ -524,7 +524,7 @@ export function WebhooksManager({ orgId }: WebhooksManagerProps) {
                     "flex items-center gap-2 rounded px-3 py-2 text-xs",
                     testResult.success
                       ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                      : "bg-red-500/10 text-red-700 dark:text-red-400"
+                      : "bg-red-500/10 text-danger"
                   )}
                 >
                   {testResult.success ? (
@@ -566,7 +566,7 @@ export function WebhooksManager({ orgId }: WebhooksManagerProps) {
                             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
                           )}
                           {delivery.status === "FAILED" && (
-                            <XCircle className="h-3.5 w-3.5 text-red-500" />
+                            <XCircle className="h-3.5 w-3.5 text-danger" />
                           )}
                           {delivery.status === "PENDING" && (
                             <Clock className="h-3.5 w-3.5 text-muted-foreground" />
@@ -665,7 +665,7 @@ export function WebhooksManager({ orgId }: WebhooksManagerProps) {
                 ))}
               </div>
               {errors.events && (
-                <p id="create-events-error" className="text-xs text-destructive">
+                <p id="create-events-error" className="text-xs text-danger">
                   {errors.events}
                 </p>
               )}
@@ -746,7 +746,7 @@ export function WebhooksManager({ orgId }: WebhooksManagerProps) {
                 ))}
               </div>
               {errors.events && (
-                <p id="edit-events-error" className="text-xs text-destructive">
+                <p id="edit-events-error" className="text-xs text-danger">
                   {errors.events}
                 </p>
               )}
@@ -769,7 +769,7 @@ export function WebhooksManager({ orgId }: WebhooksManagerProps) {
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-destructive" />
+              <AlertTriangle className="h-5 w-5 text-danger" />
               Delete Webhook
             </DialogTitle>
             <DialogDescription>

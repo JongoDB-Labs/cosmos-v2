@@ -102,7 +102,7 @@ const STATUS_ICON: Record<PreflightStatus, typeof CheckCircle2> = {
 const STATUS_CLASS: Record<PreflightStatus, string> = {
   pass: "text-green-600 dark:text-green-500",
   warn: "text-amber-600 dark:text-amber-500",
-  fail: "text-red-600 dark:text-red-500",
+  fail: "text-danger",
   unknown: "text-muted-foreground",
 };
 
@@ -370,7 +370,7 @@ const HEALTH_ICON: Record<HealthTone, typeof CheckCircle2> = {
 const HEALTH_CLASS: Record<HealthTone, string> = {
   ok: "text-green-600 dark:text-green-500",
   warn: "text-amber-600 dark:text-amber-500",
-  error: "text-red-600 dark:text-red-500",
+  error: "text-danger",
   muted: "text-muted-foreground",
 };
 
@@ -556,7 +556,7 @@ function UpdateModeCard() {
               : "A newer version is reported here and in the delivery activity feed, and waits for you to press Install."}
           </p>
           {save.isError && (
-            <p className="mt-2 text-sm text-destructive">
+            <p className="mt-2 text-sm text-danger">
               Could not save that. The setting is unchanged.
             </p>
           )}
@@ -712,7 +712,7 @@ function RegistryCard() {
           )}
         </div>
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p className="text-sm text-danger">{error}</p>}
 
         <p className="border-t pt-3 text-xs text-muted-foreground">
           Saving first lists the versions in the registry with these settings, and refuses anything that

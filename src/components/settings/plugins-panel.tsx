@@ -195,7 +195,7 @@ function PluginCard({
               </div>
             )}
             {!plugin.sectorCompatible && !plugin.enabled && (
-              <p className="mt-2 text-xs text-[var(--warning,#b45309)]">
+              <p className="mt-2 text-xs text-[var(--status-blocked-text)]">
                 Requires the {plugin.sectors.join(" / ")} sector.
               </p>
             )}
@@ -254,7 +254,7 @@ function ConfigField({
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-xs font-medium">
         {field.label}
-        {field.required && <span className="text-[var(--critical,#b91c1c)]"> *</span>}
+        {field.required && <span className="text-danger"> *</span>}
       </label>
       {field.type === "boolean" ? (
         <ToggleSwitch

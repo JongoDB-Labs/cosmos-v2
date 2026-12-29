@@ -99,7 +99,7 @@ export function BilledHoursCell({
         >
           <X className="size-3" />
         </Button>
-        {error && <span className="text-xs text-red-600">{error}</span>}
+        {error && <span className="text-xs text-danger">{error}</span>}
       </div>
     );
   }

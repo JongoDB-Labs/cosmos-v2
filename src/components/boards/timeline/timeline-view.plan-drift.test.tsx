@@ -877,3 +877,57 @@ describe("TimelineView — the hover card claims no verdict before the work ends
     expect(card()).toHaveTextContent(/Finished on plan/);
   });
 });
+
+// USMCPO-110: the lens chips and the hover card's status text use the readable
+// inks (--danger, the -text tokens), not the fill colours.
+describe("TimelineView — status text colours (USMCPO-110)", () => {
+  afterEach(() => {
+    cleanup();
+    activeItems = ITEMS;
+    activeLinks = [];
+    vi.clearAllMocks();
+  });
+
+  it("an active lens chip: the two red lenses read in --danger, Hide done in the green text ink", async () => {
+    renderTimeline();
+    await screen.findByText("Work Items");
+    const chip = (name: string) => {
+      const b = screen.getByRole("button", { name });
+      if (b.getAttribute("aria-pressed") !== "true") fireEvent.click(b);
+      return screen.getByRole("button", { name }) as HTMLElement;
+    };
+    for (const [name, ink] of [
+      ["Critical path", "var(--danger)"],
+      ["Blocked", "var(--danger)"],
+      ["Hide done", "var(--status-done-text)"],
+    ] as const) {
+      const b = chip(name);
+      expect([name, b.style.color, b.style.backgroundColor]).toEqual([name, ink, `color-mix(in srgb, ${ink} 12%, transparent)`]);
+    }
+  });
+
+  async function hover(items: unknown[], id: string) {
+    activeItems = items;
+    renderTimeline();
+    await screen.findByText("Work Items");
+    fireEvent.mouseOver(await screen.findByTestId(`gantt-bar-${id}`));
+    return screen.getByTestId("gantt-hover-card");
+  }
+
+  it("the hover card's Enabler label is the review text ink on the enabler tint", async () => {
+    const card = await hover([{ ...item(1, "2026-01-05", "2026-01-20"), id: "en", workCategory: "ENABLER" }], "en");
+    const label = [...card.querySelectorAll("span")].find((s) => s.textContent?.trim() === "Enabler") as HTMLElement;
+    expect(label.className).toMatch(/(^|\s)text-\[var\(--status-review-text\)\](\s|$)/);
+    expect(label.className).toMatch(/(^|\s)bg-\[var\(--type-enabler\)\]\/15(\s|$)/);
+  });
+
+  it("'Finished Nd late' is --danger and 'Started Nd late' the amber text ink", async () => {
+    const card = await hover(
+      [{ ...item(1, "2026-01-05", "2026-01-20"), id: "late", actualStart: "2026-01-08", completedAt: "2026-01-24" }],
+      "late",
+    );
+    const line = (re: RegExp) => [...card.querySelectorAll("p")].find((p) => re.test(p.textContent ?? "")) as HTMLElement;
+    expect(line(/Finished \d+d late/).className).toMatch(/(^|\s)text-danger(\s|$)/);
+    expect(line(/Started \d+d late/).className).toMatch(/(^|\s)text-\[var\(--status-blocked-text\)\](\s|$)/);
+  });
+});

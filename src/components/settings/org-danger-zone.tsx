@@ -59,8 +59,8 @@ export function OrgDangerZone({ orgId, orgName }: OrgDangerZoneProps) {
   return (
     <section className="rounded-lg border border-[var(--status-critical)]/40 bg-[var(--status-critical)]/5 p-5">
       <div className="mb-3 flex items-center gap-2">
-        <AlertTriangle className="h-4 w-4 text-[var(--status-critical)]" />
-        <h3 className="text-sm font-semibold text-[var(--status-critical)]">Danger zone</h3>
+        <AlertTriangle className="h-4 w-4 text-danger" />
+        <h3 className="text-sm font-semibold text-danger">Danger zone</h3>
       </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="max-w-xl">

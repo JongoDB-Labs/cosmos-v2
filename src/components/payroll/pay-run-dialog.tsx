@@ -131,7 +131,7 @@ export function PayRunDialog({
               <span className="text-muted-foreground">
                 {p.priced} entries priced
                 {p.unpriced > 0 && (
-                  <span className="text-destructive"> · {p.unpriced} with no pay rate (skipped)</span>
+                  <span className="text-danger"> · {p.unpriced} with no pay rate (skipped)</span>
                 )}
               </span>
               <span className="font-semibold tabular-nums">Total {fmt(p.total)}</span>

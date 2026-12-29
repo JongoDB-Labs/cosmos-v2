@@ -481,7 +481,7 @@ function RoleEditor({
                 placeholder="Finance approver"
                 aria-invalid={!!nameError}
               />
-              {nameError && <p className="text-xs text-destructive">{nameError}</p>}
+              {nameError && <p className="text-xs text-danger">{nameError}</p>}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="role-key">Key</Label>
@@ -496,7 +496,7 @@ function RoleEditor({
                 placeholder="finance_approver"
                 aria-invalid={!!keyError}
               />
-              {keyError && <p className="text-xs text-destructive">{keyError}</p>}
+              {keyError && <p className="text-xs text-danger">{keyError}</p>}
             </div>
           </div>
           <div className="space-y-1.5">
@@ -605,7 +605,7 @@ function RoleEditor({
             )}
           </div>
         </div>
-        {generalError && <p className="text-xs text-destructive">{generalError}</p>}
+        {generalError && <p className="text-xs text-danger">{generalError}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button

@@ -202,7 +202,7 @@ function statusBadge(status: ControlStatus) {
       icon: <CircleDot className="size-3" />,
     },
     FAILED: {
-      className: "bg-red-500/15 text-red-700 dark:text-red-400",
+      className: "bg-red-500/15 text-danger",
       icon: <AlertTriangle className="size-3" />,
     },
     NOT_APPLICABLE: {
@@ -429,7 +429,7 @@ function ControlFormDialog({
                         <button
                           type="button"
                           onClick={() => removeEvidence(idx)}
-                          className="shrink-0 text-muted-foreground hover:text-destructive"
+                          className="shrink-0 text-muted-foreground hover:text-danger"
                         >
                           <X className="size-3" />
                         </button>
@@ -682,8 +682,8 @@ export function ComplianceDashboard({ orgId }: { orgId: string }) {
               </p>
             </div>
             <div className="rounded-lg border bg-card p-3">
-              <p className="text-xs text-red-700 dark:text-red-400 font-medium">Failed</p>
-              <p className="text-2xl font-bold mt-1 text-red-700 dark:text-red-400">
+              <p className="text-xs text-danger font-medium">Failed</p>
+              <p className="text-2xl font-bold mt-1 text-danger">
                 {summary.totals.failed}
               </p>
             </div>
@@ -851,7 +851,7 @@ export function ComplianceDashboard({ orgId }: { orgId: string }) {
                             size="icon-xs"
                             onClick={() => setDeleteTarget(ctrl)}
                           >
-                            <Trash2 className="size-3 text-destructive" />
+                            <Trash2 className="size-3 text-danger" />
                           </Button>
                         </div>
                       </td>

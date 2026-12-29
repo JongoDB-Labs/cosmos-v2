@@ -81,3 +81,31 @@ describe("MessageItem timestamps (FR 78b5b1bd)", () => {
     ).toBeNull();
   });
 });
+
+describe("MessageItem delete confirm (USMCPO-110)", () => {
+  it("the confirm button is opaque white on the dark red fill, also at its hover", () => {
+    const noop = vi.fn();
+    render(
+      <MessageItem
+        message={makeMessage()}
+        author={{ displayName: "Ada", avatarUrl: null }}
+        isOwn
+        currentUserId="u1"
+        refMap={new Map() as RefMap}
+        isPinned={false}
+        grouped={false}
+        showTimestamp
+        onEdit={noop}
+        onDelete={noop}
+        onReact={noop}
+        onOpenThread={noop}
+        onTogglePin={noop}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const confirm = screen.getAllByRole("button", { name: "Delete" }).find((b) => b.className.includes("danger-fill")) as HTMLElement;
+    const classes = confirm.className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["bg-[var(--danger-fill)]", "hover:bg-[var(--danger-fill)]/90", "text-white"]));
+    expect(classes.filter((c) => c.startsWith("text-white/") || c.includes("bg-destructive"))).toEqual([]);
+  });
+});

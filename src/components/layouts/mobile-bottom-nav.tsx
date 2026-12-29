@@ -91,7 +91,7 @@ export function MobileBottomNav({
                   )}
                 />
                 {totalUnread > 0 && (
-                  <span className="absolute -top-1 -right-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[8px] font-bold text-destructive-foreground">
+                  <span className="absolute -top-1 -right-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[var(--danger-fill)] px-1 text-[8px] font-bold text-white">
                     {totalUnread > 9 ? "9+" : totalUnread}
                   </span>
                 )}

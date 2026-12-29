@@ -135,3 +135,42 @@ describe("RaidView", () => {
     expect(props.initialLabels).toEqual(["risk"]);
   });
 });
+
+describe("RaidView colours (USMCPO-110)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  /** A column's header count chip. */
+  const countChip = (testId: string) =>
+    within(screen.getByTestId(testId)).getByText("1", { selector: "span.rounded-full" }) as HTMLElement;
+
+  it("the Risks count chip reads in --danger on its red tint", async () => {
+    renderRaid();
+    await screen.findByText("A real risk");
+    const chip = countChip("raid-col-risk");
+    expect(chip.style.color).toBe("var(--danger)");
+    expect(chip.style.backgroundColor).toBe("color-mix(in oklab, rgb(239, 68, 68) 14%, transparent)"); // #ef4444
+  });
+
+  it("the Unclassified count chip reads in the neutral ink, on its --text-muted tint", async () => {
+    renderRaid();
+    await screen.findByText("Loose item");
+    const chip = countChip("raid-col-none");
+    expect(chip.style.color).toBe("var(--status-neutral-text)");
+    expect(chip.style.backgroundColor).toBe("color-mix(in oklab, var(--text-muted) 14%, transparent)");
+  });
+
+  it("the priority and status chips on the Risk column's one card read in the neutral ink, on the --text-muted tint", async () => {
+    renderRaid();
+    await screen.findByText("A real risk");
+    // Cards have no test id; the Risk column holds only this card.
+    const column = screen.getByTestId("raid-col-risk");
+    for (const text of ["Medium", "Todo"]) {
+      const chip = within(column).getByText(text, { exact: false, selector: "span.rounded" }) as HTMLElement;
+      expect(chip.className).toMatch(/(^|\s)text-\[var\(--status-neutral-text\)\](\s|$)/);
+      expect(chip.className).toMatch(/(^|\s)bg-\[color-mix\(in_oklab,var\(--text-muted\)_12%,transparent\)\](\s|$)/);
+    }
+  });
+});

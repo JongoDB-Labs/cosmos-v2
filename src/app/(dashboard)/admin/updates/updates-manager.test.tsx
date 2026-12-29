@@ -510,7 +510,7 @@ describe("UpdatesManager — what the automatic installer last reported", () => 
     const headline = await screen.findByText("Installing 2.431.1 is failing");
     const line = headline.closest("[data-testid='installer-health']") as HTMLElement;
     expect(line.getAttribute("data-tone")).toBe("error");
-    expect(headline.className).toMatch(/text-red-600/);
+    expect(headline.className).toMatch(/(^|\s)text-danger(\s|$)/);
     expect(line.textContent).toMatch(/failing since Oct 22, 2026/);
     expect(line.textContent).toMatch(/Last checked/);
     expect(line.textContent).toMatch(/looking in registry\.example\.com\/cosmos\/assembly\/alpha/);
@@ -549,7 +549,7 @@ describe("UpdatesManager — what the automatic installer last reported", () => 
     const headline = await screen.findByText("7 change events are waiting; the oldest for 30 min.");
     const line = headline.closest("[data-testid='event-worker-health']") as HTMLElement;
     expect(line.getAttribute("data-tone")).toBe("error");
-    expect(headline.className).toMatch(/text-red-600/);
+    expect(headline.className).toMatch(/(^|\s)text-danger(\s|$)/);
     expect(line.textContent).toMatch(/looks stopped/);
   });
 

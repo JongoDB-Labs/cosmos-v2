@@ -270,7 +270,7 @@ export function MessageItem({
                   onDelete();
                   setConfirmingDelete(false);
                 }}
-                className="rounded bg-destructive px-2 py-0.5 font-medium text-white hover:bg-destructive/90"
+                className="rounded bg-[var(--danger-fill)] px-2 py-0.5 font-medium text-white hover:bg-[var(--danger-fill)]/90"
               >
                 Delete
               </button>
@@ -330,7 +330,7 @@ export function MessageItem({
                   <button
                     type="button"
                     onClick={() => setConfirmingDelete(true)}
-                    className="text-muted-foreground hover:text-destructive"
+                    className="text-muted-foreground hover:text-danger"
                   >
                     Delete
                   </button>

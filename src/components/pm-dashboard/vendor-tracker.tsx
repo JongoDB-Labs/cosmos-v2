@@ -33,6 +33,7 @@ import { PmEntityDrawer, type PmField } from "@/components/pm-dashboard/pm-entit
 import { PmDataTable } from "@/components/pm-dashboard/pm-data-table";
 import { bulkFanOut } from "@/lib/pm/bulk";
 import type { ActionMenuGroup } from "@/components/ui/action-menu";
+import { BURN_BAR, BURN_TEXT, burnState } from "@/components/pm-dashboard/burn-state";
 
 interface PartnerLite {
   id: string;
@@ -180,13 +181,8 @@ function formToBody(f: VendorForm) {
   };
 }
 
-/** Burn color thresholds: over-funded → red, hot → amber, else green. */
-function burnTone(pct: number | null): string {
-  if (pct == null) return "var(--text-muted)";
-  if (pct > 100) return "var(--danger, #dc2626)";
-  if (pct >= 85) return "var(--warning, #d97706)";
-  return "var(--success, #16a34a)";
-}
+/** Burn thresholds: over-funded → red, hot (85%+) → amber, else green. */
+const VENDOR_WARN_AT = 85;
 
 function formatMoney(value: number | null, currency: string): string {
   if (value == null) return "—";
@@ -271,15 +267,16 @@ const VENDOR_COLUMNS: ColumnDef<Vendor>[] = [
     cell: ({ row }) => {
       const pct = row.original.pctBurnedFunded;
       if (pct == null) return <span className="text-xs text-[var(--text-muted)]">—</span>;
+      const state = burnState(pct, VENDOR_WARN_AT);
       return (
         <div className="flex items-center gap-2">
           <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--border)]">
             <div
               className="h-full rounded-full"
-              style={{ width: `${Math.min(pct, 100)}%`, background: burnTone(pct) }}
+              style={{ width: `${Math.min(pct, 100)}%`, background: BURN_BAR[state] }}
             />
           </div>
-          <span className="tabular-nums text-xs" style={{ color: burnTone(pct) }}>
+          <span className="tabular-nums text-xs" style={{ color: BURN_TEXT[state] }}>
             {pct}%
           </span>
         </div>
@@ -292,7 +289,7 @@ const VENDOR_COLUMNS: ColumnDef<Vendor>[] = [
     accessorFn: (v) => (v.partner?.ndaOnFile ? 1 : 0),
     cell: ({ row }) =>
       row.original.partner?.ndaOnFile ? (
-        <span className="text-xs" style={{ color: "var(--success, #16a34a)" }}>On file</span>
+        <span className="text-xs" style={{ color: "var(--status-done-text)" }}>On file</span>
       ) : (
         <span className="text-xs text-[var(--text-muted)]">—</span>
       ),
@@ -560,7 +557,7 @@ export function VendorTracker({ orgId, projectId, partners, moneyVisible = true 
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-destructive"
+                    className="text-danger"
                     onClick={async () => {
                       if (!window.confirm(`Delete ${ids.length} vendor contract${ids.length === 1 ? "" : "s"}? This cannot be undone.`)) return;
                       await bulkFanOut(ids, (id) => jsonFetch(`${apiBase}/${id}`, { method: "DELETE" }));
@@ -617,7 +614,7 @@ export function VendorTracker({ orgId, projectId, partners, moneyVisible = true 
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="size-5 text-destructive" /> Delete vendor contract
+              <AlertTriangle className="size-5 text-danger" /> Delete vendor contract
             </DialogTitle>
             <DialogDescription>
               Permanently delete{" "}
@@ -684,7 +681,7 @@ function VendorDialog({
           {/* Vendor picker */}
           <div className="flex flex-col gap-1.5">
             <label className="text-sm font-medium">
-              Vendor <span className="text-destructive">*</span>
+              Vendor <span className="text-danger">*</span>
             </label>
             <Select
               value={form.partnerId}

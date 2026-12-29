@@ -220,7 +220,7 @@ export function CycleTimePanel({ items }: { items: DeliveryItemLike[] }) {
           {result.anomalies > 0 ? (
             <>
               {" "}
-              <span className="text-[var(--warning,#f97316)]">
+              <span className="text-[var(--status-blocked-text)]">
                 {result.anomalies} excluded for finishing before they started.
               </span>
             </>
@@ -524,7 +524,7 @@ export function ScopeChangePanel({
           BEFORE a sprint starts are planning and are not counted as change.
           {churned === 0 ? " No sprint here changed after it started." : null}
           {truncated ? (
-            <span className="text-[var(--warning,#f97316)]">
+            <span className="text-[var(--status-blocked-text)]">
               {" "}
               History was truncated, so older churn is under-reported.
             </span>
@@ -547,7 +547,7 @@ export function ScopeChangePanel({
                   ) : (
                     <>{Math.round(kept)}% of {r.committed} kept</>
                   )}
-                  {r.added > 0 ? <span className="text-[var(--warning,#f97316)]"> +{r.added}</span> : null}
+                  {r.added > 0 ? <span className="text-[var(--status-blocked-text)]"> +{r.added}</span> : null}
                   {r.removed > 0 ? <span className="text-[var(--text-muted)]"> −{r.removed}</span> : null}
                 </span>
               </div>
@@ -666,7 +666,7 @@ export function CarryoverPanel({
                     {r.carriedIn > 0 ? <>inherited {r.carriedIn}</> : null}
                     {r.carriedIn > 0 && r.carriedOut > 0 ? " · " : null}
                     {r.carriedOut > 0 ? (
-                      <span className="text-[var(--warning,#f97316)]">slipped {r.carriedOut}</span>
+                      <span className="text-[var(--status-blocked-text)]">slipped {r.carriedOut}</span>
                     ) : null}
                   </span>
                 </div>
@@ -674,7 +674,7 @@ export function CarryoverPanel({
             ))}
           </ul>
           {flow.repeatOffenders.length > 0 ? (
-            <p className="mt-3 text-[11px] text-[var(--warning,#f97316)]" data-testid="repeat-offenders">
+            <p className="mt-3 text-[11px] text-[var(--status-blocked-text)]" data-testid="repeat-offenders">
               {flow.repeatOffenders.length}{" "}
               {flow.repeatOffenders.length === 1 ? "item has" : "items have"} slipped more
               than once — the most, {flow.repeatOffenders[0].hops} times.
@@ -772,7 +772,7 @@ export function ImpedimentsPanel({
                 <span className="text-[var(--text)] truncate">
                   #{b.ticketNumber} {b.title}
                 </span>
-                <span className="shrink-0 tabular-nums text-[var(--warning,#f97316)]">
+                <span className="shrink-0 tabular-nums text-[var(--status-blocked-text)]">
                   {blockedFor(b.daysBlocked)}
                 </span>
               </div>

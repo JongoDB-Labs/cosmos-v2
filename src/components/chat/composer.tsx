@@ -276,7 +276,7 @@ export function Composer({
             <span className="text-xs text-muted-foreground">Uploading…</span>
           )}
           {uploadError && (
-            <span className="text-xs text-destructive">{uploadError}</span>
+            <span className="text-xs text-danger">{uploadError}</span>
           )}
         </div>
       )}

@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.595.2",
+    date: "2026-12-29",
+    title: "Red and status text you can read",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Error messages, overdue counts, delete links and other red text now use one darker red that is easy to read in every theme, light and dark. Before, some red text was too faint, most of all in light mode.",
+      },
+      {
+        kind: "fix",
+        text: "Program Management: status words in green and amber (On file, At risk, Medium, Under review, staffing pills, burn percentages) are now readable. Spend bars over 100% now show red, so they stand apart from the amber warning bars.",
+      },
+      {
+        kind: "fix",
+        text: "Grey labels on RAID board chips, the timeline's Enabler tag and the empty-board notice are easier to read.",
+      },
+    ],
+  },
+  {
     version: "2.595.1",
     date: "2026-12-29",
     title: "Sprint boards update after Manage",
