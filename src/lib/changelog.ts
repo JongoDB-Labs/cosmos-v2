@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.595.0",
+    date: "2026-12-28",
+    title: "A calmer sprint strip",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Team layout: the sprint strip starts with one button naming the sprint. Select it to pick another sprint, see all items, or manage sprints. The sprint goal is an icon you select to read it. The item count and \"days left\" are gone.",
+      },
+      {
+        kind: "improvement",
+        text: "Team layout: an active sprint shows \"Day 5 of 14\" and, when items have story points, \"12 of 30 pts\" for the whole sprint (or the picked team), counted the same way as the Portfolio card. Classic projects do not change.",
+      },
+    ],
+  },
+  {
     version: "2.594.0",
     date: "2026-12-28",
     title: "Plain sprint name in the filter bar",
