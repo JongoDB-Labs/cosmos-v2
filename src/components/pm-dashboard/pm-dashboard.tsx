@@ -22,6 +22,7 @@ import {
 import { ExportDialog } from "./export-dialog";
 import { slipDays } from "@/lib/schedule/health";
 import { BURN_BAR, burnState } from "@/components/pm-dashboard/burn-state";
+import { pillStyle, toneBar, toneInk, type Tone } from "@/components/pm-dashboard/status-tone";
 
 // ---------------------------------------------------------------------------
 // Public shape — scope-aware (project now; org / sub-element reuse the surface)
@@ -230,7 +231,7 @@ function MirrorToSharePointButton({ orgId, projectId }: { orgId: string; project
       disabled={state === "busy"}
       title={msg || "Mirror the workbook to the org's SharePoint library (requires Microsoft 365)"}
       className="inline-flex items-center gap-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-medium text-[var(--text)] transition-colors hover:text-[var(--primary)] disabled:opacity-60"
-      style={state === "error" ? { color: "var(--status-blocked, #dc2626)" } : undefined}
+      style={state === "error" ? { color: toneInk("red") } : undefined}
     >
       <Share2 className="size-3.5" />
       {state === "busy"
@@ -493,7 +494,7 @@ function StatRow({ data, stats }: ViewProps) {
         label="Open blockers"
         value={data.blockers.length}
         sub={`${stats.blockersEscalated} escalated`}
-        accent={stats.blockersEscalated > 0 ? "var(--status-blocked, #dc2626)" : undefined}
+        accent={stats.blockersEscalated > 0 ? toneInk("red") : undefined}
       />
       <StatCard
         icon={Gauge}
@@ -538,7 +539,7 @@ function MilestonesPanel({
               <Row key={m.id} title={m.title}>
                 {variance !== null && variance > 0 && (
                   <span
-                    className="text-[10px] font-semibold uppercase tracking-wide text-[var(--status-blocked,#dc2626)]"
+                    className="text-[10px] font-semibold uppercase tracking-wide text-danger"
                     title="Slip vs. baseline"
                   >
                     +{variance}d
@@ -555,7 +556,7 @@ function MilestonesPanel({
                 <span className="text-xs tabular-nums text-[var(--text-muted)]">
                   {formatDate(m.dueDate)}
                 </span>
-                <StatusPill label={meta.label} color={meta.color} />
+                <StatusPill meta={meta} />
               </Row>
             );
           })}
@@ -601,9 +602,7 @@ function KpisPanel({
                 <span
                   className="inline-flex items-center gap-0.5 text-xs tabular-nums"
                   style={{
-                    color: onTarget
-                      ? "var(--status-done, #16a34a)"
-                      : "var(--status-blocked, #dc2626)",
+                    color: toneInk(onTarget ? "green" : "red"),
                   }}
                 >
                   <DeltaIcon className="size-3" aria-hidden />
@@ -638,14 +637,14 @@ function RisksPanel({
             return (
               <Row key={r.id} title={r.title} code={r.code}>
                 {r.escalate && (
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--status-blocked,#dc2626)]">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-danger">
                     Escalated
                   </span>
                 )}
                 <span className="text-xs tabular-nums text-[var(--text-muted)]">
                   score {r.score}
                 </span>
-                <StatusPill label={meta.label} color={meta.color} />
+                <StatusPill meta={meta} />
               </Row>
             );
           })}
@@ -677,7 +676,7 @@ function DeliverablesPanel({
                     {formatDate(x.baselineDue)}
                   </span>
                 )}
-                <StatusPill label={meta.label} color={meta.color} />
+                <StatusPill meta={meta} />
               </Row>
             );
           })}
@@ -699,11 +698,11 @@ function BlockersPanel({ blockers }: { blockers: BlockerLite[] }) {
             return (
               <Row key={b.id} title={b.title} code={b.code}>
                 {b.escalate && (
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--status-blocked,#dc2626)]">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-danger">
                     Escalated
                   </span>
                 )}
-                <StatusPill label={meta.label} color={meta.color} />
+                <StatusPill meta={meta} />
               </Row>
             );
           })}
@@ -810,7 +809,7 @@ function ChangesPanel({
                     {c.scheduleDaysImpact > 0 ? `+${c.scheduleDaysImpact}` : c.scheduleDaysImpact}d
                   </span>
                 )}
-                <StatusPill label={meta.label} color={meta.color} />
+                <StatusPill meta={meta} />
               </Row>
             );
           })}
@@ -832,11 +831,11 @@ interface DecisionItem {
   need: string;
 }
 
-const DECISION_SOURCE_COLOR: Record<DecisionSource, string> = {
-  Blocker: "var(--status-blocked, #dc2626)",
-  Change: "var(--status-progress, #2563eb)",
-  Risk: "var(--status-blocked-text)",
-  Deliverable: "#7c3aed",
+export const DECISION_SOURCE_TONE: Record<DecisionSource, Tone> = {
+  Blocker: "red",
+  Change: "blue",
+  Risk: "amber",
+  Deliverable: "purple",
 };
 
 /** Aggregate the four registers into the items awaiting a decision. */
@@ -915,7 +914,6 @@ function DecisionsRequiredPanel({
       ) : (
         <ul className="flex flex-col gap-2">
           {decisions.map((d) => {
-            const color = DECISION_SOURCE_COLOR[d.source];
             return (
               <li
                 key={`${d.source}-${d.id}`}
@@ -924,10 +922,7 @@ function DecisionsRequiredPanel({
                 <div className="flex items-center gap-2">
                   <span
                     className="inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                    style={{
-                      color,
-                      backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)`,
-                    }}
+                    style={pillStyle(DECISION_SOURCE_TONE[d.source])}
                   >
                     {d.source}
                   </span>
@@ -971,7 +966,7 @@ function GoalsPanel({
               <div key={g.id} className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 truncate text-sm text-[var(--text)]">{g.title}</span>
-                  <StatusPill label={meta.label} color={meta.color} />
+                  <StatusPill meta={meta} />
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--border)]">
@@ -979,7 +974,7 @@ function GoalsPanel({
                       className="h-full rounded-full"
                       style={{
                         width: `${Math.max(0, Math.min(100, g.progress))}%`,
-                        backgroundColor: meta.bar ?? meta.color,
+                        backgroundColor: toneBar(meta.tone),
                       }}
                     />
                   </div>
@@ -998,62 +993,61 @@ function GoalsPanel({
 // Status metadata
 // ---------------------------------------------------------------------------
 
-const MILESTONE_META: Record<MilestoneStatus, { label: string; color: string }> = {
-  COMPLETED: { label: "Completed", color: "var(--status-done, #16a34a)" },
-  IN_PROGRESS: { label: "In progress", color: "var(--status-progress, #2563eb)" },
-  UPCOMING: { label: "Upcoming", color: "var(--text-muted, #6b7280)" },
-  MISSED: { label: "Missed", color: "var(--status-blocked, #dc2626)" },
+/** A status's label and tone (status-tone.ts: label ink, tint and bar fill). */
+export type StatusMeta = { label: string; tone: Tone };
+
+export const MILESTONE_META: Record<MilestoneStatus, StatusMeta> = {
+  COMPLETED: { label: "Completed", tone: "green" },
+  IN_PROGRESS: { label: "In progress", tone: "blue" },
+  UPCOMING: { label: "Upcoming", tone: "neutral" },
+  MISSED: { label: "Missed", tone: "red" },
 };
 
-/**
- * `color` is the pill's label and tint; `bar`, when set, is the progress bar's
- * fill. AT_RISK's label needs the `-text` amber to be readable, but the bar is
- * a fill and stays the base amber (USMCPO-110).
- */
-const GOAL_META: Record<GoalStatus, { label: string; color: string; bar?: string }> = {
-  ACHIEVED: { label: "Achieved", color: "var(--status-done, #16a34a)" },
-  ON_TRACK: { label: "On track", color: "var(--status-done, #16a34a)" },
-  AT_RISK: { label: "At risk", color: "var(--status-blocked-text)", bar: "var(--status-blocked)" },
-  OFF_TRACK: { label: "Off track", color: "var(--status-blocked, #dc2626)" },
-  PLANNED: { label: "Planned", color: "var(--text-muted, #6b7280)" },
+/** The goal's pill and its progress bar (`toneBar`) take the same tone. */
+export const GOAL_META: Record<GoalStatus, StatusMeta> = {
+  ACHIEVED: { label: "Achieved", tone: "green" },
+  ON_TRACK: { label: "On track", tone: "green" },
+  AT_RISK: { label: "At risk", tone: "amber" },
+  OFF_TRACK: { label: "Off track", tone: "red" },
+  PLANNED: { label: "Planned", tone: "neutral" },
 };
 
-const RISK_META: Record<RiskLevel, { label: string; color: string }> = {
-  CRITICAL: { label: "Critical", color: "var(--status-blocked, #dc2626)" },
-  HIGH: { label: "High", color: "#ea580c" },
-  MEDIUM: { label: "Medium", color: "var(--status-blocked-text)" },
-  LOW: { label: "Low", color: "var(--text-muted, #6b7280)" },
+export const RISK_META: Record<RiskLevel, StatusMeta> = {
+  CRITICAL: { label: "Critical", tone: "red" },
+  HIGH: { label: "High", tone: "orange" },
+  MEDIUM: { label: "Medium", tone: "amber" },
+  LOW: { label: "Low", tone: "neutral" },
 };
 
-const DELIVERABLE_META: Record<DeliverableStatus, { label: string; color: string }> = {
-  NOT_STARTED: { label: "Not started", color: "var(--text-muted, #6b7280)" },
-  IN_PROGRESS: { label: "In progress", color: "var(--status-progress, #2563eb)" },
-  SUBMITTED: { label: "Submitted", color: "var(--status-progress, #2563eb)" },
-  IN_GOVT_REVIEW: { label: "In govt review", color: "var(--status-blocked-text)" },
-  ACCEPTED: { label: "Accepted", color: "var(--status-done, #16a34a)" },
-  REJECTED: { label: "Rejected", color: "var(--status-blocked, #dc2626)" },
-  DRAFT_IN_PROGRESS: { label: "Draft", color: "var(--status-progress, #2563eb)" },
-  INTERNAL_REVIEW: { label: "Internal review", color: "var(--status-progress, #2563eb)" },
-  ACCEPTED_WITH_COMMENTS: { label: "Accepted w/ comments", color: "var(--status-done, #16a34a)" },
-  REVISION_REQUIRED: { label: "Revision required", color: "var(--status-blocked-text)" },
-  OVERDUE: { label: "Overdue", color: "var(--status-blocked, #dc2626)" },
+export const DELIVERABLE_META: Record<DeliverableStatus, StatusMeta> = {
+  NOT_STARTED: { label: "Not started", tone: "neutral" },
+  IN_PROGRESS: { label: "In progress", tone: "blue" },
+  SUBMITTED: { label: "Submitted", tone: "blue" },
+  IN_GOVT_REVIEW: { label: "In govt review", tone: "amber" },
+  ACCEPTED: { label: "Accepted", tone: "green" },
+  REJECTED: { label: "Rejected", tone: "red" },
+  DRAFT_IN_PROGRESS: { label: "Draft", tone: "blue" },
+  INTERNAL_REVIEW: { label: "Internal review", tone: "blue" },
+  ACCEPTED_WITH_COMMENTS: { label: "Accepted w/ comments", tone: "green" },
+  REVISION_REQUIRED: { label: "Revision required", tone: "amber" },
+  OVERDUE: { label: "Overdue", tone: "red" },
 };
 
-const BLOCKER_META: Record<BlockerType, { label: string; color: string }> = {
-  INTERNAL: { label: "Internal", color: "var(--status-progress, #2563eb)" },
-  EXTERNAL_GOVERNMENT: { label: "Gov", color: "var(--status-blocked-text)" },
-  EXTERNAL_VENDOR: { label: "Vendor", color: "#7c3aed" },
-  EXTERNAL_PROCUREMENT: { label: "Procurement", color: "#7c3aed" },
-  EXTERNAL_THIRD_PARTY: { label: "Third party", color: "#7c3aed" },
+export const BLOCKER_META: Record<BlockerType, StatusMeta> = {
+  INTERNAL: { label: "Internal", tone: "blue" },
+  EXTERNAL_GOVERNMENT: { label: "Gov", tone: "amber" },
+  EXTERNAL_VENDOR: { label: "Vendor", tone: "purple" },
+  EXTERNAL_PROCUREMENT: { label: "Procurement", tone: "purple" },
+  EXTERNAL_THIRD_PARTY: { label: "Third party", tone: "purple" },
 };
 
-const CHANGE_META: Record<ChangeStatus, { label: string; color: string }> = {
-  SUBMITTED: { label: "Submitted", color: "var(--status-progress, #2563eb)" },
-  UNDER_REVIEW: { label: "Under review", color: "var(--status-blocked-text)" },
-  APPROVED: { label: "Approved", color: "var(--status-done, #16a34a)" },
-  REJECTED: { label: "Rejected", color: "var(--status-blocked, #dc2626)" },
-  IMPLEMENTED: { label: "Implemented", color: "var(--status-done, #16a34a)" },
-  WITHDRAWN: { label: "Withdrawn", color: "var(--text-muted, #6b7280)" },
+export const CHANGE_META: Record<ChangeStatus, StatusMeta> = {
+  SUBMITTED: { label: "Submitted", tone: "blue" },
+  UNDER_REVIEW: { label: "Under review", tone: "amber" },
+  APPROVED: { label: "Approved", tone: "green" },
+  REJECTED: { label: "Rejected", tone: "red" },
+  IMPLEMENTED: { label: "Implemented", tone: "green" },
+  WITHDRAWN: { label: "Withdrawn", tone: "neutral" },
 };
 
 /** Schedule variance in whole days: Actual End vs current Projected End. Positive = slipped. */
@@ -1198,13 +1192,11 @@ function Row({
   );
 }
 
-function StatusPill({ label, color }: { label: string; color: string }) {
+/** A status pill: the entry's label in its tone (status-tone.ts). */
+function StatusPill({ meta }: { meta: StatusMeta }) {
   return (
-    <span
-      className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
-      style={{ color, backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
-    >
-      {label}
+    <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" style={pillStyle(meta.tone)}>
+      {meta.label}
     </span>
   );
 }

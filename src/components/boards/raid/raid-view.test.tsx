@@ -174,3 +174,26 @@ describe("RaidView colours (USMCPO-110)", () => {
     }
   });
 });
+
+describe("RaidView count chips: label ink on the column's tint (USMCPO-114)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("Assumptions amber, Issues red (the orange tone), Dependencies blue; each tint stays the column colour", async () => {
+    renderRaid();
+    await screen.findByText("A stray dependency");
+    const chip = (key: string, n: string) =>
+      within(screen.getByTestId(`raid-col-${key}`)).getByText(n, { selector: "span.rounded-full" }) as HTMLElement;
+    const got = [chip("assumption", "0"), chip("issue", "0"), chip("dependency", "1")].map((c) => [
+      c.style.color,
+      c.style.backgroundColor,
+    ]);
+    expect(got).toEqual([
+      ["var(--status-blocked-text)", "color-mix(in oklab, rgb(245, 158, 11) 14%, transparent)"], // #f59e0b
+      ["var(--danger)", "color-mix(in oklab, rgb(249, 115, 22) 14%, transparent)"], // #f97316
+      ["var(--status-progress-text)", "color-mix(in oklab, rgb(59, 130, 246) 14%, transparent)"], // #3b82f6
+    ]);
+  });
+});

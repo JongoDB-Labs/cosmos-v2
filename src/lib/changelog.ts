@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.595.3",
+    date: "2026-12-29",
+    title: "Status labels you can read",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Program Management: status labels and pills are easier to read in every theme. Problem labels (Critical, High, Missed, Off track, Rejected, Overdue, Escalated, late and overdue day counts, missed KPI targets, open blockers and RAID Issues) now show in red, not amber or orange; vendor and procurement labels use a slightly different purple, and grey labels like Upcoming and Low are a little easier to read.",
+      },
+    ],
+  },
+  {
     version: "2.595.2",
     date: "2026-12-29",
     title: "Red and status text you can read",

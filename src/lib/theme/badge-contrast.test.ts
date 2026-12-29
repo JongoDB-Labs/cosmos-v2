@@ -154,10 +154,8 @@ describe("Badge label contrast", () => {
  */
 const SELF_TINT_SOURCES = [
   { file: "src/components/pm-dashboard/staffing-tracker.tsx", re: /background: "color-mix\(in srgb, var\(--(?!text-muted)[a-z-]+(?:, ?#[0-9a-f]{6})?\) (\d+)%, transparent\)"/gi, count: 1 },
-  { file: "src/components/pm-dashboard/pm-dashboard.tsx", re: /backgroundColor: `color-mix\(in srgb, \$\{color\} (\d+)%, transparent\)`/g, count: 2 },
-  { file: "src/components/pm-dashboard/risk-tracker.tsx", re: /backgroundColor: `color-mix\(in srgb, \$\{color\} (\d+)%, transparent\)`/g, count: 1 },
-  { file: "src/components/pm-dashboard/change-tracker.tsx", re: /backgroundColor: `color-mix\(in srgb, \$\{color\} (\d+)%, transparent\)`/g, count: 1 },
-  { file: "src/components/boards/timeline/timeline-view.tsx", re: /color: accent, backgroundColor: `color-mix\(in srgb, \$\{accent\} (\d+)%, transparent\)`/g, count: 1 },
+  // A lens with no `tint` is tinted with its own label colour.
+  { file: "src/components/boards/timeline/timeline-view.tsx", re: /color: accent, backgroundColor: `color-mix\(in srgb, \$\{tint \?\? accent\} (\d+)%, transparent\)`/g, count: 1 },
 ];
 const SELF_TINT_PERCENTS = new Set<number>();
 const selfTintFound: Record<string, number> = {};
@@ -172,8 +170,10 @@ const SELF_INKS = [...VARIANTS.map((v) => `--status-${v}-text`), "--danger"];
 describe("A status label on a tint of its own colour", () => {
   it("finds every listed self-tint source, exactly as often as listed", () => {
     for (const s of SELF_TINT_SOURCES) expect(selfTintFound[s.file], s.file).toBe(s.count);
-    // Positive control: today's two percentages are both read.
-    expect([...SELF_TINT_PERCENTS].sort()).toEqual(expect.arrayContaining([12, 14]));
+    // Positive control: the percentage is read. The PM dashboard's 14% pills
+    // left this list in USMCPO-114: their label and tint are two colours now
+    // (status-tone.ts), scored by status-tone.contrast.test.ts.
+    expect([...SELF_TINT_PERCENTS].sort()).toEqual([12]);
   });
 
   for (const p of SKIN_PRESETS) {

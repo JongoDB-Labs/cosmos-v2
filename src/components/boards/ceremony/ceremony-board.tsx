@@ -584,7 +584,7 @@ export function CeremonyBoard({
                       "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium",
                       data.nextSprint.planned
                         ? "border-[var(--border)] text-[var(--text-muted)]"
-                        : "border-[var(--status-blocked,#b45309)] text-[var(--status-blocked-text,var(--status-blocked,#b45309))]"
+                        : "border-[var(--status-blocked)] text-[var(--status-blocked-text)]"
                     )}
                   >
                     {data.nextSprint.planned

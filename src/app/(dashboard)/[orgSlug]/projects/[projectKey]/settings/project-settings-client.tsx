@@ -415,7 +415,7 @@ export function ProjectSettingsClient({
                 </Button>
               ) : (
                 <span className="flex items-center gap-1">
-                  <Check className="h-3.5 w-3.5 text-[var(--status-done,green)]" />
+                  <Check className="h-3.5 w-3.5 text-[var(--status-done-text)]" />
                   All changes saved
                 </span>
               )

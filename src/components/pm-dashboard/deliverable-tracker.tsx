@@ -234,7 +234,7 @@ function earlyLateDays(baselineDue: string | null, actualSubmission: string | nu
 // Sortable columns (headers sort on click via the shared DataTable). Pure — no
 // component state, so defined at module scope. Status sorts by workflow rank;
 // Due (Projected) + Early/Late sort numerically (not by their rendered strings).
-const DELIVERABLE_COLUMNS: ColumnDef<Deliverable>[] = [
+export const DELIVERABLE_COLUMNS: ColumnDef<Deliverable>[] = [
   {
     accessorKey: "code",
     header: "ID",
@@ -313,7 +313,7 @@ const DELIVERABLE_COLUMNS: ColumnDef<Deliverable>[] = [
         <span
           className={
             isLate
-              ? "text-xs font-medium text-[var(--status-blocked,#dc2626)]"
+              ? "text-xs font-medium text-danger"
               : isEarly
                 ? "text-xs font-medium text-[var(--status-done-text)]"
                 : "text-xs text-[var(--text-muted)]"

@@ -361,6 +361,13 @@ function progressOf(item: WorkItem, doneKeys: Set<string>): number {
   return doneKeys.has(item.columnKey) ? 1 : 0;
 }
 
+/**
+ * The Dependencies lens chip: the blue text ink on a tint of its own sky
+ * accent. The accent as text read at about 2.0-2.8:1 on light pages and
+ * under 4.5:1 on dark ones (USMCPO-114; status-tone.contrast.test.ts).
+ */
+export const DEPENDENCIES_LENS = { ink: "var(--status-progress-text)", tint: "#0ea5e9" } as const;
+
 /** A single Gantt analysis-lens toggle chip. Off = muted outline; on = tinted
  *  in the lens's accent color so several active lenses stay visually distinct. */
 function LensToggle({
@@ -370,13 +377,17 @@ function LensToggle({
   label,
   title,
   accent,
+  tint,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
   title: string;
+  /** The label colour when on: a text token. */
   accent: string;
+  /** The border and tint colour when on; defaults to `accent`. */
+  tint?: string;
 }) {
   return (
     <button
@@ -389,7 +400,7 @@ function LensToggle({
       )}
       style={
         active
-          ? { borderColor: accent, color: accent, backgroundColor: `color-mix(in srgb, ${accent} 12%, transparent)` }
+          ? { borderColor: tint ?? accent, color: accent, backgroundColor: `color-mix(in srgb, ${tint ?? accent} 12%, transparent)` }
           : undefined
       }
       data-active={active}
@@ -1866,7 +1877,8 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
       icon={<Waypoints className="size-3.5" />}
       label="Dependencies"
       title="Show links between items; hover a bar to trace its upstream (amber) and downstream (blue) dependencies — everything else fades"
-      accent="#0ea5e9"
+      accent={DEPENDENCIES_LENS.ink}
+      tint={DEPENDENCIES_LENS.tint}
     />
     {/* Scheduling conflicts (COSMOS-154). Saving a date already cascades
         to parents and downstream successors, so anything still listed

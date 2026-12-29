@@ -20,6 +20,10 @@
 //      styles) must hold the expected token;
 //   3. replacement floors: the plain class swaps must not quietly go away.
 //
+// USMCPO-114 then removed the last fill-as-text sites (the PM dashboard's
+// pills and labels, which now go through status-tone.ts) and tightened the
+// fill-token rules (see "status fill tokens" below).
+//
 // The pins below are the counts these same rules gave when the change was
 // planned, so a pin that moves is a real change, not a different way of counting.
 import { describe, expect, it } from "vitest";
@@ -28,6 +32,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { ROOT, code, isKnownToken, rel, sources } from "./source-scan.testkit";
 import FLOORS from "./red-text.floors.json";
+import { TONES_FOR_TEST } from "@/components/pm-dashboard/status-tone";
 
 const FILES = sources.map((f) => {
   const raw = readFileSync(f, "utf8");
@@ -46,7 +51,7 @@ const FILES = sources.map((f) => {
  */
 function v4(text: string): string {
   return text
-    .replace(/(?<![\w-])(text|bg)-\((?:color:)?(--[a-z0-9-]+)(,[^)]*)?\)/g, "$1-[var($2$3)]")
+    .replace(/(?<![\w-])(text|bg|fill)-\((?:color:)?(--[a-z0-9-]+)(,[^)]*)?\)/g, "$1-[var($2$3)]")
     .replace(/(?<![\w-])(text|bg)-\[color:var\(/g, "$1-[var(")
     .replace(/(?<![\w-])(text|bg)-\[var\(--color-(destructive|danger)\)\]/g, "$1-$2")
     .replace(/(?<![\w-])bg-\[var\(--(?:status-critical|destructive)\)\]/g, "bg-destructive")
@@ -57,6 +62,13 @@ function v4(text: string): string {
 const PFX = String.raw`(?<![\w-])(?:[\w\[\]&:=*>-]+:)?`;
 /** Status FILL tokens: backgrounds, bars and borders, too faint as text. */
 const FILL = "(?:progress|review|review-bar|done|blocked|critical|strategic|discovery)";
+/**
+ * Every token whose value is a status fill: the fills themselves, and the
+ * names globals.css gives them (`--color-chart-1..5`, `--color-destructive`)
+ * or that hold the same kind of colour (`--type-enabler`). One list for every
+ * fill-as-text rule below, so a spelling one rule knows, all of them know.
+ */
+const FILL_ALIAS = `(?:--status-${FILL}|--type-enabler|--color-chart-[1-5]|--color-destructive)(?![\\w-])`;
 /** Colour names no stylesheet defines; only their fallbacks ever showed. */
 const UNDEFINED = "(?:success|warning|status-warn|status-success-text|status-warning-text|status-ok|status-warning|critical)";
 
@@ -126,6 +138,96 @@ function undeclared(text: string): string[] {
   return out;
 }
 
+const STATUS_TONE = "src/components/pm-dashboard/status-tone.ts";
+/** The files whose pills go through pillStyle (USMCPO-114). */
+const PILL_FILES = new Set([
+  "src/components/pm-dashboard/pm-dashboard.tsx",
+  "src/components/pm-dashboard/risk-tracker.tsx",
+  "src/components/pm-dashboard/change-tracker.tsx",
+  "src/components/pm-dashboard/schedule-tracker.tsx",
+]);
+/** The file a rule is reading (fixtures: none). Set by the runner below. */
+let currentFile = "";
+
+/**
+ * The whole value of a property, from `i` to the next `,` `;` `}` (or a
+ * closing bracket) outside brackets and quotes. Unlike valueAfter, it runs
+ * over line breaks, so a ternary split over several lines is read whole.
+ */
+function wholeValue(text: string, i: number): string {
+  let depth = 0;
+  let j = i;
+  for (; j < text.length; j++) {
+    const c = text[j];
+    if (c === '"' || c === "'" || c === "`") {
+      const end = text.indexOf(c, j + 1);
+      if (end < 0) return text.slice(i);
+      j = end;
+    } else if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (c === "," || c === ";")) break;
+  }
+  return text.slice(i, j);
+}
+
+/** A fill token as a `-text` token's fallback: the -text token always wins (it is declared everywhere). */
+const TEXT_WITH_FILL_FALLBACK = new RegExp(`var\\(\\s*--status-[a-z-]+-text\\s*,\\s*var\\(\\s*${FILL_ALIAS}\\s*\\)\\s*\\)`, "g");
+const FILL_TOKEN = new RegExp(`var\\(\\s*${FILL_ALIAS}`);
+
+/** An SVG `<text>`/`<tspan>` filled with a fill token (its `fill` is its text colour): a Tailwind fill class holding one, or a `fill=` attribute. */
+function svgTextFill(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/<(?:text|tspan)\b[^>]*>/g)) {
+    const tag = m[0];
+    const hit =
+      new RegExp(`${PFX}fill-\\[var\\(\\s*${FILL_ALIAS}`).test(tag) ||
+      new RegExp(`(?<![\\w-])fill=\\{?\\s*["'\`]\\s*var\\(\\s*${FILL_ALIAS}`).test(tag);
+    if (hit) out.push(tag.slice(0, 120));
+  }
+  return out;
+}
+
+/** Inline `color:` values (not `backgroundColor:`) that hold a fill token anywhere: a ternary branch, a color-mix(), a fallback. */
+function fillInColour(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?<![\w-])color\s*:\s*/g)) {
+    const value = wholeValue(text, m.index + m[0].length);
+    if (FILL_TOKEN.test(value.replace(TEXT_WITH_FILL_FALLBACK, ""))) out.push(`color: ${value.trim().slice(0, 100)}`);
+  }
+  return out;
+}
+
+/**
+ * Every string or template literal whose WHOLE value is a fill token
+ * (`"var(--status-done)"`): a fill, tint, bar, chart series or icon colour,
+ * passed as a prop or kept in a map, where no class rule can see whether it
+ * ends up as text. Counted per file (USMCPO-114), so each new one is a named
+ * decision.
+ */
+const findBareFill = re(`(["'\`])\\s*var\\(\\s*--status-${FILL}\\s*\\)\\s*\\1`);
+const BARE_FILL_PINS: Record<string, [count: number, why: string]> = {
+  "src/components/boards/dashboard/widgets/burndown-chart.tsx": [2, "chart series: line stroke and dot"],
+  "src/components/boards/dashboard/widgets/chart-widgets.tsx": [7, "chart series and the gauge arc's stroke"],
+  "src/components/boards/dashboard/widgets/widget-parts.tsx": [2, "categoryToken: dot and bar backgroundColor"],
+  "src/components/boards/dashboard/widgets/workload-chart.tsx": [1, "chart bar fill"],
+  "src/components/boards/dependencies/dependency-map.tsx": [2, "edge strokes"],
+  "src/components/boards/timeline/timeline-view.tsx": [14, "Gantt marks: strokes, fills, arrowheads, the drift mark"],
+  "src/components/brand/orbit-illustration.tsx": [1, "illustration fill"],
+  "src/components/finance/finance-dashboard.tsx": [
+    9,
+    "chart series and bar fills; Recharts also uses the fill for pie labels and tooltip rows (pre-existing, outside USMCPO-114)",
+  ],
+  "src/components/milestones/milestones-timeline.tsx": [4, "dot and line backgroundColor"],
+  "src/components/pm-dashboard/burn-state.ts": [3, "bar (BURN_BAR; the text is BURN_TEXT)"],
+  "src/components/pm-dashboard/status-tone.ts": [5, "tone fills (tints and bars)"],
+  "src/components/ui/badge.tsx": [7, "badge tints (the label is the -text token)"],
+  "src/components/ui/sonner.tsx": [4, "toast borders"],
+  "src/components/ui/stat-card.tsx": [2, "delta chip tint (the label is the -text token)"],
+  "src/components/whats-new/whats-new-modal.tsx": [2, "icon colour (3:1 is enough for an icon)"],
+};
+
 const RULES: Rule[] = [
   { name: "text-destructive (the #EF4444 fill) as text: use text-danger", find: re(`${PFX}text-destructive(?![\\w-])`) },
   {
@@ -133,35 +235,43 @@ const RULES: Rule[] = [
     find: (t) => re(`${PFX}text-(?:red|rose)-\\d+(?![\\w-])`)(t.split(RED_CHIP).join("")),
   },
   {
+    // Every Tailwind spelling (v4() folds the short forms), the arbitrary
+    // property, a color-mix() of a fill, and the fills' aliases (FILL_ALIAS).
     name: "a status fill token as a text class: use its -text token",
-    find: re(`text-\\[var\\((?:--status-${FILL}|--type-enabler)[),]`),
-    // USMCPO-114's sites (fill token with a fallback). 114 lowers these.
-    pins: {
-      "src/app/(dashboard)/[orgSlug]/projects/[projectKey]/settings/project-settings-client.tsx": 1,
-      "src/components/accounting/journal-entry-dialog.tsx": 1,
-      "src/components/pm-dashboard/blocker-tracker.tsx": 1,
-      "src/components/pm-dashboard/deliverable-tracker.tsx": 1,
-      "src/components/pm-dashboard/pm-dashboard.tsx": 3,
-      "src/components/pm-dashboard/risk-tracker.tsx": 1,
-      "src/components/pm-dashboard/schedule-tracker.tsx": 1,
-      "src/components/work-items/card-detail-sheet.tsx": 1,
-    },
+    find: (t) => [
+      ...re(`text-\\[var\\(\\s*${FILL_ALIAS}\\s*[),]`)(t),
+      ...re(`(?<![\\w-])\\[color:var\\(\\s*${FILL_ALIAS}\\s*[),]`)(t),
+      ...re(`(?:${PFX}text-\\[(?:color:)?|(?<![\\w-])\\[color:)color-mix\\([^\\]]*?var\\(\\s*${FILL_ALIAS}`)(t),
+      ...re(`${PFX}text-chart-[1-5](?![\\w-])`)(t),
+    ],
   },
   {
-    name: "a status fill token as an inline text colour: use its -text token",
-    find: re(`(?<![\\w-])color:\\s*["'\`]?var\\(--status-${FILL}\\)`),
+    name: "a status fill token in an inline text colour: use its -text token",
+    find: fillInColour,
     // What's New: an icon colour, not text (3:1 is enough for an icon).
     pins: { "src/components/whats-new/whats-new-modal.tsx": 2 },
   },
   {
-    name: "a status fill token with a fallback, as a string value",
-    find: re(`["'\`]var\\(--status-${FILL},`),
-    // USMCPO-114's map entries (pills, StatCard accents). 114 lowers these.
-    pins: {
-      "src/components/pm-dashboard/pm-dashboard.tsx": 26,
-      "src/components/pm-dashboard/risk-tracker.tsx": 1,
-      "src/components/pm-dashboard/change-tracker.tsx": 1,
-    },
+    // Every status fill token is defined (globals.css and every skin), so a
+    // fallback never shows. USMCPO-114: `var(--status-blocked, #dc2626)` was
+    // written to be red and showed amber.
+    name: "a fallback on a status fill token (it never shows)",
+    find: re(`var\\(\\s*${FILL_ALIAS}\\s*,`),
+    // CHART_COLORS and a line stroke: chart series with a dead hex fallback (pre-existing; not text).
+    pins: { "src/components/analytics/analytics-dashboard.tsx": 5 },
+  },
+  { name: "a status fill token as an SVG text fill (a <text>'s fill is its text colour)", find: svgTextFill },
+  {
+    name: "color-mix( in the PM dashboard's pill files: use pillStyle (status-tone.ts)",
+    find: (t) => (PILL_FILES.has(currentFile) ? re(`color-mix\\(`)(t) : []),
+  },
+  {
+    name: "the tone table outside status-tone.ts: use pillStyle, toneInk or toneBar",
+    find: (t) => (currentFile === STATUS_TONE ? [] : re(`\\b(?:TONES|TONES_FOR_TEST)\\b`)(t)),
+  },
+  {
+    name: "toneBar( other than as a backgroundColor: it is a fill, not text",
+    find: (t) => (currentFile === STATUS_TONE ? [] : re(`(?<!backgroundColor:\\s*)toneBar\\(`)(t)),
   },
   { name: "a colour name no stylesheet defines", find: re(`var\\(--${UNDEFINED}(?![\\w-])`) },
   { name: "an undeclared token as text colour (even with a fallback)", find: undeclared },
@@ -176,6 +286,7 @@ describe("red text and status text (USMCPO-110)", () => {
     it(rule.name, () => {
       const bad: string[] = [];
       for (const { file, text } of FILES) {
+        currentFile = file;
         const hits = rule.find(text);
         const pin = rule.pins?.[file];
         if (pin === undefined) bad.push(...hits.map((h) => `${file}: ${h}`));
@@ -192,6 +303,22 @@ describe("red text and status text (USMCPO-110)", () => {
       expect(bad).toEqual([]);
     });
   }
+
+  it("a bare status fill literal (\"var(--status-done)\") appears only where pinned, as often as pinned (USMCPO-114)", () => {
+    const got: Record<string, number> = {};
+    for (const { file, text } of FILES) {
+      const n = findBareFill(text).length;
+      if (n) got[file] = n;
+    }
+    const want = Object.fromEntries(Object.entries(BARE_FILL_PINS).map(([f, [n]]) => [f, n]));
+    expect(got).toEqual(want);
+  });
+
+  it("every tone's ink is a text token: --danger or a --status-<name>-text (USMCPO-114)", () => {
+    for (const [tone, { ink }] of Object.entries(TONES_FOR_TEST)) {
+      expect(ink, tone).toMatch(/^var\(--(?:danger|status-[a-z]+-text)\)$/);
+    }
+  });
 
   it("the red priority/type chips (bg-red-500/20 text-red-400) stay where they are, and nowhere new", () => {
     const got: Record<string, number> = {};
@@ -216,7 +343,28 @@ describe("red text and status text (USMCPO-110)", () => {
       [`className="text-[var(--type-enabler)]"`, "as a text class"],
       [`color: "var(--status-done)"`, "inline text colour"],
       [`style={{ color: \`var(--status-blocked)\` }}`, "inline text colour"],
-      [`{ color: "var(--status-done, #16a34a)" }`, "as a string value"],
+      [`{ color: "var(--status-done, #16a34a)" }`, "fallback on a status fill"],
+      // USMCPO-114
+      [`className="text-[var( --status-done )]"`, "as a text class"],
+      [`className="text-[color:var(--status-done)]"`, "as a text class"],
+      [`className="[color:var(--status-done)]"`, "as a text class"],
+      [`className="md:[color:var(--status-blocked)]"`, "as a text class"],
+      [`className="text-chart-2"`, "as a text class"],
+      [`className="dark:text-chart-5"`, "as a text class"],
+      [`className="text-[var(--color-chart-3)]"`, "as a text class"],
+      [`className="text-(--color-chart-1)"`, "as a text class"],
+      [`className="text-(--status-done,green)"`, "as a text class"],
+      [`color: ok ? "var(--status-done)" : "var(--text-muted)"`, "inline text colour"],
+      [`color: "color-mix(in srgb, var(--status-done) 100%, transparent)"`, "inline text colour"],
+      [`color: "var( --status-critical )"`, "inline text colour"],
+      [`color:\n  tone === "warn"\n    ? "var(--status-critical)"\n    : "var(--text-muted)"`, "inline text colour"],
+      [`var( --status-done , green)`, "fallback on a status fill"],
+      [`"text-[var(--status-blocked-text,var(--status-blocked,#b45309))]"`, "fallback on a status fill"],
+      [`style={{ color: "var(--status-blocked, #dc2626)" }}`, "fallback on a status fill"],
+      [`color: toneBar("red")`, "toneBar( other than"],
+      [`<span style={{ color: toneBar(meta.tone) }} />`, "toneBar( other than"],
+      [`color: TONES.red.fill`, "the tone table outside"],
+      [`import { TONES_FOR_TEST } from "./status-tone";`, "the tone table outside"],
       [`color: "var(--status-foo)"`, "undeclared"],
       [`className="text-[var(--status-foo,#000)]"`, "undeclared"],
       [`className="text-[var(--success,green)]"`, "no stylesheet defines"],
@@ -239,6 +387,22 @@ describe("red text and status text (USMCPO-110)", () => {
       [`className="bg-(--danger)"`, "solid bg-danger"],
       [`<span className="bg-[var(--status-critical)] text-white" />`, "white text"],
       [`<span className="bg-(--color-destructive) text-white" />`, "white text"],
+      // PR #1568 review: one fixture per spelling the guard claims to ban
+      [`className="text-[color-mix(in_srgb,var(--status-done)_100%,transparent)]"`, "as a text class"],
+      [`className="hover:text-[color-mix(in_oklab,var(--color-chart-2)_90%,black)]"`, "as a text class"],
+      [`className="[color:color-mix(in_srgb,var(--type-enabler)_100%,transparent)]"`, "as a text class"],
+      [`className="text-[color:color-mix(in_srgb,var(--status-blocked)_100%,transparent)]"`, "as a text class"],
+      [`className="text-[var(--color-destructive,red)]"`, "as a text class"],
+      [`style={{ color: "var(--color-chart-1)" }}`, "inline text colour"],
+      [`color: "var(--type-enabler)"`, "inline text colour"],
+      [`color: "var(--color-destructive)"`, "inline text colour"],
+      [`color: ok ? "var(--text)" : "color-mix(in srgb, var(--color-chart-3) 100%, transparent)"`, "inline text colour"],
+      [`style={{ color: "var(--color-chart-4, #8b5cf6)" }}`, "fallback on a status fill"],
+      [`var(--type-enabler, #0891b2)`, "fallback on a status fill"],
+      [`<text x={4} className="fill-[var(--status-done)] text-xs">On track</text>`, "SVG text fill"],
+      [`<tspan className="fill-(--color-chart-2)">x</tspan>`, "SVG text fill"],
+      [`<text x={4} fill="var(--status-blocked)">Late</text>`, "SVG text fill"],
+      [`<text fill={"var(--type-enabler)"} y={2}>E</text>`, "SVG text fill"],
     ];
     const CONTROLS = [
       `className="text-danger"`,
@@ -255,16 +419,74 @@ describe("red text and status text (USMCPO-110)", () => {
       `className="bg-red-500/20 text-red-400"`,
       `className="text-(--danger)"`,
       `className="bg-(--danger)/10"`,
+      // USMCPO-114
+      `"bg-[var(--status-done)] h-2"`,
+      `"var(--status-done-text, var(--status-done))"`,
+      `className="bg-[var(--status-done)]"`,
+      `className="border-[var(--status-blocked)]"`,
+      `className="text-(--status-done-text)"`,
+      `className="text-[var(--status-done-text,var(--status-done))]"`,
+      `className="bg-chart-2"`,
+      `color: "var(--status-done-text)"`,
+      `color: "var( --status-done-text )"`,
+      `backgroundColor: toneBar("red")`,
+      `style={{ width: "40%", backgroundColor: toneBar(meta.tone) }}`,
+      `const IMPACT_TONES = { a: 1 };`,
+      `style={pillStyle(meta.tone)}`,
+      `color: toneInk("red")`,
+      `color:\n  tone === "warn"\n    ? "var(--status-critical-text, var(--status-critical))"\n    : "var(--text-muted)"`,
+      // PR #1568 review: the same spellings with a text token, or not as text
+      `className="text-[color-mix(in_srgb,var(--status-done-text)_100%,transparent)]"`,
+      `className="bg-[color-mix(in_srgb,var(--status-done)_14%,transparent)]"`,
+      `style={{ color: "var(--text-muted)", backgroundColor: "var(--color-chart-1)" }}`,
+      `color: "var(--status-discovery-text)"`,
+      `stroke: "var(--color-chart-2)"`,
+      `<text x={4} className="fill-[var(--text-muted)] text-[10px]">x</text>`,
+      `<rect className="fill-[var(--status-done)]" />`,
+      `<path fill="var(--status-blocked)" />`,
     ];
-    const lint = (s: string) => RULES.flatMap((r) => r.find(v4(s)));
+    const lint = (s: string) => {
+      currentFile = "";
+      return RULES.flatMap((r) => r.find(v4(s)));
+    };
     for (const [s, key] of BANNED) {
       it(`"${key}" flags ${s}`, () => {
+        currentFile = "";
         const rules = RULES.filter((r) => r.name.includes(key));
         expect(rules).toHaveLength(1);
         expect(rules[0].find(v4(s)).length).toBeGreaterThan(0);
       });
     }
     for (const s of CONTROLS) it(`passes ${s}`, () => expect(lint(s)).toEqual([]));
+
+    it("the color-mix( rule reads real files, and flags color-mix( in each of them", () => {
+      const rule = RULES.filter((r) => r.name.startsWith("color-mix( in the PM dashboard's pill files"));
+      expect(rule).toHaveLength(1);
+      expect(PILL_FILES.size).toBeGreaterThan(0);
+      for (const f of PILL_FILES) {
+        expect(FILES.some((x) => x.file === f), `${f} is listed in PILL_FILES but missing`).toBe(true);
+        currentFile = f;
+        expect(rule[0].find(`backgroundColor: "color-mix(in srgb, var(--status-done) 14%, transparent)"`), f).toHaveLength(1);
+      }
+      currentFile = "src/components/ui/badge.tsx";
+      expect(rule[0].find(`color-mix(in srgb, red 14%, transparent)`)).toEqual([]);
+      currentFile = "";
+    });
+
+    it("findBareFill counts a literal whose whole value is a fill token, and nothing else", () => {
+      for (const s of [`"var(--status-done)"`, `'var( --status-blocked )'`, "`var(--status-critical)`", `x = "var(--status-review-bar)";`]) {
+        expect(findBareFill(s), s).toHaveLength(1);
+      }
+      for (const s of [
+        `"var(--status-done-text)"`,
+        `"var(--status-done) 50%"`,
+        `"color-mix(in srgb, var(--status-done) 14%, transparent)"`,
+        `"var(--status-done, #16a34a)"`,
+        `"var(--status-done)'`,
+      ]) {
+        expect(findBareFill(s), s).toEqual([]);
+      }
+    });
   });
 
   it("text-danger is the --danger ink (the @theme mapping danger-contrast.test.ts measures)", () => {
@@ -376,16 +598,7 @@ const ROWS: Row[] = [
   { file: PM, anchor: 'label="Open risks"', unit: "jsx", want: { accent: [BLOCKED_T] } },
   { file: PM, anchor: 'label="Personnel compliant"', unit: "jsx", want: { accent: [BLOCKED_T] } },
   { file: PM, anchor: "{c.scheduleDaysImpact > 0 ? `+", unit: "jsx", want: { className: [BLOCKED_C] } },
-  { file: PM, anchor: 'Deliverable: "#7c3aed",', unit: "object", want: { Risk: [BLOCKED_T] } },
-  { file: PM, anchor: 'label: "At risk"', unit: "object", want: { color: [BLOCKED_T], bar: ["var(--status-blocked)"] } },
-  { file: PM, anchor: 'label: "Medium"', unit: "object", want: { color: [BLOCKED_T] } },
-  { file: PM, anchor: 'label: "In govt review"', unit: "object", want: { color: [BLOCKED_T] } },
-  { file: PM, anchor: 'label: "Revision required"', unit: "object", want: { color: [BLOCKED_T] } },
-  { file: PM, anchor: 'label: "Gov"', unit: "object", want: { color: [BLOCKED_T] } },
-  { file: PM, anchor: 'label: "Under review"', unit: "object", want: { color: [BLOCKED_T] } },
   { file: "src/components/pm-dashboard/allocation-panel.tsx", anchor: "Team split {teamSum}%", unit: "jsx", want: { className: [BLOCKED_C] } },
-  { file: "src/components/pm-dashboard/change-tracker.tsx", anchor: /const STATUS_COLOR: Record<\w+, string> = \{/, focus: "{", unit: "object", want: { UNDER_REVIEW: [BLOCKED_T] } },
-  { file: "src/components/pm-dashboard/risk-tracker.tsx", anchor: 'label: "Medium"', unit: "object", want: { color: [BLOCKED_T] } },
   { file: "src/components/import/work-item-import-wizard.tsx", anchor: '<CheckCircle2 className="mx-auto mb-3', unit: "jsx", want: { className: [DONE_C] } },
   { file: "src/components/import/import-wizard.tsx", anchor: '<CheckCircle2 className="mx-auto mb-3', unit: "jsx", want: { className: [DONE_C] } },
   // --- props and maps
@@ -430,6 +643,17 @@ const ROWS: Row[] = [
   },
   // --- the hover card's "Started Nd late"
   { file: TIMELINE, anchor: "Started {sd}d late", unit: "jsx", want: { className: [BLOCKED_C] } },
+  // --- USMCPO-114: green text and icons that used the --status-done fill (#10B981, 2.5:1)
+  { file: "src/components/accounting/journal-entry-dialog.tsx", anchor: '{balanced ? "Balanced"', unit: "jsx", want: { className: [DONE_C, "text-danger"] } },
+  {
+    file: "src/app/(dashboard)/[orgSlug]/projects/[projectKey]/settings/project-settings-client.tsx",
+    anchor: /<Check className="h-3\.5 w-3\.5[^"]*" \/>\s*All changes saved/,
+    unit: "jsx",
+    want: { className: [DONE_C] },
+  },
+  { file: "src/components/work-items/card-detail-sheet.tsx", anchor: /\{state === "saved" && \(\s*<Check/, focus: "<Check", unit: "jsx", want: { className: [DONE_C] } },
+  // --- USMCPO-114: the Dependencies lens passes its ink and its tint apart (status-tone.contrast.test.ts scores the pair)
+  { file: TIMELINE, anchor: 'label="Dependencies"', unit: "jsx", want: { accent: ["DEPENDENCIES_LENS.ink"], tint: ["DEPENDENCIES_LENS.tint"] } },
 ];
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -506,8 +730,12 @@ function anchorAt(raw: string, row: Row): { pos?: number; error?: string } {
 }
 
 describe("binding table (USMCPO-110)", () => {
-  it("has one row per site: 66", () => {
-    expect(ROWS.length).toBe(66);
+  it("has one row per site: 61", () => {
+    // USMCPO-114 moved 9 rows (the amber pills in the PM dashboard, risk and
+    // change trackers) to status-tone.test.ts's meaning table: they name a
+    // tone now, not a token (66 - 9 = 57), and added 4 (the green labels and
+    // icons, and the Dependencies lens).
+    expect(ROWS.length).toBe(61);
   });
 
   const parsed = new Map<string, { raw: string; sf: ts.SourceFile }>();

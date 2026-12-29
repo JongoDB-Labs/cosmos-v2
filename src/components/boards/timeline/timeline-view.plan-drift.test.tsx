@@ -906,6 +906,20 @@ describe("TimelineView — status text colours (USMCPO-110)", () => {
     }
   });
 
+  it("the Dependencies lens chip: the blue text ink on its own sky tint and border (USMCPO-114)", async () => {
+    renderTimeline();
+    await screen.findByText("Work Items");
+    const b = screen.getByRole("button", { name: "Dependencies" });
+    if (b.getAttribute("aria-pressed") !== "true") fireEvent.click(b);
+    const on = screen.getByRole("button", { name: "Dependencies" }) as HTMLElement;
+    // jsdom writes the literal #0ea5e9 back as rgb().
+    expect([on.style.color, on.style.backgroundColor, on.style.borderColor]).toEqual([
+      "var(--status-progress-text)",
+      "color-mix(in srgb, rgb(14, 165, 233) 12%, transparent)",
+      "rgb(14, 165, 233)",
+    ]);
+  });
+
   async function hover(items: unknown[], id: string) {
     activeItems = items;
     renderTimeline();

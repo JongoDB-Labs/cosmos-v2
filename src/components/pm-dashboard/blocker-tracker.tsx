@@ -116,7 +116,7 @@ function daysOpenLabel(b: Blocker): string {
 
 // Sortable columns (headers sort on click via the shared DataTable). Pure — no
 // component state, so defined at module scope.
-const BLOCKER_COLUMNS: ColumnDef<Blocker>[] = [
+export const BLOCKER_COLUMNS: ColumnDef<Blocker>[] = [
   {
     accessorKey: "code",
     header: "ID",
@@ -145,7 +145,7 @@ const BLOCKER_COLUMNS: ColumnDef<Blocker>[] = [
     accessorFn: (b) => (b.escalate ? 1 : 0),
     cell: ({ row }) =>
       row.original.escalate ? (
-        <span className="text-[10px] font-semibold uppercase text-[var(--status-blocked,#dc2626)]">Yes</span>
+        <span className="text-[10px] font-semibold uppercase text-danger">Yes</span>
       ) : (
         <span className="text-xs text-[var(--text-muted)]">—</span>
       ),

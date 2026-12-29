@@ -37,6 +37,7 @@ import { bulkFanOut } from "@/lib/pm/bulk";
 import type { ActionMenuGroup } from "@/components/ui/action-menu";
 import { healthOf, slipDays } from "@/lib/schedule/health";
 import { formatDateStable } from "@/lib/format/stable-date";
+import { pillStyle } from "@/components/pm-dashboard/status-tone";
 
 type MilestoneStatus = "UPCOMING" | "IN_PROGRESS" | "COMPLETED" | "MISSED";
 
@@ -201,7 +202,7 @@ function dateMs(iso: string | null | undefined): number {
 // Sortable columns (headers sort on click via the shared DataTable). Pure — no
 // component state, so defined at module scope. VariancePill / ProgressCell are
 // hoisted function declarations referenced from the cell closures.
-const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
+export const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
   {
     id: "interval",
     header: "PI",
@@ -255,7 +256,7 @@ const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
       });
       const cls = health === "red"
         ? "text-danger"
-        : health === "green" ? "text-green-600 dark:text-green-400" : "text-[var(--text-muted)]";
+        : health === "green" ? "text-[var(--status-done-text)]" : "text-[var(--text-muted)]";
       return (
         <span className={`tabular-nums ${cls}`}>
           {row.original.actualDate ? formatDateStable(row.original.actualDate) : "—"}
@@ -299,7 +300,7 @@ const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
     accessorFn: (m) => (m.scheduleEscalate ? 1 : 0),
     cell: ({ row }) =>
       row.original.scheduleEscalate ? (
-        <span className="text-[10px] font-semibold uppercase text-[var(--status-blocked,#dc2626)]">Yes</span>
+        <span className="text-[10px] font-semibold uppercase text-danger">Yes</span>
       ) : (
         <span className="text-xs text-[var(--text-muted)]">—</span>
       ),
@@ -987,7 +988,7 @@ function VariancePill({ variance }: { variance: number | null }) {
   }
   if (variance <= 0) {
     return (
-      <span className="inline-flex items-center rounded-full bg-green-500/10 px-2 py-0.5 text-xs font-medium text-green-600 dark:text-green-400">
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" style={pillStyle("green")}>
         On track
       </span>
     );

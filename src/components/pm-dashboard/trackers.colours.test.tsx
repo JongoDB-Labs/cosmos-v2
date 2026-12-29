@@ -143,7 +143,8 @@ describe("risk and change trackers (USMCPO-110)", () => {
       { id: "r1", code: "R-1", title: "Supplier slips", description: null, category: null, likelihood: 3, impact: 3, score: 9, level: "MEDIUM", owner: null, mitigation: null, contingency: null, status: "OPEN", trend: null, escalate: false, targetDate: null, dateIdentified: null },
     ];
     mount(<RiskTracker orgId="o1" projectId="p1" />);
-    expect((await screen.findByText("Medium", { selector: "span[style]" })).style.color).toBe("var(--status-blocked-text)");
+    const medium = await screen.findByText("Medium", { selector: "span[style]" });
+    expect([medium.style.color, medium.style.backgroundColor]).toEqual(["var(--status-blocked-text)", "color-mix(in srgb, var(--status-blocked) 14%, transparent)"]);
   });
 
   it("an Under review change pill reads in the amber text ink", async () => {
@@ -151,7 +152,8 @@ describe("risk and change trackers (USMCPO-110)", () => {
       { id: "c1", code: "CR-1", title: "Add a report", description: null, type: null, initiatedBy: null, decisionAuthority: null, approvedBy: null, costImpact: null, scheduleDaysImpact: null, modRequired: false, modNumber: null, implDate: null, relatedRiskCode: null, status: "UNDER_REVIEW", submittedDate: null, scopeImpact: null, notes: null },
     ];
     mount(<ChangeTracker orgId="o1" projectId="p1" />);
-    expect((await screen.findByText(/^under review$/i, { selector: "span[style]" })).style.color).toBe("var(--status-blocked-text)");
+    const review = await screen.findByText(/^under review$/i, { selector: "span[style]" });
+    expect([review.style.color, review.style.backgroundColor]).toEqual(["var(--status-blocked-text)", "color-mix(in srgb, var(--status-blocked) 14%, transparent)"]);
   });
 });
 
