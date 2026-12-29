@@ -14,6 +14,7 @@ import {
   Legend,
   ReferenceLine,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP, chartLegendText } from "@/components/charts/chart-text";
 import { burndown, type BurndownUnit } from "@/lib/intervals/burndown";
 import {
   ceremonySelectableIntervals,
@@ -184,15 +185,8 @@ export function BurndownView({
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="var(--text-muted)" />
               <YAxis tick={{ fontSize: 11 }} stroke="var(--text-muted)" allowDecimals={false} />
-              <Tooltip
-                contentStyle={{
-                  background: "var(--surface)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "var(--radius)",
-                  fontSize: 12,
-                }}
-              />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Tooltip {...CHART_TOOLTIP} />
+              <Legend wrapperStyle={{ fontSize: 12 }} formatter={(v) => chartLegendText(v)} />
               {todayPoint && (
                 <ReferenceLine x={todayPoint.date.slice(5)} stroke="var(--text-muted)" strokeDasharray="2 2" />
               )}

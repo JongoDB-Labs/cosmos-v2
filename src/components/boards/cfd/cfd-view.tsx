@@ -10,6 +10,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP, chartLegendText } from "@/components/charts/chart-text";
 import { Activity } from "lucide-react";
 import {
   BoardToolbar,
@@ -178,24 +179,13 @@ export function CfdView({ orgId, projectId, projectKey, boardId }: CfdViewProps)
               tickLine={false}
               allowDecimals={false}
             />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: "var(--overlay)",
-                border: "1px solid var(--border)",
-                borderRadius: "8px",
-                fontSize: "12px",
-              }}
-            />
+            <Tooltip {...CHART_TOOLTIP} />
             <Legend
               verticalAlign="top"
               height={36}
               iconType="rect"
               iconSize={10}
-              formatter={(value: string) => (
-                <span style={{ color: "var(--text)", fontSize: "11px" }}>
-                  {value.replace("_", " ")}
-                </span>
-              )}
+              formatter={(value: string) => chartLegendText(value.replace("_", " "), 11)}
             />
             {categories.map((cat) => (
               <Area

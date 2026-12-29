@@ -43,6 +43,7 @@ import {
   Legend,
   ReferenceLine,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP, chartLegendText } from "@/components/charts/chart-text";
 import { fetchErrorOf } from "@/lib/query/json-fetcher";
 
 interface SprintAnalytics {
@@ -314,10 +315,10 @@ function FeedbackTab({ orgId }: { orgId: string }) {
           <ResponsiveContainer width="100%" height={200}>
             <LineChart data={data.trend}>
               <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-              <Tooltip />
-              <Legend />
+              <XAxis dataKey="date" tick={{ fontSize: 11, fill: "var(--text-muted)" }} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--text-muted)" }} />
+              <Tooltip {...CHART_TOOLTIP} />
+              <Legend formatter={(v) => chartLegendText(v)} />
               <Line type="monotone" dataKey="opened" name="Opened" stroke="var(--color-amber-500, #f59e0b)" />
               <Line type="monotone" dataKey="resolved" name="Resolved" stroke="var(--color-emerald-500, #10b981)" />
             </LineChart>
@@ -662,22 +663,15 @@ function SprintVelocityTab({ orgId }: { orgId: string }) {
                 <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
                 <XAxis
                   dataKey="sprintName"
-                  tick={{ fontSize: 12 }}
+                  tick={{ fontSize: 12, fill: "var(--text-muted)" }}
                   className="fill-muted-foreground"
                 />
                 <YAxis
-                  tick={{ fontSize: 12 }}
+                  tick={{ fontSize: 12, fill: "var(--text-muted)" }}
                   className="fill-muted-foreground"
                 />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "var(--overlay)",
-                    border: "1px solid var(--border)",
-                    borderRadius: "8px",
-                    fontSize: "12px",
-                  }}
-                />
-                <Legend />
+                <Tooltip {...CHART_TOOLTIP} />
+                <Legend formatter={(v) => chartLegendText(v)} />
                 <Bar
                   dataKey="velocity"
                   name="Velocity"
@@ -692,6 +686,7 @@ function SprintVelocityTab({ orgId }: { orgId: string }) {
                     value: `Avg: ${avgVelocity}`,
                     position: "right",
                     fontSize: 11,
+                    fill: "var(--text-muted)",
                   }}
                 />
               </BarChart>
@@ -856,18 +851,12 @@ function ProjectDetailTab({ orgId }: { orgId: string }) {
                         />
                       ))}
                     </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "var(--overlay)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                      }}
-                    />
+                    <Tooltip {...CHART_TOOLTIP} />
                     <Legend
                       iconType="circle"
                       iconSize={8}
                       wrapperStyle={{ fontSize: "12px" }}
+                      formatter={(v) => chartLegendText(v)}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -887,24 +876,17 @@ function ProjectDetailTab({ orgId }: { orgId: string }) {
                     />
                     <XAxis
                       type="number"
-                      tick={{ fontSize: 12 }}
+                      tick={{ fontSize: 12, fill: "var(--text-muted)" }}
                       className="fill-muted-foreground"
                     />
                     <YAxis
                       dataKey="name"
                       type="category"
-                      tick={{ fontSize: 12 }}
+                      tick={{ fontSize: 12, fill: "var(--text-muted)" }}
                       width={80}
                       className="fill-muted-foreground"
                     />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "var(--overlay)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                      }}
-                    />
+                    <Tooltip {...CHART_TOOLTIP} />
                     <Bar
                       dataKey="value"
                       name="Items"
@@ -947,18 +929,12 @@ function ProjectDetailTab({ orgId }: { orgId: string }) {
                         />
                       ))}
                     </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: "var(--overlay)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                      }}
-                    />
+                    <Tooltip {...CHART_TOOLTIP} />
                     <Legend
                       iconType="circle"
                       iconSize={8}
                       wrapperStyle={{ fontSize: "12px" }}
+                      formatter={(v) => chartLegendText(v)}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -980,7 +956,7 @@ function ProjectDetailTab({ orgId }: { orgId: string }) {
                     />
                     <XAxis
                       dataKey="date"
-                      tick={{ fontSize: 11 }}
+                      tick={{ fontSize: 11, fill: "var(--text-muted)" }}
                       className="fill-muted-foreground"
                       tickFormatter={(val) => {
                         const d = new Date(val);
@@ -988,16 +964,11 @@ function ProjectDetailTab({ orgId }: { orgId: string }) {
                       }}
                     />
                     <YAxis
-                      tick={{ fontSize: 12 }}
+                      tick={{ fontSize: 12, fill: "var(--text-muted)" }}
                       className="fill-muted-foreground"
                     />
                     <Tooltip
-                      contentStyle={{
-                        backgroundColor: "var(--overlay)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                      }}
+                      {...CHART_TOOLTIP}
                       labelFormatter={(val) => {
                         const d = toChartDate(val);
                         // Empty beats the literal "Invalid Date" a missing

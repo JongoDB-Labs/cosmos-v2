@@ -39,6 +39,7 @@ import {
   CartesianGrid,
   ReferenceLine,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP } from "@/components/charts/chart-text";
 import {
   Loader2,
   Plus,
@@ -715,13 +716,7 @@ function KpiCard({
                 allowDecimals={false}
               />
               <Tooltip
-                contentStyle={{
-                  backgroundColor: "var(--surface)",
-                  border: "1px solid var(--border)",
-                  borderRadius: "8px",
-                  fontSize: "12px",
-                  color: "var(--text)",
-                }}
+                {...CHART_TOOLTIP}
                 labelFormatter={(label) =>
                   // Number() first: these labels are epoch milliseconds, and a
                   // numeric STRING must not be date-parsed as text. Number(undefined)

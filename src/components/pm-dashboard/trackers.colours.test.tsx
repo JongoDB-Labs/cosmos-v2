@@ -231,10 +231,36 @@ describe("CLIN EVM panel (USMCPO-110)", () => {
     expect((line.parentElement as HTMLElement).style.borderTop).toBe("3px solid rgb(220, 38, 38)"); // #dc2626
   });
 
-  it("under the ceiling, the line keeps the card's green", async () => {
+  // USMCPO-117 F: the tone hexes are 3:1 line colours (2.35-2.63 as text), so
+  // each sub-line reads in its tone's `-text` ink; the top borders keep the hex.
+  const subLines = async () => {
+    await screen.findByText(/unfunded/);
+    return [/unfunded/, /% of ceiling/, /% of funded/, /(under|over) ceiling/].map((re) => {
+      const line = screen.getByText(re);
+      return [line.textContent, line.style.color, (line.parentElement as HTMLElement).style.borderTop];
+    });
+  };
+
+  it("under the ceiling, every card's sub-line is its tone's text ink; the borders keep the hex", async () => {
     routes[`${BASE}/clins/evm`] = { ceiling: 100, funded: 80, burnedToDate: 50, eac: 90, eacVsCeiling: -10, percentFunded: 62, series: [] };
     mount(<ClinEvmPanel orgId="o1" projectId="p1" />);
-    expect((await screen.findByText(/under ceiling/)).style.color).toBe("rgb(22, 163, 74)");
+    expect(await subLines()).toEqual([
+      ["$20 unfunded", "var(--status-progress-text)", "3px solid rgb(37, 99, 235)"], // #2563eb
+      ["80% of ceiling", "var(--status-blocked-text)", "3px solid rgb(217, 119, 6)"], // #d97706
+      ["62% of funded", "var(--status-done-text)", "3px solid rgb(22, 163, 74)"], // #16a34a
+      ["$10 under ceiling", "var(--status-done-text)", "3px solid rgb(22, 163, 74)"],
+    ]);
+  });
+
+  it("over the ceiling, the other three cards keep their tone's text ink", async () => {
+    routes[`${BASE}/clins/evm`] = { ceiling: 100, funded: 80, burnedToDate: 50, eac: 120, eacVsCeiling: 20, percentFunded: 62, series: [] };
+    mount(<ClinEvmPanel orgId="o1" projectId="p1" />);
+    expect(await subLines()).toEqual([
+      ["$20 unfunded", "var(--status-progress-text)", "3px solid rgb(37, 99, 235)"],
+      ["80% of ceiling", "var(--status-blocked-text)", "3px solid rgb(217, 119, 6)"],
+      ["62% of funded", "var(--status-done-text)", "3px solid rgb(22, 163, 74)"],
+      ["$20 over ceiling", "var(--danger)", "3px solid rgb(220, 38, 38)"],
+    ]);
   });
 });
 

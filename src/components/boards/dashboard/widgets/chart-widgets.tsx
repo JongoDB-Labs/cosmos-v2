@@ -19,6 +19,7 @@ import {
   XAxis,
   YAxis,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP, chartLegendText } from "@/components/charts/chart-text";
 import { StatusChart } from "./status-chart";
 import type { WidgetProps } from "@/lib/boards/widget-registry";
 import {
@@ -38,13 +39,6 @@ import {
   NoData,
   valueTestId,
 } from "./widget-parts";
-
-const TOOLTIP = {
-  backgroundColor: "var(--overlay)",
-  border: "1px solid var(--border)",
-  borderRadius: "8px",
-  fontSize: "12px",
-};
 
 const AXIS_TICK = { fontSize: 10, fill: "var(--text-muted)" };
 
@@ -117,15 +111,13 @@ export function AreaChartWidget(props: WidgetProps) {
               tickLine={false}
               allowDecimals={false}
             />
-            <Tooltip contentStyle={TOOLTIP} />
+            <Tooltip {...CHART_TOOLTIP} />
             <Legend
               verticalAlign="bottom"
               height={20}
               iconType="circle"
               iconSize={8}
-              formatter={(value: string) => (
-                <span style={{ color: "var(--text)", fontSize: "11px" }}>{value}</span>
-              )}
+              formatter={(value: string) => chartLegendText(value, 11)}
             />
             {/* Created FIRST so completed paints on top of it: SVG has no
                 z-index, and the completed area always sits inside the created
@@ -275,15 +267,13 @@ export function VelocityWidget(props: WidgetProps) {
               tickLine={false}
               allowDecimals={false}
             />
-            <Tooltip contentStyle={TOOLTIP} />
+            <Tooltip {...CHART_TOOLTIP} />
             <Legend
               verticalAlign="bottom"
               height={20}
               iconType="circle"
               iconSize={8}
-              formatter={(value: string) => (
-                <span style={{ color: "var(--text)", fontSize: "11px" }}>{value}</span>
-              )}
+              formatter={(value: string) => chartLegendText(value, 11)}
             />
             <Bar
               dataKey="committed"

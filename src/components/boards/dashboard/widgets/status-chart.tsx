@@ -1,6 +1,7 @@
 "use client";
 
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP, chartLegendText } from "@/components/charts/chart-text";
 
 interface StatusChartProps {
   data: Array<{ name: string; value: number; color: string }>;
@@ -36,24 +37,13 @@ export function StatusChart({ data, onSliceClick }: StatusChartProps) {
             <Cell key={`cell-${index}`} fill={entry.color} />
           ))}
         </Pie>
-        <Tooltip
-          contentStyle={{
-            backgroundColor: "var(--overlay)",
-            border: "1px solid var(--border)",
-            borderRadius: "8px",
-            fontSize: "12px",
-          }}
-        />
+        <Tooltip {...CHART_TOOLTIP} />
         <Legend
           verticalAlign="bottom"
           height={36}
           iconType="circle"
           iconSize={8}
-          formatter={(value: string) => (
-            <span style={{ color: "var(--text)", fontSize: "11px" }}>
-              {value}
-            </span>
-          )}
+          formatter={(value: string) => chartLegendText(value, 11)}
         />
       </PieChart>
     </ResponsiveContainer>
