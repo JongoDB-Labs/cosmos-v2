@@ -18,14 +18,15 @@ import { MODES, over, ratio, resolve } from "@/lib/theme/cascade.testkit";
 import {
   BLOCKER_META,
   CHANGE_META,
-  DECISION_SOURCE_COLOR,
+  DECISION_SOURCE_TONE,
   DELIVERABLE_META,
   GOAL_META,
   MILESTONE_META,
   RISK_META,
 } from "./pm-dashboard";
 import { LEVEL_META } from "./risk-tracker";
-import { STATUS_COLOR } from "./change-tracker";
+import { STATUS_TONE } from "./change-tracker";
+import { PILL_TINT_PERCENT, TONES_FOR_TEST, type Tone } from "./status-tone";
 import { RAID_CATEGORIES } from "@/components/boards/raid/raid-view";
 import { DEPENDENCIES_LENS } from "@/components/boards/timeline/timeline-view";
 
@@ -36,23 +37,19 @@ const src = (f: string) => readFileSync(join(ROOT, f), "utf8");
 type Pair = { ink: string; fill: string };
 
 // ── Adapters: one per map shape ──────────────────────────────────────────────
-// Today the label and the tint are one colour (`{ label, color }`, or a plain
-// string map), so the pair is (color, color).
+// A map entry names a tone; the pair is that tone's ink (label) and fill (tint).
 
-type Legacy = { label: string; color: string };
-const fromMeta = (m: Record<string, Legacy>): Record<string, Pair> =>
-  Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ink: v.color, fill: v.color }]));
-const fromColours = (m: Record<string, string>): Record<string, Pair> =>
-  Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ink: v, fill: v }]));
+const pairOf = (tone: Tone): Pair => {
+  const t = TONES_FOR_TEST[tone];
+  if (!t) throw new Error(`unknown tone: ${tone}`);
+  return { ink: t.ink, fill: t.fill };
+};
+const fromMeta = (m: Record<string, { label: string; tone: Tone }>): Record<string, Pair> =>
+  Object.fromEntries(Object.entries(m).map(([k, v]) => [k, pairOf(v.tone)]));
+const fromTones = (m: Record<string, Tone>): Record<string, Pair> =>
+  Object.fromEntries(Object.entries(m).map(([k, v]) => [k, pairOf(v)]));
 
-/** Tint percent, read from each pill's source; every pattern must be found exactly as often as listed. */
-const TINT_SOURCES = [
-  { file: "src/components/pm-dashboard/pm-dashboard.tsx", count: 2 },
-  { file: "src/components/pm-dashboard/risk-tracker.tsx", count: 1 },
-  { file: "src/components/pm-dashboard/change-tracker.tsx", count: 1 },
-];
-const tintHits = TINT_SOURCES.map((s) => [...src(s.file).matchAll(/color-mix\(in srgb, \$\{color\} (\d+)%/g)].map((m) => Number(m[1])));
-const PILL_PCT = tintHits.flat()[0];
+const PILL_PCT = PILL_TINT_PERCENT;
 
 const MAPS: Record<string, { pairs: Record<string, Pair>; pct: number }> = {
   MILESTONE_META: { pairs: fromMeta(MILESTONE_META), pct: PILL_PCT },
@@ -61,9 +58,9 @@ const MAPS: Record<string, { pairs: Record<string, Pair>; pct: number }> = {
   DELIVERABLE_META: { pairs: fromMeta(DELIVERABLE_META), pct: PILL_PCT },
   BLOCKER_META: { pairs: fromMeta(BLOCKER_META), pct: PILL_PCT },
   CHANGE_META: { pairs: fromMeta(CHANGE_META), pct: PILL_PCT },
-  DECISION_SOURCE: { pairs: fromColours(DECISION_SOURCE_COLOR), pct: PILL_PCT },
+  DECISION_SOURCE: { pairs: fromTones(DECISION_SOURCE_TONE), pct: PILL_PCT },
   "risk-tracker LEVEL_META": { pairs: fromMeta(LEVEL_META), pct: PILL_PCT },
-  "change-tracker STATUS": { pairs: fromColours(STATUS_COLOR), pct: PILL_PCT },
+  "change-tracker STATUS": { pairs: fromTones(STATUS_TONE), pct: PILL_PCT },
 };
 
 // ── The same label/tint split elsewhere (Q4): RAID count chips, the timeline's Dependencies lens ──
@@ -72,10 +69,10 @@ const RAID_PCT = Number(src("src/components/boards/raid/raid-view.tsx").match(/c
 const LENS_PCT = Number(src("src/components/boards/timeline/timeline-view.tsx").match(/color-mix\(in srgb, \$\{(?:tint \?\? )?accent\} (\d+)%/)?.[1]);
 const CHIPS: Record<string, { pair: Pair; pct: number }> = {
   ...Object.fromEntries(
-    RAID_CATEGORIES.map((c) => [`RAID ${c.columnLabel}`, { pair: { ink: c.ink ?? c.color, fill: c.color }, pct: RAID_PCT }]),
+    RAID_CATEGORIES.map((c) => [`RAID ${c.columnLabel}`, { pair: { ink: c.ink, fill: c.color }, pct: RAID_PCT }]),
   ),
   "timeline Dependencies lens": {
-    pair: { ink: DEPENDENCIES_LENS.ink, fill: "tint" in DEPENDENCIES_LENS ? DEPENDENCIES_LENS.tint : DEPENDENCIES_LENS.ink },
+    pair: { ink: DEPENDENCIES_LENS.ink, fill: DEPENDENCIES_LENS.tint },
     pct: LENS_PCT,
   },
 };
@@ -121,9 +118,8 @@ function fails(name: string, pair: Pair, pct: number, t: Record<string, string>)
 }
 
 describe("status pill label contrast (USMCPO-114)", () => {
-  it("reads one tint percent from every pill source, exactly as often as listed", () => {
-    expect(tintHits.map((h) => h.length)).toEqual(TINT_SOURCES.map((s) => s.count));
-    expect(new Set(tintHits.flat())).toEqual(new Set([14]));
+  it("reads the tint percents: the pills' constant, the RAID chip and the lens", () => {
+    expect(PILL_PCT).toBe(14);
     expect(RAID_PCT).toBe(14);
     expect(LENS_PCT).toBe(12);
   });

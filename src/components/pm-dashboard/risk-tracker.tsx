@@ -33,6 +33,7 @@ import { Loader2, Trash2, ShieldAlert, AlertTriangle, Eye, Flag, CircleDot } fro
 import { usePermissions, Permission } from "@/components/providers/permissions-provider";
 import { PmEntityDrawer, type PmField } from "@/components/pm-dashboard/pm-entity-drawer";
 import { PmDataTable } from "@/components/pm-dashboard/pm-data-table";
+import { pillStyle, type Tone } from "@/components/pm-dashboard/status-tone";
 import { bulkFanOut } from "@/lib/pm/bulk";
 import type { ActionMenuGroup } from "@/components/ui/action-menu";
 
@@ -78,18 +79,18 @@ const STATUS_LABEL: Record<RiskStatus, string> = {
   CLOSED: "Closed",
   ESCALATED: "Escalated",
 };
-export const LEVEL_META: Record<RiskLevel, { label: string; color: string }> = {
-  CRITICAL: { label: "Critical", color: "var(--status-blocked, #dc2626)" },
-  HIGH: { label: "High", color: "#ea580c" },
-  MEDIUM: { label: "Medium", color: "var(--status-blocked-text)" },
-  LOW: { label: "Low", color: "var(--text-muted, #6b7280)" },
+export const LEVEL_META: Record<RiskLevel, { label: string; tone: Tone }> = {
+  CRITICAL: { label: "Critical", tone: "red" },
+  HIGH: { label: "High", tone: "orange" },
+  MEDIUM: { label: "Medium", tone: "amber" },
+  LOW: { label: "Low", tone: "neutral" },
 };
 
 const LEVEL_RANK: Record<RiskLevel, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 
 // Sortable columns (headers sort on click via the shared DataTable). Pure — no
 // component state, so defined at module scope.
-const RISK_COLUMNS: ColumnDef<Risk>[] = [
+export const RISK_COLUMNS: ColumnDef<Risk>[] = [
   {
     accessorKey: "code",
     header: "ID",
@@ -106,7 +107,7 @@ const RISK_COLUMNS: ColumnDef<Risk>[] = [
     sortingFn: (a, b) => LEVEL_RANK[a.original.level] - LEVEL_RANK[b.original.level],
     cell: ({ row }) => {
       const lm = LEVEL_META[row.original.level];
-      return <Pill label={lm.label} color={lm.color} />;
+      return <Pill meta={lm} />;
     },
   },
   {
@@ -131,14 +132,14 @@ const RISK_COLUMNS: ColumnDef<Risk>[] = [
     accessorFn: (r) => (r.escalate ? 1 : 0),
     cell: ({ row }) =>
       row.original.escalate ? (
-        <span className="text-[10px] font-semibold uppercase text-[var(--status-blocked,#dc2626)]">Yes</span>
+        <span className="text-[10px] font-semibold uppercase text-danger">Yes</span>
       ) : (
         <span className="text-xs text-[var(--text-muted)]">—</span>
       ),
   },
 ];
 
-interface RiskForm {
+export interface RiskForm {
   title: string;
   description: string;
   category: string;
@@ -516,7 +517,7 @@ export function RiskTracker({ orgId, projectId }: RiskTrackerProps) {
   );
 }
 
-function RiskDialog({
+export function RiskDialog({
   open,
   onOpenChange,
   title,
@@ -608,7 +609,7 @@ function RiskDialog({
             </div>
             <div className="flex flex-col gap-1.5">
               <label className="text-sm font-medium">Level</label>
-              <div className="flex h-9 items-center"><Pill label={lm.label} color={lm.color} /></div>
+              <div className="flex h-9 items-center"><Pill meta={lm} /></div>
             </div>
           </div>
 
@@ -706,13 +707,11 @@ function NumField({ label, value, onChange }: { label: string; value: number; on
   );
 }
 
-function Pill({ label, color }: { label: string; color: string }) {
+/** A risk level pill: the level's label in its tone (status-tone.ts). */
+function Pill({ meta }: { meta: { label: string; tone: Tone } }) {
   return (
-    <span
-      className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
-      style={{ color, backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
-    >
-      {label}
+    <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" style={pillStyle(meta.tone)}>
+      {meta.label}
     </span>
   );
 }

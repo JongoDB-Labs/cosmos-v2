@@ -201,7 +201,7 @@ function dateMs(iso: string | null | undefined): number {
 // Sortable columns (headers sort on click via the shared DataTable). Pure — no
 // component state, so defined at module scope. VariancePill / ProgressCell are
 // hoisted function declarations referenced from the cell closures.
-const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
+export const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
   {
     id: "interval",
     header: "PI",
@@ -299,7 +299,7 @@ const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
     accessorFn: (m) => (m.scheduleEscalate ? 1 : 0),
     cell: ({ row }) =>
       row.original.scheduleEscalate ? (
-        <span className="text-[10px] font-semibold uppercase text-[var(--status-blocked,#dc2626)]">Yes</span>
+        <span className="text-[10px] font-semibold uppercase text-danger">Yes</span>
       ) : (
         <span className="text-xs text-[var(--text-muted)]">—</span>
       ),

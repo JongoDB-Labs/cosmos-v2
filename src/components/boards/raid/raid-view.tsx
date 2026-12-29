@@ -94,13 +94,14 @@ interface RaidCategory {
   tag: RaidKey;
   label: string; // singular, used in the selector menu
   columnLabel: string; // plural, used as the column header
-  /** Theme/CSS color used for the column accent + count chip. */
+  /** Theme/CSS color used for the column accent and the count chip's tint. */
   color: string;
   /**
-   * Text colour for the count chip, when `color` is a fill that is too faint
-   * as text on its own 14% tint (USMCPO-110). Defaults to `color`.
+   * The count chip's text: a text token that clears 4.5:1 on the chip's 14%
+   * tint of `color` (status-tone.contrast.test.ts). `color` itself is a fill,
+   * too faint as text (USMCPO-110, USMCPO-114).
    */
-  ink?: string;
+  ink: string;
 }
 
 export const RAID_CATEGORIES: RaidCategory[] = [
@@ -118,6 +119,7 @@ export const RAID_CATEGORIES: RaidCategory[] = [
     label: "Assumption",
     columnLabel: "Assumptions",
     color: "#f59e0b", // amber
+    ink: "var(--status-blocked-text)",
   },
   {
     key: "issue",
@@ -125,6 +127,7 @@ export const RAID_CATEGORIES: RaidCategory[] = [
     label: "Issue",
     columnLabel: "Issues",
     color: "#f97316", // orange
+    ink: "var(--danger)", // the orange tone's ink (status-tone.ts)
   },
   {
     key: "dependency",
@@ -132,6 +135,7 @@ export const RAID_CATEGORIES: RaidCategory[] = [
     label: "Dependency",
     columnLabel: "Dependencies",
     color: "#3b82f6", // blue
+    ink: "var(--status-progress-text)",
   },
 ];
 
@@ -470,8 +474,8 @@ interface RaidColumnProps {
   label: string;
   /** Column accent bar, dot and count-chip tint. */
   color: string;
-  /** Count-chip text; defaults to `color`. */
-  ink?: string;
+  /** Count-chip text. */
+  ink: string;
   items: WorkItem[];
   projectKey: string;
   memberById: Map<string, OrgMember>;
@@ -523,7 +527,7 @@ function RaidColumn({
           className="inline-flex items-center justify-center rounded-full px-1.5 text-[11px] font-medium min-w-[20px] h-5"
           style={{
             backgroundColor: `color-mix(in oklab, ${color} 14%, transparent)`,
-            color: ink ?? color,
+            color: ink,
           }}
         >
           {items.length}

@@ -40,11 +40,11 @@ describe("PM dashboard colours (USMCPO-110)", () => {
     expect((card.querySelector(".text-2xl") as HTMLElement).style.color).toBe("var(--status-blocked-text)");
   });
 
-  it("'At risk' is amber text on its own tint, and its goal bar stays the amber fill", () => {
+  it("'At risk' is amber text on a tint of the amber fill (USMCPO-114), and its goal bar stays the amber fill", () => {
     render(<PmDashboard scope={scope} data={data} />);
     const p = pill("At risk");
     expect(p.style.color).toBe("var(--status-blocked-text)");
-    expect(p.style.backgroundColor).toBe("color-mix(in srgb, var(--status-blocked-text) 14%, transparent)");
+    expect(p.style.backgroundColor).toBe("color-mix(in srgb, var(--status-blocked) 14%, transparent)");
     const goal = screen.getByText("Ship the thing").parentElement?.parentElement as HTMLElement;
     const bar = goal.querySelector(".h-full.rounded-full") as HTMLElement;
     expect(bar.style.backgroundColor).toBe("var(--status-blocked)");
@@ -53,7 +53,9 @@ describe("PM dashboard colours (USMCPO-110)", () => {
   it("a Medium risk and an Under review change read in the amber text ink", () => {
     render(<PmDashboard scope={scope} data={data} />);
     expect(pill("Medium").style.color).toBe("var(--status-blocked-text)");
+    expect(pill("Medium").style.backgroundColor).toBe("color-mix(in srgb, var(--status-blocked) 14%, transparent)");
     expect(pill("Under review").style.color).toBe("var(--status-blocked-text)");
+    expect(pill("Under review").style.backgroundColor).toBe("color-mix(in srgb, var(--status-blocked) 14%, transparent)");
   });
 
   it("CLIN burn bars: green under 80%, amber from 80%, red over 100%", () => {

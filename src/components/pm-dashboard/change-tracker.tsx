@@ -32,6 +32,7 @@ import { Loader2, Trash2, AlertTriangle, ClipboardList, Eye, CircleDot } from "l
 import { usePermissions, Permission } from "@/components/providers/permissions-provider";
 import { PmEntityDrawer, type PmField } from "@/components/pm-dashboard/pm-entity-drawer";
 import { PmDataTable } from "@/components/pm-dashboard/pm-data-table";
+import { pillStyle, type Tone } from "@/components/pm-dashboard/status-tone";
 import { bulkFanOut } from "@/lib/pm/bulk";
 import type { ActionMenuGroup } from "@/components/ui/action-menu";
 
@@ -109,13 +110,13 @@ const STATUS_LABEL: Record<ChangeRequestStatus, string> = {
   WITHDRAWN: "Withdrawn",
 };
 
-export const STATUS_COLOR: Record<ChangeRequestStatus, string> = {
-  SUBMITTED: "var(--text-muted, #6b7280)",
-  UNDER_REVIEW: "var(--status-blocked-text)",
-  APPROVED: "#16a34a",
-  REJECTED: "var(--status-blocked, #dc2626)",
-  IMPLEMENTED: "#2563eb",
-  WITHDRAWN: "var(--text-muted, #6b7280)",
+export const STATUS_TONE: Record<ChangeRequestStatus, Tone> = {
+  SUBMITTED: "neutral",
+  UNDER_REVIEW: "amber",
+  APPROVED: "green",
+  REJECTED: "red",
+  IMPLEMENTED: "blue",
+  WITHDRAWN: "neutral",
 };
 
 // Status ordering for the sortable Status column (workflow order).
@@ -136,7 +137,7 @@ const USD = new Intl.NumberFormat("en-US", {
 
 // Sortable columns (headers sort on click via the shared DataTable). Pure — no
 // component state, so defined at module scope.
-const CHANGE_COLUMNS: ColumnDef<ChangeRequest>[] = [
+export const CHANGE_COLUMNS: ColumnDef<ChangeRequest>[] = [
   {
     accessorKey: "code",
     header: "ID",
@@ -794,15 +795,11 @@ function PickField({
   );
 }
 
+/** A change status pill: the status's label in its tone (status-tone.ts). */
 function StatusPill({ status }: { status: ChangeRequestStatus }) {
-  const label = STATUS_LABEL[status];
-  const color = STATUS_COLOR[status];
   return (
-    <span
-      className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
-      style={{ color, backgroundColor: `color-mix(in srgb, ${color} 14%, transparent)` }}
-    >
-      {label}
+    <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" style={pillStyle(STATUS_TONE[status])}>
+      {STATUS_LABEL[status]}
     </span>
   );
 }

@@ -226,7 +226,7 @@ export function JournalEntryDialog({
             <span
               className={
                 balanced
-                  ? "font-medium text-[var(--status-done,green)]"
+                  ? "font-medium text-[var(--status-done-text)]"
                   : "font-medium text-danger"
               }
             >

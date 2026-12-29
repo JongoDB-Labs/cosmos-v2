@@ -2455,7 +2455,7 @@ function TextFieldSaveStatus({
     >
       {state === "saving" && <Loader2 className="h-3 w-3 animate-spin" />}
       {state === "saved" && (
-        <Check className="h-3 w-3 text-[var(--status-done,green)]" />
+        <Check className="h-3 w-3 text-[var(--status-done-text)]" />
       )}
       {state === "unsaved" ? "Unsaved" : state === "saving" ? "Saving…" : "Saved"}
     </span>
