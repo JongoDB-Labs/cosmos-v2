@@ -170,7 +170,13 @@ test.describe("assistant panel layering", () => {
       await dirtyPreferences(page);
       await page.getByRole("button", { name: "Save", exact: true }).click();
       const drawer = await openAssistant(page);
-      if (wide) await drawer.getByRole("button", { name: "Expand drawer" }).click();
+      if (wide) {
+        await drawer.getByRole("button", { name: "Expand drawer" }).click();
+        // The expanded case only counts once the drawer is actually wider.
+        await expect
+          .poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
+          .toBe(512);
+      }
       const toast = page.locator("[data-sonner-toast]").first();
       await expect(toast).toBeVisible();
       await page.waitForTimeout(400);

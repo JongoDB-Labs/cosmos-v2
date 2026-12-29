@@ -82,13 +82,19 @@ const handle = () => screen.getByRole("separator", { name: "Resize drawer" });
 
 const press = (clientX: number, pointerId = 1) =>
   act(() => void fireEvent.pointerDown(handle(), { pointerId, buttons: 1, clientX }));
-function moveEvent(clientX: number, buttons = 1) {
-  return new MouseEvent("pointermove", { clientX, buttons, bubbles: true });
+/** A pointer event on window: jsdom has no PointerEvent, so pointerId is set by hand. */
+function ptr(type: string, pointerId = 1, init: MouseEventInit = {}) {
+  const ev = new MouseEvent(type, { bubbles: true, ...init });
+  Object.defineProperty(ev, "pointerId", { value: pointerId });
+  return ev;
 }
-const move = (clientX: number, buttons = 1) =>
-  act(() => void window.dispatchEvent(moveEvent(clientX, buttons)));
+function moveEvent(clientX: number, buttons = 1, pointerId = 1) {
+  return ptr("pointermove", pointerId, { clientX, buttons });
+}
+const move = (clientX: number, buttons = 1, pointerId = 1) =>
+  act(() => void window.dispatchEvent(moveEvent(clientX, buttons, pointerId)));
 const fire = (ev: Event) => act(() => void window.dispatchEvent(ev));
-const up = () => fire(new MouseEvent("pointerup", { bubbles: true }));
+const up = (pointerId = 1) => fire(ptr("pointerup", pointerId));
 const wait = (ms = 250) => act(() => void vi.advanceTimersByTime(ms));
 
 beforeEach(() => {
@@ -332,9 +338,9 @@ describe("DockedDrawer — resize drag saves once, on release", () => {
   });
 
   const releases: [string, () => void][] = [
-    ["pointercancel", () => fire(new MouseEvent("pointercancel", { bubbles: true }))],
+    ["pointercancel", () => fire(ptr("pointercancel"))],
     ["blur", () => fire(new Event("blur"))],
-    ["lostpointercapture", () => fire(new Event("lostpointercapture"))],
+    ["lostpointercapture", () => fire(ptr("lostpointercapture"))],
     ["a move with no button", () => move(800, 0)],
   ];
   it.each(releases)("ending by %s saves a moved width once", (_name, end) => {
@@ -354,16 +360,62 @@ describe("DockedDrawer — resize drag saves once, on release", () => {
     expect(widthWrites()).toEqual([]);
   });
 
-  it("a second press on an unfinished drag starts from what is shown", () => {
+  it("a second press by the same pointer on an unfinished drag starts from what is shown", () => {
+    mount(1024, 56, 900);
+    press(568, 1);
+    move(700, 1, 1);
+    press(700, 1); // its release was missed
+    move(650, 1, 1);
+    expect(asideW()).toBe("374px");
+    up(1);
+    wait();
+    expect(widthWrites()).toEqual(["374"]);
+  });
+
+  it("another pointer cannot take over, drive or end a live drag", () => {
+    mount(1024, 56, 900);
+    press(568, 1);
+    move(700, 1, 1);
+    expect(asideW()).toBe("324px");
+    press(650, 2); // ignored: a drag is live
+    move(600, 1, 2);
+    expect(asideW()).toBe("324px");
+    up(2);
+    fire(ptr("pointercancel", 2));
+    fire(ptr("lostpointercapture", 2));
+    expect(api.width).toBe(900);
+    move(650, 1, 1); // the first pointer still drives it
+    expect(asideW()).toBe("374px");
+    up(1);
+    expect(api.width).toBe(374);
+    wait();
+    expect(widthWrites()).toEqual(["374"]);
+  });
+
+  it("Escape mid-drag minimizes and ends the drag without saving", () => {
     mount(1024, 56, 900);
     press(568);
     move(700);
-    press(700, 2);
-    move(650);
-    expect(asideW()).toBe("374px");
+    act(() => void fireEvent.keyDown(handle(), { key: "Escape" }));
+    expect(api.minimized).toBe(true);
+    move(600);
     up();
+    expect(api.width).toBe(900);
     wait();
-    expect(widthWrites()).toEqual(["374"]);
+    expect(widthWrites()).toEqual([]);
+    act(() => api.restore());
+    expect(asideW()).toBe("456px");
+  });
+
+  it("a minimize from outside mid-drag ends the drag without saving", () => {
+    mount(1024, 56, 900);
+    press(568);
+    move(700);
+    act(() => api.minimize());
+    up();
+    expect(api.width).toBe(900);
+    wait();
+    expect(widthWrites()).toEqual([]);
   });
 });
 
@@ -373,6 +425,8 @@ describe("DockedDrawer — Expand / Shrink by what is shown", () => {
     const expand = screen.getByRole("button", { name: "Expand drawer" });
     expect(expand).toHaveAttribute("aria-disabled", "true");
     expect(expand).toHaveAttribute("title", "No room to expand");
+    // no hover tint on a button that does nothing
+    expect(expand.className).not.toMatch(/hover:/);
     act(() => expand.click());
     expect(api.width).toBe(460);
     wait();
@@ -381,10 +435,39 @@ describe("DockedDrawer — Expand / Shrink by what is shown", () => {
 
   it("Expand shows as much as fits, then Shrink goes back to 460", () => {
     mount(1280, 256, 460);
-    act(() => screen.getByRole("button", { name: "Expand drawer" }).click());
+    const expand = screen.getByRole("button", { name: "Expand drawer" });
+    expect(expand).not.toHaveAttribute("aria-disabled");
+    expect(expand.className).toMatch(/hover:bg-/);
+    act(() => expand.click());
     expect(asideW()).toBe("512px");
     act(() => screen.getByRole("button", { name: "Shrink drawer" }).click());
     expect(asideW()).toBe("460px");
+  });
+
+  it("a stored 900 on a narrow window offers Expand (no room), not a Shrink that does nothing", () => {
+    mount(920, 256, 900); // cap 320: Shrink to 460 would still show 320
+    expect(asideW()).toBe("320px");
+    expect(screen.queryByRole("button", { name: "Shrink drawer" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Expand drawer" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("a stored 900 with room past 460 offers Shrink, which narrows it", () => {
+    mount(1280, 256, 900); // cap 512
+    expect(asideW()).toBe("512px");
+    act(() => screen.getByRole("button", { name: "Shrink drawer" }).click());
+    expect(asideW()).toBe("460px");
+  });
+});
+
+describe("DockedDrawer — phones", () => {
+  it("is full width under 768, whatever the stored width", () => {
+    desktop = false;
+    mount(700, 0, 900);
+    expect(asideW()).toBe("100%");
+    expect(cssVar()).toBe("0px");
   });
 });
 

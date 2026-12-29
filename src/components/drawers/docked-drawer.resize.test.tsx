@@ -46,9 +46,18 @@ vi.mock("./panels/meetings-panel", () => ({ MeetingsPanel: () => null }));
 
 import { DockedDrawer } from "./docked-drawer";
 
-/** A pointer event jsdom will carry: MouseEvent has `buttons` and `clientX`. */
-const move = (clientX: number, buttons = 1) =>
-  act(() => void window.dispatchEvent(new MouseEvent("pointermove", { clientX, buttons, bubbles: true })));
+/**
+ * A pointer event jsdom will carry: MouseEvent has `buttons` and `clientX`;
+ * jsdom has no PointerEvent, so `pointerId` is set by hand (the drag only
+ * listens to the pointer that started it).
+ */
+function ptr(type: string, pointerId = 1, init: MouseEventInit = {}) {
+  const ev = new MouseEvent(type, { bubbles: true, ...init });
+  Object.defineProperty(ev, "pointerId", { value: pointerId });
+  return ev;
+}
+const move = (clientX: number, buttons = 1, pointerId = 1) =>
+  act(() => void window.dispatchEvent(ptr("pointermove", pointerId, { clientX, buttons })));
 const fire = (ev: Event) => act(() => void window.dispatchEvent(ev));
 const asideW = () => (document.getElementById("cosmos-drawer") as HTMLElement).style.width;
 
@@ -77,7 +86,7 @@ describe("DockedDrawer — resize drag", () => {
   it("stops on pointerup", () => {
     startDrag();
     move(900);
-    fire(new MouseEvent("pointerup", { bubbles: true }));
+    fire(ptr("pointerup"));
     expect(setWidth).toHaveBeenCalledTimes(1);
     expect(setWidth).toHaveBeenCalledWith(320);
     setWidth.mockReset();
@@ -89,7 +98,7 @@ describe("DockedDrawer — resize drag", () => {
 
   it("stops on pointercancel — an OS or trackpad gesture taking over", () => {
     startDrag();
-    fire(new MouseEvent("pointercancel", { bubbles: true }));
+    fire(ptr("pointercancel"));
     move(800);
     expect(asideW()).toBe("460px");
     expect(setWidth).not.toHaveBeenCalled();
@@ -105,7 +114,7 @@ describe("DockedDrawer — resize drag", () => {
 
   it("stops when pointer capture is lost", () => {
     startDrag();
-    fire(new Event("lostpointercapture"));
+    fire(ptr("lostpointercapture"));
     move(800);
     expect(asideW()).toBe("460px");
     expect(setWidth).not.toHaveBeenCalled();
@@ -127,14 +136,14 @@ describe("DockedDrawer — resize drag", () => {
     // meant N handlers per mouse move.
     const add = vi.spyOn(window, "addEventListener");
     const handle = startDrag();
-    fire(new MouseEvent("pointercancel", { bubbles: true }));
+    fire(ptr("pointercancel"));
     act(() => void fireEvent.pointerDown(handle, { pointerId: 2, buttons: 1, clientX: EDGE }));
-    move(900);
+    move(900, 1, 2);
     const moves = add.mock.calls.filter((c) => c[0] === "pointermove");
     expect(moves.length).toBe(2);
     const first = moves[0][2] as AddEventListenerOptions;
     expect(first.signal?.aborted).toBe(true);
-    fire(new MouseEvent("pointerup", { bubbles: true }));
+    fire(ptr("pointerup", 2));
     expect(setWidth).toHaveBeenCalledTimes(1);
     add.mockRestore();
   });

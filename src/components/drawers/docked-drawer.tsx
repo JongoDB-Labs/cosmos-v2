@@ -87,6 +87,8 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
   const tools = chatAllowed ? TOOLS : TOOLS.filter((t) => t.id !== "chat");
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const resizing = useRef(false);
+  /** The pointer driving the drag in flight; null when there is none. */
+  const dragPointer = useRef<number | null>(null);
   /** Aborts the in-flight drag's listeners — one controller per drag. */
   const drag = useRef<AbortController | null>(null);
   const asideRef = useRef<HTMLElement>(null);
@@ -108,6 +110,9 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
     // A sidebar toggle mid-drag changes the room under the pointer: end the
     // drag and save nothing, like a window resize.
     if (sidebarRef.current !== sidebarWidth) endNoSaveRef.current?.();
+    // A minimize (Escape, or from anywhere else) hides the drawer under the
+    // pointer: end the drag and save nothing.
+    if (minimized) endNoSaveRef.current?.();
     sidebarRef.current = sidebarWidth;
     shownRef.current = shownWidth;
     capRef.current = layout.cap;
@@ -228,13 +233,20 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
    * that comes back to where it started, leaves the stored width alone. The
    * drag is measured from where it started, so grabbing the handle off-centre
    * does not jump the edge. A window resize or a sidebar toggle mid-drag
-   * changes the room under the pointer, so it ends the drag without saving.
+   * changes the room under the pointer, so it ends the drag without saving;
+   * so does a minimize.
+   *
+   * A drag belongs to the pointer that started it: while it is live, a press
+   * by another pointer is ignored, and only its own pointer's events move or
+   * end it. A second press by the SAME pointer (its release was missed)
+   * restarts the drag from what is on screen.
    */
   const onResizePointerDown = useCallback(
     (e: React.PointerEvent) => {
       e.preventDefault();
       const handle = e.target as Element;
       const pointerId = e.pointerId;
+      if (resizing.current && dragPointer.current !== pointerId) return;
 
       // never stack a second drag on an unfinished one; its shown width stays,
       // so this drag starts from what is on screen
@@ -242,6 +254,7 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
       const ac = new AbortController();
       drag.current = ac;
       resizing.current = true;
+      dragPointer.current = pointerId;
       handle.setPointerCapture?.(pointerId);
 
       const startX = e.clientX;
@@ -251,6 +264,7 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
 
       const end = () => {
         resizing.current = false;
+        dragPointer.current = null;
         endNoSaveRef.current = null;
         ac.abort(); // first, so the capture release below cannot re-enter
         try {
@@ -275,7 +289,7 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
       endNoSaveRef.current = endNoSave;
 
       const onMove = (ev: PointerEvent) => {
-        if (!resizing.current) return;
+        if (!resizing.current || ev.pointerId !== pointerId) return;
         // No button held ⇒ the release was missed. End the drag instead of
         // following the pointer around.
         if (ev.buttons === 0) {
@@ -289,11 +303,16 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
         setDragWidth(last);
       };
 
+      /** Only this drag's own pointer ends it. */
+      const onRelease = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) stop();
+      };
+
       const opts = { signal: ac.signal };
       window.addEventListener("pointermove", onMove, opts);
-      window.addEventListener("pointerup", stop, opts);
-      window.addEventListener("pointercancel", stop, opts);
-      window.addEventListener("lostpointercapture", stop, opts);
+      window.addEventListener("pointerup", onRelease, opts);
+      window.addEventListener("pointercancel", onRelease, opts);
+      window.addEventListener("lostpointercapture", onRelease, opts);
       window.addEventListener("blur", stop, opts);
       // Any resize, even height only, ends the drag without saving.
       window.addEventListener("resize", endNoSave, opts);
@@ -402,7 +421,13 @@ export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDra
               // drops focus to the body.
               aria-disabled={noRoom ? "true" : undefined}
               title={isWide ? "Shrink" : noRoom ? "No room to expand" : "Expand"}
-              className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--primary-tint)] hover:text-[var(--text)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              // No hover tint on a button that does nothing.
+              className={cn(
+                "rounded p-1.5 text-[var(--text-muted)]",
+                noRoom
+                  ? "cursor-not-allowed opacity-50"
+                  : "hover:bg-[var(--primary-tint)] hover:text-[var(--text)]",
+              )}
             >
               {isWide ? (
                 <Minimize2 className="h-4 w-4" />
