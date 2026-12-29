@@ -471,6 +471,18 @@ describe("a type nothing draws", () => {
     });
   });
 
+  it("an unknown type's name is grey, not a faded grey (USMCPO-117 B)", () => {
+    // `text-muted-foreground/70` took it under 4.5:1.
+    renderGrid([widget({ id: "u2", type: "from-a-newer-build" })]);
+    const names = screen.getAllByText("from-a-newer-build");
+    expect(names.length).toBeGreaterThan(0);
+    for (const n of names) {
+      const cs = n.className.split(/\s+/);
+      expect(cs).toContain("text-muted-foreground");
+      expect(cs.filter((c) => /^text-muted-foreground\//.test(c) || /(^|:)opacity-/.test(c))).toEqual([]);
+    }
+  });
+
   it("does not take its neighbours down with it", () => {
     renderGrid([
       widget({ id: "ok", type: "counter", config: { metric: "total" } }),

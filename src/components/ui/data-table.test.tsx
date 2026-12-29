@@ -13,6 +13,8 @@ import userEvent from "@testing-library/user-event";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { useState } from "react";
 import { DataTable } from "./data-table";
+import { highlightRowStyle } from "@/lib/work-items/highlights";
+import { PLAIN_ROW, expectedHighlightedRow, rowHighlightStyle } from "@/lib/work-items/highlight-row.testkit";
 
 interface Row {
   id: string;
@@ -97,5 +99,28 @@ describe("DataTable — bulk-select checkbox vs. row-click drawer (COSMOS-26)", 
 
     expect(onRowClick).toHaveBeenCalledTimes(1);
     expect(onRowClick).toHaveBeenCalledWith(DATA[0]);
+  });
+});
+
+// USMCPO-117 C, D: the shared table puts the row style a view hands it on the
+// row element itself, so the highlight's wash and its row tokens (row grey,
+// no hover tint, text-coloured accents) reach every cell.
+describe("DataTable — rowStyle reaches the row (USMCPO-117)", () => {
+  type HRow = Row & { highlight: string | null };
+  const ROWS: HRow[] = [
+    { id: "h", title: "Highlighted", highlight: "GREEN" },
+    { id: "p", title: "Plain", highlight: null },
+  ];
+  const COLS: ColumnDef<HRow>[] = [{ accessorKey: "title", header: "Title", cell: ({ row }) => <span>{row.original.title}</span> }];
+
+  it("a highlighted row carries the wash and the row tokens; a plain row carries none", () => {
+    render(<DataTable columns={COLS} data={ROWS} getRowId={(r) => r.id} rowStyle={(r) => highlightRowStyle(r.highlight)} />);
+    const tr = (title: string) => {
+      const el = screen.getByText(title).closest("tr");
+      expect(el).not.toBeNull();
+      return el!;
+    };
+    expect(rowHighlightStyle(tr("Highlighted"))).toEqual(expectedHighlightedRow("GREEN"));
+    expect(rowHighlightStyle(tr("Plain"))).toEqual(PLAIN_ROW);
   });
 });

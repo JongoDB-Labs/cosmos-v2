@@ -329,3 +329,70 @@ export function ratio(a: string, b: string): number {
   if (!Number.isFinite(r)) throw new Error(`contrast is not a number: ${a} on ${b}`);
   return r;
 }
+
+// ── Derived tokens (USMCPO-117) ──
+
+/** The one form `--text-muted-on-wash` may take (globals.css): an sRGB mix, so the model below is exact. */
+export const MUTED_ON_WASH_FORM = /^color-mix\(in srgb, var\(--text\) (\d+(?:\.\d+)?)%, var\(--text-muted\)\)$/;
+
+/**
+ * The row grey: `--text-muted-on-wash` worked out for one skin and mode. A
+ * custom property's `var()`s are substituted where it is declared (`:root`),
+ * so the mix uses the root `--text` and `--text-muted`. Throws on any other form.
+ */
+export function mutedOnWash(t: Record<string, string>): string {
+  const v = t["--text-muted-on-wash"];
+  const m = v?.match(MUTED_ON_WASH_FORM);
+  if (!m) throw new Error(`--text-muted-on-wash is not color-mix(in srgb, var(--text) N%, var(--text-muted)): ${v}`);
+  return over(t["--text"], Number(m[1]) / 100, t["--text-muted"]);
+}
+
+/**
+ * The tokens inside a row that carries `style` (e.g. `highlightRowStyle(key)`):
+ * the root tokens, with each custom property the style sets on top. A value of
+ * `var(--x)` takes the root's `--x` (the row grey is worked out by `mutedOnWash`);
+ * anything else is kept as written.
+ */
+export function rowTokens(t: Record<string, string>, style: object | undefined): Record<string, string> {
+  const out = { ...t };
+  for (const [k, v] of Object.entries(style ?? {})) {
+    if (!k.startsWith("--")) continue;
+    const ref = String(v).match(/^var\((--[a-z0-9-]+)\)$/)?.[1];
+    out[k] = !ref ? String(v) : ref === "--text-muted-on-wash" ? mutedOnWash(t) : t[ref];
+  }
+  return out;
+}
+
+/** The one form the default `--input-fill` / `--input-fill-hover` take (globals.css :root). */
+export const INPUT_FILL_FORM = /^color-mix\(in oklab, var\((--[a-z0-9-]+)\) (\d+)%, transparent\)$/;
+
+/** Tailwind's `@theme` block in globals.css (its aliases, e.g. `--color-input: var(--border)`). */
+export const THEME_DECLS: Record<string, string> = (() => {
+  const found = GLOBAL_RULES.filter((r) => r.path.length === 0 && r.selector === "@theme");
+  if (found.length !== 1) throw new Error(`expected 1 @theme block, found ${found.length}`);
+  return found[0].decls;
+})();
+
+/**
+ * The dark-mode fill an input paints over `ground` (USMCPO-117 H), from the
+ * resolved `--input-fill` / `--input-fill-hover`: either the default
+ * `color-mix(in oklab, var(--color-input) N%, transparent)` (`--color-input`
+ * followed through `@theme` to the skin token, at alpha N), or a solid
+ * `var(--x)`. Throws on any other form, or on a see-through `var(--x)`.
+ */
+export function inputFill(t: Record<string, string>, token: "--input-fill" | "--input-fill-hover", ground: string): string {
+  const v = t[token];
+  const mix = v?.match(INPUT_FILL_FORM);
+  if (mix) {
+    const theme = THEME_DECLS[mix[1]];
+    const target = theme ? theme.match(/^var\((--[a-z0-9-]+)\)$/)?.[1] : mix[1];
+    if (!target || !t[target]) throw new Error(`${token}: cannot follow ${mix[1]}`);
+    return over(t[target], Number(mix[2]) / 100, ground);
+  }
+  const ref = v?.match(/^var\((--[a-z0-9-]+)\)$/)?.[1];
+  if (ref && t[ref]) {
+    if (parseColour(t[ref]).a !== 1) throw new Error(`${token}: ${ref} (${t[ref]}) is not opaque`);
+    return t[ref];
+  }
+  throw new Error(`${token}: unmodelled value ${v}`);
+}

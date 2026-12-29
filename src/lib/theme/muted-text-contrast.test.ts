@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contrastRatio } from "./contrast";
-import { DEFAULT_SKIN_ID, getSkinPreset } from "./skins";
+import { DEFAULT_SKIN_ID, SKIN_PRESETS, getSkinPreset } from "./skins";
+import { GLOBAL_RULES, MODES, MUTED_ON_WASH_FORM, mutedOnWash, over as layer, ratio, resolve } from "./cascade.testkit";
+import { WORK_ITEM_HIGHLIGHTS, WORK_ITEM_HIGHLIGHT_ORDER, highlightRowStyle } from "@/lib/work-items/highlights";
 
 /**
  * Small muted text (`--text-muted`, 10px in the places below) must clear WCAG
@@ -131,4 +133,56 @@ describe("muted text contrast in the default skin", () => {
     expect(Math.abs(s1 - s0)).toBeLessThan(0.015);
     expect(l1).toBeGreaterThan(l0);
   });
+});
+
+/**
+ * Every skin (USMCPO-117 C). The default-skin checks above stay; these add the
+ * other 5 skins, in all 5 theme modes, on the 3 page grounds, with the tokens
+ * from the real cascade (cascade.testkit.ts). Atelier dark's grey was 4.29:1
+ * on its own --overlay until it moved to #a9bab5.
+ *
+ * On a highlighted row the wash darkens (light) or lightens (dark) the ground,
+ * so highlightRowStyle points --text-muted at the row grey,
+ * `--text-muted-on-wash` in globals.css: --text mixed into --text-muted. Its
+ * declaration is read and held to one exact sRGB form, then worked out from
+ * each skin's resolved --text and --text-muted (the resolver returns the
+ * declaration as written), and checked on each highlight's wash at the
+ * percentage highlightRowStyle really paints.
+ */
+const PAGE = ["--bg", "--surface", "--overlay"] as const;
+const WASH = highlightRowStyle("RED")?.backgroundColor?.toString().match(
+  /^color-mix\(in oklab, var\(--highlight-red\) (\d+)%, transparent\)$/,
+);
+const ON_WASH = GLOBAL_RULES.filter((r) => r.path.length === 0 && "--text-muted-on-wash" in r.decls);
+
+describe("muted text contrast in every skin and mode", () => {
+  it("reads the wash from highlightRowStyle and the row grey's one declaration from globals.css", () => {
+    expect(WASH?.[1]).toBe("12");
+    expect(ON_WASH.map((r) => r.selector)).toEqual([":root"]);
+    expect(ON_WASH[0].decls["--text-muted-on-wash"]).toMatch(MUTED_ON_WASH_FORM);
+    // Positive control: every skin and mode sees that declaration.
+    for (const p of SKIN_PRESETS) for (const mode of MODES) {
+      expect(resolve(p.id, mode)["--text-muted-on-wash"], `${p.id}, ${mode.name}`).toBe(ON_WASH[0].decls["--text-muted-on-wash"]);
+    }
+  });
+
+  for (const p of SKIN_PRESETS) {
+    for (const mode of MODES) {
+      it(`--text-muted clears 4.5:1 on every page ground, and the row grey on every wash: ${p.label}, ${mode.name}`, () => {
+        const t = resolve(p.id, mode);
+        const grey = mutedOnWash(t);
+        const fails: string[] = [];
+        for (const g of PAGE) {
+          const plain = ratio(t["--text-muted"], t[g]);
+          if (plain < 4.5) fails.push(`--text-muted ${t["--text-muted"]} on ${g} ${t[g]}: ${plain.toFixed(2)}:1`);
+          for (const key of WORK_ITEM_HIGHLIGHT_ORDER) {
+            const ground = layer(t[WORK_ITEM_HIGHLIGHTS[key].cssVar], Number(WASH![1]) / 100, t[g]);
+            const r = ratio(grey, ground);
+            if (r < 4.5) fails.push(`row grey ${grey} on ${g} + ${key} wash ${ground}: ${r.toFixed(2)}:1`);
+          }
+        }
+        expect(fails).toEqual([]);
+      });
+    }
+  }
 });

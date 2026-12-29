@@ -14,7 +14,7 @@
 // "Hide done" would be a new bug. Striking out and hiding are different questions, and
 // these specs pin them apart.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 if (!("ResizeObserver" in globalThis)) {
@@ -51,7 +51,8 @@ const BOARD = {
 };
 
 const ITEMS = [
-  { id: "w1", ticketNumber: 1, title: "Still open task", columnKey: "todo", priority: "MEDIUM", assigneeId: null, intervalId: null, sortOrder: 0 },
+  // Highlighted and estimated: the USMCPO-117 specs below read its row style and points chip.
+  { id: "w1", ticketNumber: 1, title: "Still open task", columnKey: "todo", priority: "MEDIUM", assigneeId: null, intervalId: null, sortOrder: 0, highlight: "PURPLE", storyPoints: 3 },
   { id: "w2", ticketNumber: 2, title: "Delivered task", columnKey: "done", priority: "MEDIUM", assigneeId: null, intervalId: null, sortOrder: 1 },
   { id: "w3", ticketNumber: 3, title: "Dropped task", columnKey: "cancelled", priority: "MEDIUM", assigneeId: null, intervalId: null, sortOrder: 2 },
 ];
@@ -68,6 +69,7 @@ vi.mock("@/lib/query/json-fetcher", () => ({
 }));
 
 import { BacklogView } from "./backlog-view";
+import { PLAIN_ROW, expectedHighlightedRow, rowHighlightStyle } from "@/lib/work-items/highlight-row.testkit";
 
 const renderBacklog = () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -121,5 +123,74 @@ describe("BacklogView — striking out is not hiding", () => {
     expect(screen.getByText("Still open task")).toBeTruthy();
     // ...and it is still struck through while visible.
     expect(struck("Dropped task")).toBe(true);
+  });
+});
+
+// USMCPO-117 B: a resolved row is not faded. Whole-row opacity took its grey
+// text and badges under 4.5:1; the strike-through and a grey title say it.
+const classes = (el: Element) => el.className.split(/\s+/);
+/** The row element: the one that carries the highlight wash. */
+const rowOf = (title: string) => {
+  const row = screen.getByText(title).closest<HTMLElement>("[class*='group/action']");
+  expect(row).not.toBeNull();
+  return row!;
+};
+const faded = (el: Element) => classes(el).filter((c) => /(^|:)opacity-/.test(c));
+
+describe("BacklogView — a resolved row stays readable (USMCPO-117)", () => {
+  it("a done and a cancelled row have no fade; the title is struck through and grey", async () => {
+    renderBacklog();
+    await screen.findByText("Delivered task");
+    for (const title of ["Delivered task", "Dropped task"]) {
+      expect(faded(rowOf(title)), title).toEqual([]);
+      const t = classes(screen.getByText(title));
+      expect(t, title).toContain("line-through");
+      expect(t, title).toContain("text-[var(--text-muted)]");
+      expect(t, title).not.toContain("text-[var(--text)]");
+    }
+  });
+
+  it("CONTROL: an open row's title is not struck and keeps the text colour", async () => {
+    renderBacklog();
+    const t = classes(await screen.findByText("Still open task"));
+    expect(t).toContain("text-[var(--text)]");
+    expect(t).not.toContain("text-[var(--text-muted)]");
+    expect(t).not.toContain("line-through");
+  });
+});
+
+// USMCPO-117 C: the story-point chip and the section's item count are grey-on-
+// --border chips, 3.09:1 at worst even on a plain row; they use --text.
+describe("BacklogView — points and count chips use the text colour (USMCPO-117)", () => {
+  it("the story-point chip", async () => {
+    renderBacklog();
+    await screen.findByText("Still open task");
+    // The row's own chip (the section header has a "3 pts" total with the same title).
+    const chip = classes(within(rowOf("Still open task")).getByTitle("3 story points"));
+    expect(chip).toContain("text-[var(--text)]");
+    expect(chip).not.toContain("text-[var(--text-muted)]");
+  });
+
+  it("each section's item count", async () => {
+    renderBacklog();
+    await screen.findByText("Still open task");
+    const counts = [...document.querySelectorAll("section > button span.ml-auto > span")].filter((el) => !el.hasAttribute("title"));
+    // Positive control: the count chips are found (one per section), and they are counts.
+    expect(counts.length).toBeGreaterThan(0);
+    for (const c of counts) {
+      expect(c.textContent).toMatch(/^\d+$/);
+      expect(classes(c)).toContain("text-[var(--text)]");
+      expect(classes(c)).not.toContain("text-[var(--text-muted)]");
+    }
+  });
+});
+
+// USMCPO-117 C, D: the backlog hands each row its highlight style itself.
+describe("BacklogView — highlighted rows (USMCPO-117)", () => {
+  it("the highlighted row carries the wash and the row tokens; a plain row carries none", async () => {
+    renderBacklog();
+    await screen.findByText("Still open task");
+    expect(rowHighlightStyle(rowOf("Still open task"))).toEqual(expectedHighlightedRow("PURPLE"));
+    expect(rowHighlightStyle(rowOf("Delivered task"))).toEqual(PLAIN_ROW);
   });
 });

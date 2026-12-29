@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SKIN_PRESETS } from "./skins";
-import { MODES, over, ratio, resolve, type Mode } from "./cascade.testkit";
+import { MODES, mutedOnWash, over, ratio, resolve, rowTokens, type Mode } from "./cascade.testkit";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { WORK_ITEM_HIGHLIGHTS, WORK_ITEM_HIGHLIGHT_ORDER, highlightRowStyle } from "@/lib/work-items/highlights";
 
@@ -85,6 +85,38 @@ function grounds(t: Record<string, string>): Array<[string, string]> {
   return out;
 }
 
+/**
+ * The worst ratio of a Badge variant's label over every ground. On a
+ * highlighted row the ink and tint come from the row's tokens
+ * (`highlightRowStyle`, USMCPO-117 C): the neutral badge tints with
+ * `var(--text-muted)`, which the row points at the row grey, so its tint there
+ * is the row grey, not the root grey.
+ */
+function badgeWorst(t: Record<string, string>, v: BadgeVariant) {
+  let w = { ratio: Infinity, where: "" };
+  for (const g of PAGE) {
+    const rows: Array<[string, string, Record<string, string>]> = [
+      [g, t[g], t],
+      [`${g} + hover`, over(t["--primary-tint"], 1, t[g]), t],
+    ];
+    for (const key of WORK_ITEM_HIGHLIGHT_ORDER) {
+      const wash = t[WORK_ITEM_HIGHLIGHTS[key].cssVar];
+      rows.push([`${g} + ${key} row wash`, over(wash, WASH_PERCENT / 100, t[g]), rowTokens(t, highlightRowStyle(key))]);
+    }
+    for (const [name, ground, row] of rows) {
+      const ink = row[INK[v]];
+      for (const [label, bg] of [
+        [name, ground],
+        [`${TINT_PERCENT}% tint on ${name}`, over(row[TINT[v]], TINT_PERCENT / 100, ground)],
+      ] as const) {
+        const r = ratio(ink, bg);
+        if (r < w.ratio) w = { ratio: r, where: `${ink} on ${label} (${bg})` };
+      }
+    }
+  }
+  return w;
+}
+
 /** The worst ratio of `ink` on its own `tint` at `pct`% (and on the bare ground) over every ground. */
 function worst(t: Record<string, string>, ink: string, tint: string, pct: number) {
   let w = { ratio: Infinity, where: "" };
@@ -123,6 +155,24 @@ describe("Badge label contrast", () => {
     }
   });
 
+  it("on a highlighted row the neutral badge tints with the row grey, not the root grey (USMCPO-117 C)", () => {
+    // Both pass 4.5:1 (worst 5.07 with the row grey, 5.23 with the root grey),
+    // so the ratios alone cannot tell them apart: this pins the tint itself.
+    for (const p of SKIN_PRESETS) {
+      for (const mode of MODES) {
+        const t = resolve(p.id, mode);
+        for (const key of WORK_ITEM_HIGHLIGHT_ORDER) {
+          const tint = rowTokens(t, highlightRowStyle(key))[TINT.neutral];
+          const at = `${p.id}, ${mode.name}, ${key}`;
+          expect(tint, at).toBe(mutedOnWash(t));
+          expect(tint.toLowerCase(), at).not.toBe(t[TINT.neutral].toLowerCase());
+        }
+        // CONTROL: off the row, the tint is the root grey.
+        expect(rowTokens(t, undefined)[TINT.neutral]).toBe(t["--text-muted"]);
+      }
+    }
+  });
+
   it("the model reproduces axe's measurement of the old blocked ink", () => {
     const t = resolve("universe", MODES[0]);
     expect(over(t["--status-blocked"], 0.12, t["--surface"])).toBe("#f8eedf");
@@ -136,7 +186,7 @@ describe("Badge label contrast", () => {
       for (const v of VARIANTS) {
         it(`${v} clears 4.5:1 on every ground: ${label(p.label, mode)}`, () => {
           const t = resolve(p.id, mode);
-          const w = worst(t, t[INK[v]], t[TINT[v]], TINT_PERCENT);
+          const w = badgeWorst(t, v);
           expect(w.ratio, `${w.where}: ${w.ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
         });
       }

@@ -226,6 +226,25 @@ describe("work type mix reports both cuts and its estimate coverage", () => {
     expect(screen.getByTestId("work-type-bug")).toHaveTextContent("2 · 100% (1 done)");
   });
 
+  it("does not fade the finished count (USMCPO-117 B)", () => {
+    // It sits in grey text already; opacity-70 on top took it under 4.5:1.
+    render(
+      <WorkTypeMixPanel
+        items={[
+          item({ typeKey: "bug", typeName: "Bug", done: true }),
+          item({ typeKey: "bug", typeName: "Bug" }),
+        ]}
+      />,
+    );
+    const done = screen.getByText("(1 done)");
+    expect(done.tagName).toBe("SPAN");
+    // The span and the grey line it sits in: no opacity, no faded text colour.
+    for (const el of [done, done.parentElement!]) {
+      expect(el.className.split(/\s+/).filter((c) => /(^|:)opacity-|\/\d+$/.test(c))).toEqual([]);
+    }
+    expect(done.parentElement!.className).toContain("text-[var(--text-muted)]");
+  });
+
   it("qualifies the points figure when most items are unestimated", () => {
     render(
       <WorkTypeMixPanel
