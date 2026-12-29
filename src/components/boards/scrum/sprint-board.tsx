@@ -4,11 +4,12 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { KanbanBoard, type StandupStatus, type TeamCountReport } from "@/components/boards/kanban/kanban-board";
+import { KanbanBoard, type PointsReport, type StandupStatus } from "@/components/boards/kanban/kanban-board";
+import { Popover } from "@base-ui/react/popover";
 import { useEffectiveTeam, useTeamLayout } from "@/components/projects/team-layout-context";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Target, CalendarDays, Plus, ListChecks, ChevronRight, ChevronLeft, History, UserRound } from "lucide-react";
+import { Target, CalendarDays, Plus, ListChecks, ChevronRight, ChevronLeft, ChevronDown, History, UserRound } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import {
   Sheet,
@@ -25,6 +26,7 @@ import { useOrgQueryKey } from "@/lib/query/keys";
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import { useLoadState } from "@/hooks/use-load-state";
 import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
+import { sprintHealth } from "@/lib/pm/portfolio-health";
 
 interface SprintBoardProps {
   orgId: string;
@@ -42,7 +44,8 @@ const NO_INTERVALS: IntervalWithCount[] = [];
 
 /**
  * A SCRUM board = the proven Kanban scoped to the active sprint, with a sprint
- * context header (name, goal, dates, days remaining, progress). The Kanban is
+ * context header (name, goal, dates, and progress: days remaining in classic,
+ * "Day X of Y" and points in Team layout). The Kanban is
  * seeded with the active sprint via `initialIntervalId`; the user can still widen
  * the scope from the board's filter bar.
  */
@@ -60,7 +63,8 @@ export function SprintBoard({
   // back to the active sprint.
   const [selectedId, setSelectedId] = useState<string | null | undefined>(undefined);
   // Team layout (USMCPO-58 1b-ii): the sprint picker lists one Program
-  // Increment at a time (§14) and "N items" counts the picked team (§13).
+  // Increment at a time (§14). Since USMCPO-109 B3 the strip shows no item
+  // count; its points ("N of M pts") follow the picked team.
   const { teamLayout, standup, setStandup, writeTabPrefs } = useTeamLayout();
   const eff = useEffectiveTeam();
   // Stand-up (USMCPO-58 1d): only where the team step is active, which inside
@@ -104,18 +108,22 @@ export function SprintBoard({
   // browser URL still holds the previous page while this renders.
   const searchParams = useSearchParams();
   const [urlIntervalId] = useState<string | null>(() => searchParams?.get("interval") ?? null);
-  const [teamReport, setTeamReport] = useState<TeamCountReport | null>(null);
-  const handleTeamCount = useCallback((r: TeamCountReport) => {
-    setTeamReport((prev) =>
-      prev &&
-      prev.boardId === r.boardId &&
-      prev.intervalId === r.intervalId &&
-      prev.teamId === r.teamId &&
-      prev.count === r.count
-        ? prev
-        : r,
-    );
+  // Team layout's points (USMCPO-109 B3): the latest report from the board.
+  // It always describes the board's current scope, so a scope change always
+  // brings a new one; it is shown only when it matches what is on screen.
+  const [pointsReport, setPointsReport] = useState<PointsReport | null>(null);
+  const handlePoints = useCallback((r: PointsReport) => {
+    setPointsReport((prev) => (prev && samePoints(prev, r) ? prev : r));
   }, []);
+  // The switch going off drops the stored report.
+  const [pointsOn, setPointsOn] = useState(teamLayout);
+  if (pointsOn !== teamLayout) {
+    setPointsOn(teamLayout);
+    if (!teamLayout) setPointsReport(null);
+  }
+  // Team layout's sprint button: where focus goes when the Manage sheet closes
+  // (its own Manage button is gone with the popover).
+  const sprintButtonRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname();
   const orgSlug = pathname.split("/")[1];
   const intervalsHref = `/${orgSlug}/projects/${projectKey}/intervals`;
@@ -185,22 +193,31 @@ export function SprintBoard({
     );
   }, []);
 
+  // Points for the strip: an active sprint, and a ready report for this board,
+  // this sprint and this team (All teams = null) with at least one estimate.
+  const pointsTeamId = eff.active ? eff.teamId : null;
+  const shownPoints =
+    teamLayout &&
+    shown &&
+    shown.intervalKind === "SPRINT" &&
+    shown.status === "ACTIVE" &&
+    pointsReport &&
+    !pointsReport.notReady &&
+    pointsReport.boardId === boardId &&
+    pointsReport.intervalId === shown.id &&
+    pointsReport.teamId === pointsTeamId &&
+    pointsReport.estimated
+      ? { done: pointsReport.done, total: pointsReport.total }
+      : null;
   // What the board is scoped to, said in words. It continues the pill row
   // rather than taking a row under it -- see SprintPicker's `trailing`.
-  // With a team picked, the whole-sprint count is never shown: only a report
-  // for this board, this sprint and this team (else no count).
-  const teamCountOn = eff.active && eff.teamId !== null;
-  const itemCountOverride: number | null | undefined = !teamCountOn || !shown
-    ? undefined
-    : teamReport &&
-        teamReport.boardId === boardId &&
-        teamReport.intervalId === shown.id &&
-        teamReport.teamId === eff.teamId
-      ? teamReport.count
-      : null;
   const summary = shown ? (
-    <SprintSummaryLine sprint={shown} itemCountOverride={itemCountOverride} />
-  ) : (
+    teamLayout ? (
+      <TeamSprintSummary sprint={shown} points={shownPoints} />
+    ) : (
+      <SprintSummaryLine sprint={shown} />
+    )
+  ) : teamLayout && (intervals?.length ?? 0) > 0 ? null : (
     <>
       <p className="text-xs text-[var(--text-muted)]">No active sprint — showing the full board.</p>
       <Link href={intervalsHref} className={cn(buttonVariants({ size: "sm" }), "ml-auto gap-1.5")}>
@@ -224,7 +241,9 @@ export function SprintBoard({
           here, on a single line that wraps only when it must — see
           SprintSummaryLine.
           And that line is now the END of the pill row, not a second row: on a
-          wide screen the whole band is one line. */}
+          wide screen the whole band is one line. That is the classic strip;
+          Team layout (USMCPO-109 B3) puts the pills in a popover behind one
+          sprint button instead (SprintPicker's strip mode, TeamSprintSummary). */}
       {intervals === null ? (
         <div className="border-b border-[var(--border)] px-6 py-2">
           <Skeleton className="h-4 w-64" />
@@ -249,6 +268,8 @@ export function SprintBoard({
                 </>
               }
               perPi={teamLayout}
+              strip={teamLayout}
+              buttonRef={sprintButtonRef}
               urlIntervalId={urlIntervalId}
             />
           ) : (
@@ -284,7 +305,7 @@ export function SprintBoard({
             boardId={boardId}
             initialIntervalId={shown?.id}
             onIntervalChange={handleIntervalChange}
-            onTeamCount={handleTeamCount}
+            onPointsChange={teamLayout ? handlePoints : undefined}
             // This board is already scoped to one sprint; a milestone spans
             // months and cuts across sprints, so the control filters an
             // all-or-nothing set here.
@@ -303,6 +324,7 @@ export function SprintBoard({
         <SheetContent
           side="right"
           className="w-full gap-0 overflow-y-auto p-0 data-[side=right]:sm:max-w-4xl"
+          finalFocus={teamLayout ? sprintButtonRef : undefined}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Manage sprints</SheetTitle>
@@ -447,6 +469,8 @@ export function SprintPicker({
   now: nowProp,
   trailing,
   perPi = false,
+  strip = false,
+  buttonRef,
   urlIntervalId = null,
 }: {
   intervals: Interval[];
@@ -460,6 +484,15 @@ export function SprintPicker({
    * outside any PI. Absent → today's row.
    */
   perPi?: boolean;
+  /**
+   * Team layout (USMCPO-109 B3): the row becomes ONE button naming the shown
+   * interval, inside an <h2>, that opens a popover holding the pills, "All
+   * items" and "Manage". The group state above stays here, outside the
+   * popover, so it survives closing it and the switch turning on.
+   */
+  strip?: boolean;
+  /** The strip's sprint button, for the host to return focus to. */
+  buttonRef?: RefObject<HTMLButtonElement | null>;
   /** `?interval=` as the page opened; picks the first group in `perPi` mode. */
   urlIntervalId?: string | null;
   /**
@@ -498,12 +531,23 @@ export function SprintPicker({
       : ((shownId ? groupKeyOf(groups, shownId) : null) ?? firstGroupKey(groups, urlIntervalId, now)));
   const groupIdx = Math.max(0, groups.findIndex((g) => g.key === openGroupKey));
 
+  // Team layout's popover. A pick closes it; focus goes back to the button.
+  const [stripOpen, setStripOpen] = useState(false);
+  const select = (id: string | null) => {
+    if (strip) setStripOpen(false);
+    onSelect(id);
+  };
+  const manage = () => {
+    if (strip) setStripOpen(false);
+    onManage();
+  };
+
   const sprintPill = (c: Interval) => (
     <button
       key={c.id}
       type="button"
       aria-pressed={c.id === shownId}
-      onClick={() => onSelect(c.id)}
+      onClick={() => select(c.id)}
       className={pillClass(c.id === shownId)}
       title={`Show ${c.name || `Sprint ${c.number}`}`}
     >
@@ -528,19 +572,19 @@ export function SprintPicker({
     .slice()
     .sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
 
-  return (
-    // No border or page padding of its own: this row sits inside the single
-    // sprint-context bar (see SprintBoard). Carrying them here is what made one
-    // bar read as two. The "Sprints" caption went with them — the pills and
-    // "Manage" say what the row is, and the label cost horizontal space on the
-    // row ffe324aa is about.
-    <div>
-      {/* 6px between pills, as on main: at 8px, "All items" no longer fit
-          beside them on a 360px phone and took a line of its own. */}
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+  const pastWarning = viewingPast && (
+    <p role="status" className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[var(--status-blocked-text)]">
+      <History className="h-3.5 w-3.5" aria-hidden />
+      You&apos;re viewing {shownPi.interval.name || `PI ${shownPi.interval.number}`}, a past
+      Program Increment. Changes here edit past work.
+    </p>
+  );
+
+  const pills = (
+    <>
         <button
           type="button"
-          onClick={onManage}
+          onClick={manage}
           className="mr-1 inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2.5 py-0.5 text-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--primary-tint)] hover:text-[var(--primary)]"
           title="Create, start, and complete sprints"
         >
@@ -555,7 +599,7 @@ export function SprintPicker({
             onPrev={() => setGroupKey(groups[groupIdx - 1].key)}
             onNext={() => setGroupKey(groups[groupIdx + 1].key)}
             shownId={shownId}
-            onSelect={onSelect}
+            onSelect={select}
             sprintPill={sprintPill}
             now={now}
           />
@@ -604,7 +648,7 @@ export function SprintPicker({
                     <button
                       type="button"
                       aria-pressed={pi.id === shownId}
-                      onClick={() => onSelect(pi.id)}
+                      onClick={() => select(pi.id)}
                       className={cn(pillClass(pi.id === shownId), "inline-flex items-center gap-1 font-medium")}
                     >
                       {/* Named by what it shows after this lead-in: "Show all
@@ -639,25 +683,72 @@ export function SprintPicker({
         <button
           type="button"
           aria-pressed={shownId == null}
-          onClick={() => onSelect(null)}
+          onClick={() => select(null)}
           className={pillClass(shownId == null)}
           title="Show every item, regardless of sprint"
         >
           All items
         </button>
+    </>
+  );
+
+  if (strip) {
+    const shown = shownId ? intervals.find((c) => c.id === shownId) : null;
+    const label = shown
+      ? shown.name || (shown.intervalKind === "PROGRAM_INCREMENT" ? `PI ${shown.number}` : `Sprint ${shown.number}`)
+      : "All items";
+    return (
+      <div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h2 className="min-w-0 max-w-full text-sm font-semibold text-[var(--text)]">
+            <Popover.Root open={stripOpen} onOpenChange={setStripOpen}>
+              <Popover.Trigger
+                ref={buttonRef}
+                title={label}
+                className="inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-[var(--primary-tint)]"
+              >
+                <span className="truncate">{label}</span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" aria-hidden />
+              </Popover.Trigger>
+              {/* keepMounted: the popup's content is not rebuilt on each open. */}
+              <Popover.Portal keepMounted>
+                <Popover.Positioner side="bottom" align="start" sideOffset={4} className="isolate z-50">
+                  <Popover.Popup
+                    aria-label="Sprints"
+                    className="z-50 max-h-(--available-height) max-w-[min(40rem,calc(100vw-2rem))] overflow-y-auto rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">{pills}</div>
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            </Popover.Root>
+          </h2>
+          {trailing}
+        </div>
+        {/* Outside the popover: always on screen while a past PI is shown. */}
+        {pastWarning}
+      </div>
+    );
+  }
+
+  return (
+    // No border or page padding of its own: this row sits inside the single
+    // sprint-context bar (see SprintBoard). Carrying them here is what made one
+    // bar read as two. The "Sprints" caption went with them — the pills and
+    // "Manage" say what the row is, and the label cost horizontal space on the
+    // row ffe324aa is about.
+    <div>
+      {/* 6px between pills, as on main: at 8px, "All items" no longer fit
+          beside them on a 360px phone and took a line of its own. */}
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+        {pills}
         {trailing}
       </div>
       {/* The AA-safe amber token rather than Tailwind's amber-600, which is
           3.19:1 on the light page (2.88:1 on the darkest light skin) — and
           this is 12px text, so it needs 4.5:1. The token measures 5.02:1
           here and stays above 4.5:1 on every skin's page background. */}
-      {viewingPast && (
-        <p role="status" className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-[var(--status-blocked-text)]">
-          <History className="h-3.5 w-3.5" aria-hidden />
-          You&apos;re viewing {shownPi.interval.name || `PI ${shownPi.interval.number}`}, a past
-          Program Increment. Changes here edit past work.
-        </p>
-      )}
+      {pastWarning}
     </div>
   );
 }
@@ -820,15 +911,7 @@ function KanbanBoardMountSkeleton() {
  * a second line. The goal starts at 8rem, grows into what the row has left and
  * truncates there, so a sentence-long goal costs one line at most.
  */
-function SprintSummaryLine({
-  sprint,
-  itemCountOverride,
-}: {
-  sprint: IntervalWithCount;
-  /** A number replaces the sprint's own count; `null` hides the count; absent
-   *  keeps today's behaviour (Team layout's team count, plan §13). */
-  itemCountOverride?: number | null;
-}) {
+function SprintSummaryLine({ sprint }: { sprint: IntervalWithCount }) {
   const start = new Date(sprint.startDate);
   const end = new Date(sprint.endDate);
   const now = new Date();
@@ -846,19 +929,9 @@ function SprintSummaryLine({
   // PI's own `workItems` count is structurally zero. Printing "0 items" over a
   // board full of rows would be worse than printing nothing.
   const isPi = sprint.intervalKind === "PROGRAM_INCREMENT";
-  const itemCount = isPi
-    ? undefined
-    : itemCountOverride === undefined
-      ? sprint._count?.workItems
-      : (itemCountOverride ?? undefined);
-  const report = sprint.report as {
-    velocity?: number;
-    completedStoryPoints?: number;
-    completedItems?: number;
-    incompleteItems?: number;
-  } | null;
+  const itemCount = isPi ? undefined : sprint._count?.workItems;
+  const report = sprintReport(sprint);
 
-  const strong = "font-medium text-[var(--text)]";
   const name = sprint.name || `Sprint ${sprint.number}`;
 
   return (
@@ -908,19 +981,7 @@ function SprintSummaryLine({
       {/* Close-out numbers for a finished sprint. These used to live only in the
           per-sprint modal that the pills opened; the pills now scope the board,
           so the report follows the selection here instead of being lost. */}
-      {report && (
-        <span className="ml-0.5 inline-flex items-center gap-2 whitespace-nowrap">
-          <span>
-            Velocity <span className={strong}>{report.velocity ?? report.completedStoryPoints ?? 0} pts</span>
-          </span>
-          <span>
-            Done <span className={strong}>{report.completedItems ?? 0}</span>
-          </span>
-          <span>
-            Carried <span className={strong}>{report.incompleteItems ?? 0}</span>
-          </span>
-        </span>
-      )}
+      {report && <SprintReportLine report={report} />}
       {sprint.goal ? (
         <span className="ml-0.5 inline-flex min-w-0 grow basis-32 items-center gap-1" title={sprint.goal}>
           <Target className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -929,6 +990,128 @@ function SprintSummaryLine({
       ) : null}
     </div>
   );
+}
+
+type SprintReport = {
+  velocity?: number;
+  completedStoryPoints?: number;
+  completedItems?: number;
+  incompleteItems?: number;
+};
+
+function sprintReport(sprint: IntervalWithCount): SprintReport | null {
+  return (sprint.report as SprintReport | null | undefined) ?? null;
+}
+
+/** Close-out numbers for a finished sprint. */
+function SprintReportLine({ report }: { report: SprintReport }) {
+  const strong = "font-medium text-[var(--text)]";
+  return (
+    <span className="ml-0.5 inline-flex items-center gap-2 whitespace-nowrap">
+      <span>
+        Velocity <span className={strong}>{report.velocity ?? report.completedStoryPoints ?? 0} pts</span>
+      </span>
+      <span>
+        Done <span className={strong}>{report.completedItems ?? 0}</span>
+      </span>
+      <span>
+        Carried <span className={strong}>{report.incompleteItems ?? 0}</span>
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Team layout's sprint context (USMCPO-109 B3), after the sprint button: the
+ * status and dates, the goal as an icon that opens its text, and for an
+ * ACTIVE interval, on the right, the bar, "Day X of Y" and the points. The day
+ * and the bar use the Portfolio card's rule (`sprintHealth`: whole UTC days,
+ * start and end both count), so the strip and the card agree. No item count
+ * and no "N days left" here; classic keeps both (SprintSummaryLine).
+ */
+function TeamSprintSummary({
+  sprint,
+  points,
+}: {
+  sprint: IntervalWithCount;
+  /** Shown only for an ACTIVE sprint with a matching, estimated report. */
+  points: { done: number; total: number } | null;
+}) {
+  const start = new Date(sprint.startDate);
+  const end = new Date(sprint.endDate);
+  const { day, days, timePct } = sprintHealth({ start, end, total: 0, done: 0, now: new Date() });
+  const { label: statusLabel, variant } = statusBadge(sprint.status);
+  const report = sprintReport(sprint);
+  const active = sprint.status === "ACTIVE";
+  const dayText = typeof day === "number" && typeof days === "number" ? `Day ${day} of ${days}` : null;
+  const bar = typeof timePct === "number";
+  return (
+    <div className="contents text-xs text-[var(--text-muted)]">
+      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        <Badge variant={variant} showDot={false}>
+          {statusLabel}
+        </Badge>
+        <span className="inline-flex items-center gap-1">
+          <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          {formatDateShortStable(start)} – {formatDateShortStable(end)}
+        </span>
+      </span>
+      {sprint.goal ? <SprintGoalButton goal={sprint.goal} /> : null}
+      {report && <SprintReportLine report={report} />}
+      {active && (bar || dayText || points) && (
+        <span className="ml-auto inline-flex items-center gap-2 whitespace-nowrap" data-testid="sprint-progress">
+          {bar && (
+            <span className="block h-1.5 w-16 overflow-hidden rounded-full bg-[var(--border)]" aria-hidden>
+              <span
+                className="block h-full rounded-full bg-[var(--primary)] transition-[width]"
+                style={{ width: `${timePct}%` }}
+              />
+            </span>
+          )}
+          <span className="tabular-nums">
+            {dayText}
+            {points && (
+              <>
+                {dayText ? " · " : ""}
+                {points.done} of {points.total} pts
+              </>
+            )}
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The sprint goal as a small icon; its text opens in a popover (tap and keyboard). */
+function SprintGoalButton({ goal }: { goal: string }) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger
+        aria-label={`Sprint goal: ${goal}`}
+        className="inline-flex items-center rounded-full p-0.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--primary-tint)] hover:text-[var(--primary)]"
+      >
+        <Target className="h-3.5 w-3.5" aria-hidden />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="bottom" align="start" sideOffset={4} className="isolate z-50">
+          <Popover.Popup className="z-50 max-h-(--available-height) max-w-xs overflow-y-auto rounded-lg bg-popover p-3 text-xs text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none">
+            <Popover.Title render={<p />} className="mb-1 font-medium">
+              Sprint goal
+            </Popover.Title>
+            <p className="whitespace-pre-wrap break-words">{goal}</p>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+/** Two reports that say the same thing (the receiver keeps the old one). */
+function samePoints(a: PointsReport, b: PointsReport): boolean {
+  if (a.boardId !== b.boardId || a.intervalId !== b.intervalId || a.teamId !== b.teamId) return false;
+  if (a.notReady || b.notReady) return !!a.notReady && !!b.notReady;
+  return a.done === b.done && a.total === b.total && a.estimated === b.estimated;
 }
 
 function statusBadge(status: Interval["status"]): {

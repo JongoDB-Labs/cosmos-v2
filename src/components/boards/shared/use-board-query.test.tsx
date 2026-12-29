@@ -81,6 +81,13 @@ describe("boardBaseline", () => {
     const b = boardBaseline({ query: { v: 1, where: { op: "bogus" } } });
     expect(b.problem).toMatch(/can read/);
   });
+  it("storedEmpty: no stored query and a saved filter, if any, empty without its projects; never with a problem", () => {
+    expect(boardBaseline({}).storedEmpty).toBe(true);
+    expect(boardBaseline({ savedFilter: { projectIds: ["p1"] } }).storedEmpty).toBe(true);
+    expect(boardBaseline({ savedFilter: { priorities: ["HIGH"] } }).storedEmpty).toBe(false);
+    expect(boardBaseline({ query: { v: 1, where: null } }).storedEmpty).toBe(false);
+    expect(boardBaseline({ query: { v: 1, where: { op: "bogus" } } }).storedEmpty).toBe(false);
+  });
 });
 
 /** The leaf that names interval `id`, wherever it sits in the query. */

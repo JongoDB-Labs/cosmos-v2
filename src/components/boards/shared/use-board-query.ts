@@ -54,6 +54,8 @@ export interface BoardInterval {
   /** For the scope line only. */
   name?: string;
   kind?: string;
+  /** The interval's number, for Team layout's "Showing Sprint <n>" when it has no name. */
+  number?: number;
 }
 
 /**
@@ -73,11 +75,16 @@ function intervalClause(iv: BoardInterval): CqlNode {
  * What the board is about, from its config: the stored query, else a pre-CQL
  * saved filter, and the sprint or PI a sprint board is scoped to. Null =
  * everything.
+ *
+ * `storedEmpty`: the board's own stored part adds nothing, so the scope is the
+ * sprint or PI alone. True with no stored query (any stored query counts, even
+ * an order-only one) and a saved filter, if any, that is empty once its
+ * project list is dropped; never with a `problem`.
  */
 export function boardBaseline(
   config: unknown,
   sprint?: BoardInterval | null,
-): { query: CqlQuery | null; problem?: string } {
+): { query: CqlQuery | null; problem?: string; storedEmpty: boolean } {
   const c = config && typeof config === "object" ? (config as Record<string, unknown>) : {};
   let stored: CqlNode | null = null;
   let problem: string | undefined;
@@ -93,7 +100,8 @@ export function boardBaseline(
     stored = fromWorkItemFilter(filter).where;
   }
   const where = and(stored, sprint ? intervalClause(sprint) : null);
-  return { query: where ? { v: CQL_VERSION, where } : null, ...(problem ? { problem } : {}) };
+  const storedEmpty = c.query == null && stored == null && !problem;
+  return { query: where ? { v: CQL_VERSION, where } : null, ...(problem ? { problem } : {}), storedEmpty };
 }
 
 /**
@@ -130,6 +138,12 @@ export interface BoardQuery {
   pending: boolean;
   /** The board's own scope, as text, for the bar to show; null = everything. */
   baselineCql: string | null;
+  /**
+   * Team layout only (USMCPO-109 B2): the plain name of the scope when it is
+   * one sprint and nothing else ("Sprint 12"), for "Showing <label>". Null
+   * otherwise, and always null when `teamLayout` was not passed.
+   */
+  scopeLabel: string | null;
   /** Why this board shows nothing, when its saved scope can't be read. */
   problem: string | null;
   /** For the bar. */
@@ -164,8 +178,10 @@ export function useBoardQuery(opts: {
    * the query use one list (USMCPO-64).
    */
   currentSprintIds?: string[];
+  /** The project's Team layout is on: derive `scopeLabel`. */
+  teamLayout?: boolean;
 }): BoardQuery {
-  const { orgId, projectId, config, sprint, scopePending = false, rows, currentSprintIds } = opts;
+  const { orgId, projectId, config, sprint, scopePending = false, rows, currentSprintIds, teamLayout = false } = opts;
   const qc = useQueryClient();
   const cqlSchema = useCqlSchema(orgId);
   const enabled = cqlSchema.enabled;
@@ -350,6 +366,10 @@ export function useBoardQuery(opts: {
     keep,
     pending: enabled && (scopePending || (!!effective && (predicate.isLoading || (undecided && ids.isLoading)))),
     baselineCql: baseline.query && !scopePending ? printCql(baseline.query) : null,
+    scopeLabel:
+      teamLayout && sprint && sprint.kind === "SPRINT" && baseline.storedEmpty && !scopePending
+        ? sprint.name?.trim() || (sprint.number != null ? `Sprint ${sprint.number}` : null)
+        : null,
     problem: baseline.problem ?? null,
     schema: cqlSchema.schema,
     cql: url.cql,

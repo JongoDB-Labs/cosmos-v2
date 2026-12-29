@@ -67,6 +67,10 @@ export function BoardQueryBar({
     <p role="alert" className="text-xs text-[var(--status-blocked-text)]">
       This board shows nothing: {q.problem}.
     </p>
+  ) : q.baselineCql && q.scopeLabel ? (
+    // A different component from ScopeLine, so a change of mode remounts it and
+    // the Query toggle starts closed again.
+    <SprintScopeLine label={q.scopeLabel} cql={q.baselineCql} />
   ) : q.baselineCql ? (
     <ScopeLine cql={q.baselineCql} />
   ) : null;
@@ -154,6 +158,36 @@ function ScopeLine({ cql }: { cql: string }) {
         >
           {open ? "Less" : "More"}
         </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Team layout only (USMCPO-109 B2): a scope that is one sprint and nothing
+ * else reads as its name, "Showing Sprint 12", with a Query button that shows
+ * the raw query in place. Any other scope keeps ScopeLine.
+ */
+function SprintScopeLine({ label, cql }: { label: string; cql: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex min-w-0 max-w-full items-baseline gap-1">
+      <p className="min-w-0 truncate text-xs text-[var(--text-muted)]" title={label}>
+        Showing <span className="font-medium text-[var(--text)]">{label}</span>
+      </p>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={open ? "Hide this board's query" : "Show this board's query"}
+        onClick={() => setOpen((o) => !o)}
+        className="shrink-0 text-xs text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text)]"
+      >
+        Query
+      </button>
+      {open && (
+        <code className="min-w-0 rounded border border-[var(--border)] px-1 text-xs text-[var(--text-muted)] [overflow-wrap:anywhere]">
+          {cql}
+        </code>
       )}
     </div>
   );

@@ -164,3 +164,23 @@ describe("the sprint context is ONE band", () => {
     );
   });
 });
+
+// USMCPO-109 B3: Team layout's strip uses the Portfolio rule ("Day 5 of 14",
+// bar 29% on this clock; sprint-board.team-layout.test.tsx). Classic keeps
+// today's math, pinned here on the same sprint and clock, so swapping the two
+// rules fails a test in each layout.
+describe("classic day math is unchanged", () => {
+  afterEach(() => vi.useRealTimers());
+  it("2026-01-01 → 2026-01-14 on 2026-01-05: '9 days left', '4/13d', bar 31%", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-01-05T00:00:00.000Z"));
+    renderBoard([{ ...SPRINTS[0], startDate: "2026-01-01T00:00:00.000Z", endDate: "2026-01-14T00:00:00.000Z" }]);
+    await screen.findByTestId("kanban");
+    expect(screen.getByText("9 days left")).toBeTruthy();
+    expect(screen.getByText("4/13d")).toBeTruthy();
+    const bar = screen.getByTitle("Day 4 of 13").querySelector("[style]") as HTMLElement;
+    expect(bar.style.width).toBe("31%");
+    expect(screen.getByText("4 items")).toBeTruthy();
+    expect(screen.queryByText(/^Day \d+ of \d+$/)).toBeNull();
+  });
+});

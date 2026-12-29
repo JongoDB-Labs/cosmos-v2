@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures/auth";
-import type { Browser, Page } from "@playwright/test";
+import type { Browser, Locator, Page } from "@playwright/test";
 
 /**
  * USMCPO-116 — changes made in the Sprint board's Manage sheet show on the
@@ -12,7 +12,12 @@ import type { Browser, Page } from "@playwright/test";
  * Mutating; runs in the CI e2e job. The org-wide query-mode switch is left
  * alone (other specs flip it): the board's own sprint list is checked where
  * the board shows it, the filter bar's interval choice with query mode off, the
- * scope line (`sprint = "…"`) with it on. Each run says which one it saw.
+ * scope line (`sprint = "…"`, or "Showing <sprint>" in Team layout) with it
+ * on. Each run says which one it saw.
+ *
+ * Team layout's strip (USMCPO-109 B3) is one sprint button in the <h2> that
+ * opens a "Sprints" popover holding the pills and "Manage"; it shows "Day X of
+ * Y" and a bar instead of "N days left". The helpers below go through it.
  */
 
 const ORG = process.env.E2E_ORG_SLUG ?? "test-org";
@@ -102,15 +107,44 @@ for (const layout of ["Classic", "Team layout"] as const) {
       await page?.context().close();
     });
 
+    const team = layout === "Team layout";
     const card = (id: string) => page.getByTestId(`kanban-card-${id}`);
-    /** The strip's sprint heading (a text locator: the open sheet makes the board inert). */
-    const stripHeading = (name: string) => page.locator(`h2[title="${name}"]`);
+    /** The strip's sprint heading (a CSS locator: the open sheet makes the board inert).
+     *  Team layout: the <h2> holding the sprint button with that title. */
+    const stripHeading = (name: string) =>
+      team
+        ? page.locator("h2").filter({ has: page.locator(`button[title="${name}"]`) })
+        : page.locator(`h2[title="${name}"]`);
+    /** Team layout: the strip's sprint button and its popover. */
+    const stripButton = () => page.locator("h2 > button[title]").first();
+    const stripPopup = () => page.getByRole("dialog", { name: "Sprints" });
+    /** Where the pills are: the page (classic) or the opened popover (Team layout). */
+    async function pills(): Promise<Page | Locator> {
+      if (!team) return page;
+      await expect(async () => {
+        if (!(await stripPopup().isVisible())) await stripButton().click();
+        await expect(stripPopup()).toBeVisible({ timeout: 3_000 });
+      }).toPass({ timeout: 20_000 });
+      return stripPopup();
+    }
     /** An interval's card in the Manage sheet. */
     const manageCard = (name: string) =>
       page.locator("div.bg-card").filter({ has: page.locator("h4", { hasText: new RegExp(`^${name}$`) }) });
     /** Any open dialog: the Manage sheet, or one opened from it. */
     const anyDialog = () => page.getByRole("dialog");
     async function openManage() {
+      const sheetCard = page.locator("h4", { hasText: /^Sprint/ }).first();
+      if (team) {
+        // Manage sits in the strip's popover; picking it closes the popover.
+        await expect(async () => {
+          if (!(await sheetCard.isVisible())) {
+            if (!(await stripPopup().isVisible())) await stripButton().click();
+            await stripPopup().getByRole("button", { name: /Manage/ }).click({ timeout: 5_000 });
+          }
+          await expect(sheetCard).toBeVisible({ timeout: 5_000 });
+        }).toPass({ timeout: 30_000 });
+        return;
+      }
       // Under a slow `next dev` a click can land before hydration and be
       // dropped: click again only while no sheet is open (a second click on an
       // open sheet would hit its overlay and close it).
@@ -138,10 +172,14 @@ for (const layout of ["Classic", "Team layout"] as const) {
       await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0, { timeout: 15_000 });
     }
     let queryMode = false;
+    /** Query mode's scope line. Team layout names a sprint-only scope
+     *  ("Showing <sprint>", USMCPO-109 B2); classic shows the raw query. */
+    const scopeLineFor = (name: string) =>
+      page.getByText(team ? `Showing ${name}` : `sprint = "${name}"`, { exact: true });
     /** The board's own sprint list names this sprint as its scope. */
     async function boardScopeSays(name: string) {
       if (queryMode) {
-        await expect(page.getByText(`sprint = "${name}"`, { exact: true })).toBeVisible({ timeout: 30_000 });
+        await expect(scopeLineFor(name)).toBeVisible({ timeout: 30_000 });
         return;
       }
       const more = page.getByRole("button", { name: /More filters/ });
@@ -156,7 +194,7 @@ for (const layout of ["Classic", "Team layout"] as const) {
       await expect(stripHeading("Sprint 1")).toBeVisible();
       // Which surface shows the board's sprint scope: the filter bar or (query mode) the scope line.
       const filterBar = page.getByRole("button", { name: /More filters|Fewer filters/ });
-      const scopeLine = page.getByText('sprint = "Sprint 1"', { exact: true });
+      const scopeLine = scopeLineFor("Sprint 1");
       await expect(filterBar.or(scopeLine).first()).toBeVisible({ timeout: 30_000 });
       queryMode = !(await filterBar.isVisible());
       test.info().annotations.push({ type: "board scope surface", description: queryMode ? "query mode: scope line" : "filter bar" });
@@ -181,13 +219,15 @@ for (const layout of ["Classic", "Team layout"] as const) {
 
     test("2. delete Sprint 3: its pill leaves the strip", async () => {
       test.setTimeout(120_000);
-      await expect(page.getByRole("button", { name: "Sprint 3", exact: true })).toBeVisible();
+      await expect((await pills()).getByRole("button", { name: "Sprint 3", exact: true })).toBeVisible();
       await openManage();
       await manageCard("Sprint 3").getByRole("button", { name: "Delete interval" }).click();
       await page.getByRole("button", { name: "Delete", exact: true }).click();
       await expect(manageCard("Sprint 3")).toHaveCount(0, { timeout: 15_000 });
       await closeManage();
-      await expect(page.getByRole("button", { name: "Sprint 3", exact: true })).toHaveCount(0, { timeout: 30_000 });
+      await expect((await pills()).getByRole("button", { name: "Sprint 2", exact: true })).toBeVisible();
+      await expect((await pills()).getByRole("button", { name: "Sprint 3", exact: true })).toHaveCount(0, { timeout: 30_000 });
+      if (team) await closeManage(); // the popover
     });
 
     test("3. complete Sprint One into Sprint 2: it shows Completed, and the unfinished card moves", async () => {
@@ -202,11 +242,11 @@ for (const layout of ["Classic", "Team layout"] as const) {
       await expect(stripHeading("Sprint One")).toBeVisible();
       await expect(stripHeading("Sprint One").locator("xpath=..").getByText("Completed", { exact: true })).toBeVisible({ timeout: 30_000 });
       await expect(card(ids.open)).toHaveCount(0, { timeout: 30_000 });
-      await page.getByRole("button", { name: "Sprint 2", exact: true }).click();
+      await (await pills()).getByRole("button", { name: "Sprint 2", exact: true }).click();
       await expect(card(ids.open)).toBeVisible({ timeout: 30_000 });
     });
 
-    test("4. start Sprint 2: Active, with days left", async () => {
+    test("4. start Sprint 2: Active, with days left (Team layout: the progress bar)", async () => {
       test.setTimeout(120_000);
       await openManage();
       await manageCard("Sprint 2").getByRole("button", { name: /^Start$/ }).click();
@@ -214,7 +254,10 @@ for (const layout of ["Classic", "Team layout"] as const) {
       await expect(page.getByRole("button", { name: /^Start sprint$/ })).toHaveCount(0, { timeout: 25_000 });
       await closeManage();
       await expect(stripHeading("Sprint 2").locator("xpath=..").getByText("Active", { exact: true })).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByText(/\d+ days? left/)).toBeVisible();
+      // Sprint 2 starts in the future, so Team layout shows the bar (0%) and
+      // no "Day X of Y" yet; both appear only for an ACTIVE sprint.
+      if (team) await expect(page.getByTestId("sprint-progress")).toBeVisible();
+      else await expect(page.getByText(/\d+ days? left/)).toBeVisible();
     });
 
     test("a failed re-read keeps the board under the toast; the next good one clears it", async () => {
