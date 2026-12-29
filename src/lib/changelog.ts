@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.595.3",
+    date: "2026-12-29",
+    title: "Status labels you can read",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Program Management: status labels and pills are easier to read in every theme. Critical, High, Missed, Off track, Rejected, Overdue and Escalated now show in red; before, most of them showed in amber.",
+      },
+    ],
+  },
+  {
     version: "2.595.2",
     date: "2026-12-29",
     title: "Red and status text you can read",
