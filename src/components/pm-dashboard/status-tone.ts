@@ -4,10 +4,10 @@
  * A pill is two colours: its label (`ink`, a text token tested to clear 4.5:1
  * in every skin and mode) on a light tint of a fill (`fill`, the base status
  * colour). Before this, each pill used ONE colour for both, and that colour
- * was the fill, so the label read at 1.3-3.5:1. The fills behind `-text`
- * fallbacks were all defined, so a red fallback (`var(--status-blocked,
- * #dc2626)`) never showed: Critical, Missed, Rejected and Overdue showed
- * amber.
+ * was the fill, so the label read at 1.3-3.5:1. Some labels meant to be red
+ * were written as `var(--status-blocked, #dc2626)`; `--status-blocked` (amber)
+ * is defined in every skin, so the red fallback never showed, and Critical,
+ * Missed, Rejected and Overdue read amber.
  *
  * Product code reaches the table only through `pillStyle`, `toneInk` and
  * `toneBar`; red-text.arch.test.ts keeps it that way, and

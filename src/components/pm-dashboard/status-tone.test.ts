@@ -42,10 +42,10 @@ describe("status-tone.ts (USMCPO-114)", () => {
 });
 
 /**
- * The meaning table: each status → its tone. Every red here was written as
- * `--status-blocked` with a red fallback (`#dc2626`) that never showed, so it
- * read amber; High is a red label on an orange tint (Noa, Q1/Q2). The rows
- * USMCPO-110's binding table held (amber) moved here.
+ * The meaning table: each status → its tone. Most reds here were written as
+ * `--status-blocked` with a red fallback (`#dc2626`) that never showed, so they
+ * read amber. High was plain orange (#ea580c); it is now a red label on an
+ * orange tint. The rows USMCPO-110's binding table held (amber) moved here.
  */
 const MEANING: Record<string, [Record<string, { tone: Tone } | Tone>, Record<string, Tone>]> = {
   MILESTONE_META: [MILESTONE_META, { COMPLETED: "green", IN_PROGRESS: "blue", UPCOMING: "neutral", MISSED: "red" }],

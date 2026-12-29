@@ -37,6 +37,7 @@ import { bulkFanOut } from "@/lib/pm/bulk";
 import type { ActionMenuGroup } from "@/components/ui/action-menu";
 import { healthOf, slipDays } from "@/lib/schedule/health";
 import { formatDateStable } from "@/lib/format/stable-date";
+import { pillStyle } from "@/components/pm-dashboard/status-tone";
 
 type MilestoneStatus = "UPCOMING" | "IN_PROGRESS" | "COMPLETED" | "MISSED";
 
@@ -255,7 +256,7 @@ export const MILESTONE_COLUMNS: ColumnDef<Milestone>[] = [
       });
       const cls = health === "red"
         ? "text-danger"
-        : health === "green" ? "text-green-600 dark:text-green-400" : "text-[var(--text-muted)]";
+        : health === "green" ? "text-[var(--status-done-text)]" : "text-[var(--text-muted)]";
       return (
         <span className={`tabular-nums ${cls}`}>
           {row.original.actualDate ? formatDateStable(row.original.actualDate) : "—"}
@@ -987,7 +988,7 @@ function VariancePill({ variance }: { variance: number | null }) {
   }
   if (variance <= 0) {
     return (
-      <span className="inline-flex items-center rounded-full bg-green-500/10 px-2 py-0.5 text-xs font-medium text-green-600 dark:text-green-400">
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" style={pillStyle("green")}>
         On track
       </span>
     );

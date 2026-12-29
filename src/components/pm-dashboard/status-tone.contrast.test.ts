@@ -63,7 +63,7 @@ const MAPS: Record<string, { pairs: Record<string, Pair>; pct: number }> = {
   "change-tracker STATUS": { pairs: fromTones(STATUS_TONE), pct: PILL_PCT },
 };
 
-// ── The same label/tint split elsewhere (Q4): RAID count chips, the timeline's Dependencies lens ──
+// ── The same label/tint split elsewhere: RAID count chips, the timeline's Dependencies lens ──
 
 const RAID_PCT = Number(src("src/components/boards/raid/raid-view.tsx").match(/color-mix\(in oklab, \$\{color\} (\d+)%/)?.[1]);
 const LENS_PCT = Number(src("src/components/boards/timeline/timeline-view.tsx").match(/color-mix\(in srgb, \$\{(?:tint \?\? )?accent\} (\d+)%/)?.[1]);
@@ -76,6 +76,18 @@ const CHIPS: Record<string, { pair: Pair; pct: number }> = {
     pct: LENS_PCT,
   },
 };
+
+// ── The schedule register: the Variance "On track" pill and the on-time Actual End date ──
+// Read from the source (neither is exported). A missing match fails the
+// "reads" test below, and the pill then has no row to pass on.
+const SCHEDULE = src("src/components/pm-dashboard/schedule-tracker.tsx");
+const ON_TRACK_TONE = SCHEDULE.match(/style=\{pillStyle\("(\w+)"\)\}[^>]*>\s*On track\s*</)?.[1] as Tone | undefined;
+const ACTUAL_END_INK = SCHEDULE.match(/health === "green" \? "text-\[(var\(--[a-z0-9-]+\))\]"/)?.[1];
+if (ON_TRACK_TONE && ON_TRACK_TONE in TONES_FOR_TEST) {
+  CHIPS["schedule Variance On track"] = { pair: pairOf(ON_TRACK_TONE), pct: PILL_PCT };
+}
+/** Plain labels (no tint): the ink on each bare ground. */
+const PLAIN: Record<string, string> = ACTUAL_END_INK ? { "schedule Actual End (on time)": ACTUAL_END_INK } : {};
 
 // ── Colour resolution ────────────────────────────────────────────────────────
 
@@ -117,11 +129,25 @@ function fails(name: string, pair: Pair, pct: number, t: Record<string, string>)
   return out;
 }
 
+/** Failures of one plain label (no tint) in one skin and mode: ink on each bare ground. */
+function failsPlain(name: string, inkToken: string, t: Record<string, string>): string[] {
+  const ink = colourOf(inkToken, t);
+  return grounds(t)
+    .map(([g, ground]) => [g, ground, ratio(ink, ground)] as const)
+    .filter(([, , r]) => r < 4.5)
+    .map(([g, ground, r]) => `${name}: ${inkToken} (${ink}) on ${g} (${ground}): ${r.toFixed(2)}:1`);
+}
+
 describe("status pill label contrast (USMCPO-114)", () => {
   it("reads the tint percents: the pills' constant, the RAID chip and the lens", () => {
     expect(PILL_PCT).toBe(14);
     expect(RAID_PCT).toBe(14);
     expect(LENS_PCT).toBe(12);
+  });
+
+  it("reads the schedule register's sites: the On track pill is a green pillStyle, the on-time Actual End a text token", () => {
+    expect(ON_TRACK_TONE).toBe("green");
+    expect(ACTUAL_END_INK).toBe("var(--status-done-text)");
   });
 
   it("scores every entry of every map: 49 (an entry it cannot score fails, it is never skipped)", () => {
@@ -138,7 +164,8 @@ describe("status pill label contrast (USMCPO-114)", () => {
       "change-tracker STATUS": 6,
     });
     expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(49);
-    expect(Object.keys(CHIPS).length).toBe(5);
+    expect(Object.keys(CHIPS).length).toBe(6);
+    expect(Object.keys(PLAIN).length).toBe(1);
     const t = resolve("universe", MODES[0]);
     for (const [k, m] of Object.entries(MAPS)) {
       for (const [key, p] of Object.entries(m.pairs)) {
@@ -156,6 +183,7 @@ describe("status pill label contrast (USMCPO-114)", () => {
           for (const [key, pair] of Object.entries(m.pairs)) bad.push(...fails(`${map}.${key}`, pair, m.pct, t));
         }
         for (const [name, c] of Object.entries(CHIPS)) bad.push(...fails(name, c.pair, c.pct, t));
+        for (const [name, ink] of Object.entries(PLAIN)) bad.push(...failsPlain(name, ink, t));
         expect(bad).toEqual([]);
       });
     }

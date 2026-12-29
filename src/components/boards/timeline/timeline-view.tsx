@@ -363,8 +363,8 @@ function progressOf(item: WorkItem, doneKeys: Set<string>): number {
 
 /**
  * The Dependencies lens chip: the blue text ink on a tint of its own sky
- * accent. The accent as text read at 1.8-2.4:1 (USMCPO-114;
- * status-tone.contrast.test.ts).
+ * accent. The accent as text read at about 2.0-2.8:1 on light pages and
+ * under 4.5:1 on dark ones (USMCPO-114; status-tone.contrast.test.ts).
  */
 export const DEPENDENCIES_LENS = { ink: "var(--status-progress-text)", tint: "#0ea5e9" } as const;
 

@@ -69,6 +69,7 @@ const RED = ["var(--danger)", tint("var(--status-critical)")];
 const ORANGE = ["var(--danger)", tint("rgb(234, 88, 12)")];
 const AMBER = ["var(--status-blocked-text)", tint("var(--status-blocked)")];
 const BLUE = ["var(--status-progress-text)", tint("var(--status-progress)")];
+const GREEN = ["var(--status-done-text)", tint("var(--status-done)")];
 const PURPLE = ["var(--status-discovery-text)", tint("var(--status-discovery)")];
 const NEUTRAL = ["var(--status-neutral-text)", tint("var(--text-muted)")];
 
@@ -182,6 +183,15 @@ describe("tracker cells (USMCPO-114)", () => {
       cell(MILESTONE_COLUMNS, "escalate", { scheduleEscalate: true }),
     ].map((el) => within(el).getByText("Yes"));
     for (const y of yes) expect(y.className).toMatch(/(^|\s)text-danger(\s|$)/);
+  });
+
+  it("the schedule register: the Variance \"On track\" pill is green, and an on-time Actual End is the green text ink", () => {
+    const onTime = { dueDate: "2026-02-10T00:00:00Z", actualDate: "2026-02-05T00:00:00Z" };
+    expect(colours(within(cell(MILESTONE_COLUMNS, "variance", onTime)).getByText("On track"))).toEqual(GREEN);
+    cleanup();
+    const date = cell(MILESTONE_COLUMNS, "actualDate", onTime).querySelector("span.tabular-nums") as HTMLElement;
+    expect(date.className).toMatch(/(^|\s)text-\[var\(--status-done-text\)\](\s|$)/);
+    expect(date.className).not.toMatch(/(^|\s)(?:dark:)?text-green-\d+/);
   });
 
   it("\"Nd overdue\" is text-danger", () => {

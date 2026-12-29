@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "fix",
-        text: "Program Management: status labels and pills are easier to read in every theme. Critical, High, Missed, Off track, Rejected, Overdue and Escalated now show in red; before, most of them showed in amber.",
+        text: "Program Management: status labels and pills are easier to read in every theme. Problem labels (Critical, High, Missed, Off track, Rejected, Overdue, Escalated, late and overdue day counts, missed KPI targets, open blockers and RAID Issues) now show in red, not amber or orange; vendor and procurement labels use a slightly different purple, and grey labels like Upcoming and Low are a little easier to read.",
       },
     ],
   },
