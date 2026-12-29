@@ -17,7 +17,15 @@
 // fails if either band comes back.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 import { SprintBoard } from "./sprint-board";
+
+/** SprintBoard reads its sprint list through React Query. */
+function withQuery(ui: ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
+}
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/alpha/projects/ALPHA/boards/b1",
@@ -51,9 +59,9 @@ const SPRINTS = [
 afterEach(cleanup);
 
 function renderBoard(data: unknown = SPRINTS) {
-  vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(data) })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(data), { status: 200 })));
   const { container } = render(
-    <SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />,
+    withQuery(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />),
   );
   return container;
 }

@@ -1,6 +1,6 @@
 {
   "name": "cosmos-v2",
-  "version": "2.595.1",
+  "version": "2.595.2",
   "private": true,
   "scripts": {
     "dev": "next dev",

@@ -11,6 +11,8 @@
 //        current PI, else the latest; the auto-picked sprint does not choose it.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act, within, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import type { EffectiveTeam } from "@/lib/projects/team-layout";
 import type { Interval } from "@/types/models";
 import type { PointsReport } from "@/components/boards/kanban/kanban-board";
@@ -48,6 +50,15 @@ vi.mock("@/components/projects/team-layout-context", () => ({
 
 import { SprintBoard, SprintPicker } from "./sprint-board";
 
+/** SprintBoard reads its sprint list through React Query. A `wrapper`, so a
+ *  rerender keeps the same client. */
+function queryWrapper() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  };
+}
+
 function iv(p: Partial<Interval> & Pick<Interval, "id" | "name" | "number">): Interval {
   return {
     orgId: "o1",
@@ -72,7 +83,7 @@ function renderBoard(list: unknown[] = [ACTIVE_SPRINT]) {
     "fetch",
     vi.fn(async () => new Response(JSON.stringify(list), { status: 200 })),
   );
-  return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+  return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />, { wrapper: queryWrapper() });
 }
 const report = (c: Partial<Extract<PointsReport, { notReady?: undefined }>> | { notReady: true; teamId?: string | null }) =>
   act(() => h.report?.({ boardId: "b1", intervalId: "s2", teamId: null, done: 5, total: 13, estimated: true, ...c } as PointsReport));
@@ -310,7 +321,7 @@ describe("SprintBoard — picker per PI follows the switch (§14)", () => {
       "fetch",
       vi.fn(async () => new Response(JSON.stringify([PIa, PIb, SA, SB]), { status: 200 })),
     );
-    return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    return render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />, { wrapper: queryWrapper() });
   };
 
   /** Team layout: open the strip's popover and return it. */
@@ -371,7 +382,7 @@ describe("SprintBoard — picker per PI follows the switch (§14)", () => {
         return new Response(JSON.stringify([PIa, PIb, SA2, SB2]), { status: 200 });
       }),
     );
-    render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />, { wrapper: queryWrapper() });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId("kanban")).toBeNull();
     await act(async () => release());
@@ -383,7 +394,7 @@ describe("SprintBoard — picker per PI follows the switch (§14)", () => {
 
   it("Team layout turned on while mounted, the shown sprint in another PI: the popup opens on the shown sprint's PI", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([PIa, PIb, SA2, SB2]), { status: 200 })));
-    const r = render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />);
+    const r = render(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />, { wrapper: queryWrapper() });
     await screen.findByRole("group", { name: "PI B" });
     h.on = true;
     h.eff = { active: true, teamId: null, locked: false };

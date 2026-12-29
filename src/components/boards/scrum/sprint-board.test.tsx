@@ -11,6 +11,8 @@
 //     pill highlight can't drift away from what the board is showing.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
 
 if (!("ResizeObserver" in globalThis)) {
   globalThis.ResizeObserver = class {
@@ -47,6 +49,12 @@ vi.mock("@/components/intervals/intervals-workspace", () => ({
 
 import { SprintBoard } from "./sprint-board";
 
+/** SprintBoard reads its sprint list through React Query. */
+function withQuery(ui: ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
+}
+
 const SPRINTS = [
   {
     id: "s1",
@@ -77,13 +85,13 @@ const SPRINTS = [
 function mockFetch(data: unknown = SPRINTS) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(data) })),
+    vi.fn(async () => new Response(JSON.stringify(data), { status: 200 })),
   );
 }
 
 function renderBoard() {
   return render(
-    <SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />,
+    withQuery(<SprintBoard orgId="o1" projectId="p1" projectKey="FSC" boardId="b1" />),
   );
 }
 

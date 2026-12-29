@@ -49,7 +49,7 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
-    version: "2.595.1",
+    version: "2.595.2",
     date: "2026-12-29",
     title: "Red and status text you can read",
     highlights: [
@@ -64,6 +64,17 @@ const RELEASES: Release[] = [
       {
         kind: "fix",
         text: "Grey labels on RAID board chips, the timeline's Enabler tag and the empty-board notice are easier to read.",
+      },
+    ],
+  },
+  {
+    version: "2.595.1",
+    date: "2026-12-29",
+    title: "Sprint boards update after Manage",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Sprint boards now update right away when you start, complete, rename or delete a sprint in Manage. Moved items show in their new sprint without a reload.",
       },
     ],
   },
