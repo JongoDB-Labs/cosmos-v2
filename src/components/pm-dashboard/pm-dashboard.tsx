@@ -832,7 +832,7 @@ interface DecisionItem {
   need: string;
 }
 
-const DECISION_SOURCE_COLOR: Record<DecisionSource, string> = {
+export const DECISION_SOURCE_COLOR: Record<DecisionSource, string> = {
   Blocker: "var(--status-blocked, #dc2626)",
   Change: "var(--status-progress, #2563eb)",
   Risk: "var(--status-blocked-text)",
@@ -998,7 +998,7 @@ function GoalsPanel({
 // Status metadata
 // ---------------------------------------------------------------------------
 
-const MILESTONE_META: Record<MilestoneStatus, { label: string; color: string }> = {
+export const MILESTONE_META: Record<MilestoneStatus, { label: string; color: string }> = {
   COMPLETED: { label: "Completed", color: "var(--status-done, #16a34a)" },
   IN_PROGRESS: { label: "In progress", color: "var(--status-progress, #2563eb)" },
   UPCOMING: { label: "Upcoming", color: "var(--text-muted, #6b7280)" },
@@ -1010,7 +1010,7 @@ const MILESTONE_META: Record<MilestoneStatus, { label: string; color: string }> 
  * fill. AT_RISK's label needs the `-text` amber to be readable, but the bar is
  * a fill and stays the base amber (USMCPO-110).
  */
-const GOAL_META: Record<GoalStatus, { label: string; color: string; bar?: string }> = {
+export const GOAL_META: Record<GoalStatus, { label: string; color: string; bar?: string }> = {
   ACHIEVED: { label: "Achieved", color: "var(--status-done, #16a34a)" },
   ON_TRACK: { label: "On track", color: "var(--status-done, #16a34a)" },
   AT_RISK: { label: "At risk", color: "var(--status-blocked-text)", bar: "var(--status-blocked)" },
@@ -1018,14 +1018,14 @@ const GOAL_META: Record<GoalStatus, { label: string; color: string; bar?: string
   PLANNED: { label: "Planned", color: "var(--text-muted, #6b7280)" },
 };
 
-const RISK_META: Record<RiskLevel, { label: string; color: string }> = {
+export const RISK_META: Record<RiskLevel, { label: string; color: string }> = {
   CRITICAL: { label: "Critical", color: "var(--status-blocked, #dc2626)" },
   HIGH: { label: "High", color: "#ea580c" },
   MEDIUM: { label: "Medium", color: "var(--status-blocked-text)" },
   LOW: { label: "Low", color: "var(--text-muted, #6b7280)" },
 };
 
-const DELIVERABLE_META: Record<DeliverableStatus, { label: string; color: string }> = {
+export const DELIVERABLE_META: Record<DeliverableStatus, { label: string; color: string }> = {
   NOT_STARTED: { label: "Not started", color: "var(--text-muted, #6b7280)" },
   IN_PROGRESS: { label: "In progress", color: "var(--status-progress, #2563eb)" },
   SUBMITTED: { label: "Submitted", color: "var(--status-progress, #2563eb)" },
@@ -1039,7 +1039,7 @@ const DELIVERABLE_META: Record<DeliverableStatus, { label: string; color: string
   OVERDUE: { label: "Overdue", color: "var(--status-blocked, #dc2626)" },
 };
 
-const BLOCKER_META: Record<BlockerType, { label: string; color: string }> = {
+export const BLOCKER_META: Record<BlockerType, { label: string; color: string }> = {
   INTERNAL: { label: "Internal", color: "var(--status-progress, #2563eb)" },
   EXTERNAL_GOVERNMENT: { label: "Gov", color: "var(--status-blocked-text)" },
   EXTERNAL_VENDOR: { label: "Vendor", color: "#7c3aed" },
@@ -1047,7 +1047,7 @@ const BLOCKER_META: Record<BlockerType, { label: string; color: string }> = {
   EXTERNAL_THIRD_PARTY: { label: "Third party", color: "#7c3aed" },
 };
 
-const CHANGE_META: Record<ChangeStatus, { label: string; color: string }> = {
+export const CHANGE_META: Record<ChangeStatus, { label: string; color: string }> = {
   SUBMITTED: { label: "Submitted", color: "var(--status-progress, #2563eb)" },
   UNDER_REVIEW: { label: "Under review", color: "var(--status-blocked-text)" },
   APPROVED: { label: "Approved", color: "var(--status-done, #16a34a)" },

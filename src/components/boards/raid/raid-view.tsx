@@ -103,7 +103,7 @@ interface RaidCategory {
   ink?: string;
 }
 
-const RAID_CATEGORIES: RaidCategory[] = [
+export const RAID_CATEGORIES: RaidCategory[] = [
   {
     key: "risk",
     tag: "risk",

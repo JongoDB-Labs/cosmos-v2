@@ -361,6 +361,9 @@ function progressOf(item: WorkItem, doneKeys: Set<string>): number {
   return doneKeys.has(item.columnKey) ? 1 : 0;
 }
 
+/** The Dependencies lens chip's label colour and tint. */
+export const DEPENDENCIES_LENS = { ink: "#0ea5e9", tint: "#0ea5e9" } as const;
+
 /** A single Gantt analysis-lens toggle chip. Off = muted outline; on = tinted
  *  in the lens's accent color so several active lenses stay visually distinct. */
 function LensToggle({
@@ -1866,7 +1869,7 @@ export function TimelineView({ orgId, projectId, projectKey, boardId }: Timeline
       icon={<Waypoints className="size-3.5" />}
       label="Dependencies"
       title="Show links between items; hover a bar to trace its upstream (amber) and downstream (blue) dependencies — everything else fades"
-      accent="#0ea5e9"
+      accent={DEPENDENCIES_LENS.ink}
     />
     {/* Scheduling conflicts (COSMOS-154). Saving a date already cascades
         to parents and downstream successors, so anything still listed

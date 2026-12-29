@@ -78,7 +78,7 @@ const STATUS_LABEL: Record<RiskStatus, string> = {
   CLOSED: "Closed",
   ESCALATED: "Escalated",
 };
-const LEVEL_META: Record<RiskLevel, { label: string; color: string }> = {
+export const LEVEL_META: Record<RiskLevel, { label: string; color: string }> = {
   CRITICAL: { label: "Critical", color: "var(--status-blocked, #dc2626)" },
   HIGH: { label: "High", color: "#ea580c" },
   MEDIUM: { label: "Medium", color: "var(--status-blocked-text)" },

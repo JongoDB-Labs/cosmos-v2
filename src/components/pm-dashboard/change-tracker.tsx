@@ -109,7 +109,7 @@ const STATUS_LABEL: Record<ChangeRequestStatus, string> = {
   WITHDRAWN: "Withdrawn",
 };
 
-const STATUS_COLOR: Record<ChangeRequestStatus, string> = {
+export const STATUS_COLOR: Record<ChangeRequestStatus, string> = {
   SUBMITTED: "var(--text-muted, #6b7280)",
   UNDER_REVIEW: "var(--status-blocked-text)",
   APPROVED: "#16a34a",
