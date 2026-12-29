@@ -39,6 +39,7 @@ import { SidebarFilters } from "@/components/work-items/cql/sidebar-filters";
 import { visibleTopbarNav } from "./topbar-nav";
 import { useNavGroups } from "@/lib/hooks/use-nav-groups";
 import { useDrawers } from "@/components/drawers/drawer-provider";
+import { SIDEBAR_WIDTH_COLLAPSED, SIDEBAR_WIDTH_OPEN } from "./sidebar-widths";
 
 interface AppSidebarProps {
   open: boolean;
@@ -139,7 +140,7 @@ export function AppSidebar({
 
   return (
     <fm.aside
-      animate={{ width: open ? 256 : 56 }}
+      animate={{ width: open ? SIDEBAR_WIDTH_OPEN : SIDEBAR_WIDTH_COLLAPSED }}
       transition={motion.spring}
       className="flex h-full flex-col border-r bg-[image:var(--sidebar-gradient)] text-[var(--text)]"
     >

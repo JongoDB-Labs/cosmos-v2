@@ -43,7 +43,7 @@ function app(role: string, tool: DrawerTool) {
       >
         <DrawerProvider>
           <Open tool={tool} />
-          <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" />
+          <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" sidebarWidth={0} />
         </DrawerProvider>
       </PermissionsProvider>
     </QueryClientProvider>

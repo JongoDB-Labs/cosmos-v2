@@ -106,7 +106,7 @@ describe("picker Escape inside the docked drawer", () => {
     render(
       <DrawerProvider>
         <Grab />
-        <DockedDrawer orgId="o" orgSlug="acme" userId="u" />
+        <DockedDrawer orgId="o" orgSlug="acme" userId="u" sidebarWidth={0} />
       </DrawerProvider>,
     );
     act(() => api.open("assistant"));

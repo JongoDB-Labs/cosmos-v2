@@ -177,12 +177,13 @@ export function DrawerProvider({ children }: { children: React.ReactNode }) {
   /**
    * The width is applied immediately; PERSISTING it is debounced.
    *
-   * This is called on every `pointermove` of a resize drag — 60-120 times a
-   * second — and `localStorage.setItem` is synchronous main-thread work. Writing
-   * on each call put a disk write in the middle of a drag's hot path, so a drag
-   * that failed to end (see DockedDrawer's resize handler) kept writing for as
-   * long as the pointer moved, which is how a stuck drag went from "the edge
-   * follows my mouse" to a tab that stopped painting.
+   * This used to be called on every `pointermove` of a resize drag — 60-120
+   * times a second — and `localStorage.setItem` is synchronous main-thread
+   * work. Writing on each call put a disk write in the middle of a drag's hot
+   * path, so a drag that failed to end kept writing for as long as the pointer
+   * moved, which is how a stuck drag went from "the edge follows my mouse" to
+   * a tab that stopped painting. A drag now calls this once, on release (see
+   * DockedDrawer's resize handler); the debounce stays as a guard.
    *
    * Debouncing changes nothing a caller can observe: `width` still updates
    * synchronously, and the stored value is the last one within ~200ms. The

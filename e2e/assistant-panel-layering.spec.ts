@@ -160,7 +160,10 @@ test.describe("assistant panel layering", () => {
     });
     for (const [vw, vh, wide] of [
       [1440, 900, false],
-      [1024, 768, true],
+      // At 1024 with the sidebar open the drawer is 320 and Expand has no
+      // room (USMCPO-103), so the expanded case moved to 1280 (Expand: 512).
+      [1024, 768, false],
+      [1280, 800, true],
     ] as const) {
       await page.setViewportSize({ width: vw, height: vh });
       await gotoReady(page, PREFS);

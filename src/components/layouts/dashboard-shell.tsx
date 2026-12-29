@@ -17,6 +17,7 @@ import { DrawerProvider } from "@/components/drawers/drawer-provider";
 import { TourProvider } from "@/components/tour/tour-provider";
 import { TourCard } from "@/components/tour/tour-card";
 import { DockedDrawer } from "@/components/drawers/docked-drawer";
+import { SIDEBAR_WIDTH_COLLAPSED, SIDEBAR_WIDTH_OPEN } from "./sidebar-widths";
 
 interface DashboardShellProps {
   user: {
@@ -89,15 +90,18 @@ export function DashboardShell({ user, orgs, isSystemAdmin = false, children }: 
     <DrawerProvider>
       <TourProvider>
     {/* The whole shell reflows LEFT when a docked drawer is open: the
-        right padding (published as --cosmos-drawer-w by DockedDrawer, 0 on
-        mobile / when closed) opens a gap the fixed drawer fills, so the page
-        stays fully visible and interactive beside it — no overlay, no blur. */}
+        right padding (published as --cosmos-drawer-w by DockedDrawer: the
+        width it covers, narrowed to fit the window; 0 on mobile / when
+        closed) opens a gap the fixed drawer fills, so the page stays fully
+        visible and interactive beside it — no overlay, no blur. Not
+        animated: the drawer's own width changes at once, so an animated
+        padding would let the page dip for a moment. */}
     <div
       // data-app-canvas: a stable hook a product skin can target. The atelier
       // skin makes this transparent so its fixed drafting-grid backdrop shows
       // through the work area. Inert for cosmos (no skin rule matches).
       data-app-canvas
-      className="flex h-screen overflow-hidden bg-[var(--bg)] transition-[padding] duration-200 ease-out motion-reduce:transition-none dark:bg-transparent"
+      className="flex h-screen overflow-hidden bg-[var(--bg)] dark:bg-transparent"
       style={{ paddingRight: "var(--cosmos-drawer-w, 0px)" }}
     >
       <a
@@ -185,8 +189,15 @@ export function DashboardShell({ user, orgs, isSystemAdmin = false, children }: 
       {/* The single NON-MODAL docked drawer (Assistant / Chat / Notes /
           Meetings / Feedback), opened from the topbar. It docks on the right
           and the shell reflows beside it (see paddingRight above) — no
-          backdrop, no blur, page stays interactive for true multitasking. */}
-      <DockedDrawer orgId={currentOrgId} orgSlug={orgSlug} userId={user.id} />
+          backdrop, no blur, page stays interactive for true multitasking.
+          It narrows to leave the page room, so it is told the sidebar's
+          target width (none on phones). */}
+      <DockedDrawer
+        orgId={currentOrgId}
+        orgSlug={orgSlug}
+        userId={user.id}
+        sidebarWidth={isMobile ? 0 : sidebarOpen ? SIDEBAR_WIDTH_OPEN : SIDEBAR_WIDTH_COLLAPSED}
+      />
     </div>
       </TourProvider>
     </DrawerProvider>

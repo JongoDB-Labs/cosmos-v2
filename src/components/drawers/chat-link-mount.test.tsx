@@ -53,7 +53,7 @@ function app() {
       >
         <DrawerProvider>
           <ChatLinkMount />
-          <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" />
+          <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" sidebarWidth={0} />
         </DrawerProvider>
       </PermissionsProvider>
     </QueryClientProvider>

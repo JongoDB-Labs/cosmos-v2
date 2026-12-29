@@ -46,7 +46,7 @@ function mount({ drawer = false } = {}) {
     <DrawerProvider>
       <Grab />
       <FloatingAgentBubble orgId="org-1" />
-      {drawer && <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" />}
+      {drawer && <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" sidebarWidth={0} />}
     </DrawerProvider>,
   );
 }
