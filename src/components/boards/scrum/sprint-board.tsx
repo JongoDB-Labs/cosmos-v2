@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { KanbanBoard, type PointsReport, type StandupStatus } from "@/components/boards/kanban/kanban-board";
 import { Popover } from "@base-ui/react/popover";
 import { useEffectiveTeam, useTeamLayout } from "@/components/projects/team-layout-context";
@@ -21,6 +22,10 @@ import { cn } from "@/lib/utils";
 import type { Interval } from "@/types/models";
 import { formatDateShortStable } from "@/lib/format/stable-date";
 import { buildIntervalTree, isPastProgramIncrement } from "@/lib/intervals/interval-tree";
+import { useOrgQueryKey } from "@/lib/query/keys";
+import { jsonFetch } from "@/lib/query/json-fetcher";
+import { useLoadState } from "@/hooks/use-load-state";
+import { useRefreshFailedNotice } from "@/hooks/use-refresh-failed-notice";
 import { sprintHealth } from "@/lib/pm/portfolio-health";
 
 interface SprintBoardProps {
@@ -33,6 +38,9 @@ interface SprintBoardProps {
 type IntervalWithCount = Interval & { _count?: { workItems: number } };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Stable empty list (a failed first read on a cold cache: no sprints, as before). */
+const NO_INTERVALS: IntervalWithCount[] = [];
 
 /**
  * A SCRUM board = the proven Kanban scoped to the active sprint, with a sprint
@@ -47,7 +55,6 @@ export function SprintBoard({
   projectKey,
   boardId,
 }: SprintBoardProps) {
-  const [intervals, setIntervals] = useState<IntervalWithCount[] | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   // The sprint the board is scoped to. Three distinct states, and they must stay
   // distinct: `undefined` = nothing picked yet, so fall back to the auto-picked
@@ -121,20 +128,38 @@ export function SprintBoard({
   const orgSlug = pathname.split("/")[1];
   const intervalsHref = `/${orgSlug}/projects/${projectKey}/intervals`;
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/v1/orgs/${orgId}/projects/${projectId}/intervals`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((data: IntervalWithCount[]) => {
-        if (!cancelled) setIntervals(Array.isArray(data) ? data : []);
-      })
-      .catch(() => {
-        if (!cancelled) setIntervals([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [orgId, projectId]);
+  // The sprint list: the shared cache entry the Kanban reads too (USMCPO-116),
+  // so the strip and the board can never show two different lists. Fresh on
+  // every mount (staleTime 0), no retry, as the one-shot read here was.
+  const intervalsKey = useOrgQueryKey("intervals", projectId);
+  const intervalsQ = useQuery({
+    queryKey: intervalsKey,
+    queryFn: () => jsonFetch<IntervalWithCount[]>(`/api/v1/orgs/${orgId}/projects/${projectId}/intervals`),
+    staleTime: 0,
+    retry: false,
+  });
+  // Ready once this mount's own read has ended, success or error, and never
+  // closed again for this project: a later read of the key with no data would
+  // put the query back to pending, and must not unmount the board.
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  if (readyFor !== projectId && intervalsQ.isFetchedAfterMount) {
+    setReadyFor(projectId);
+  }
+  // A failed re-read (the Kanban's, after a Manage write) keeps the last list
+  // and raises the shared "Couldn't refresh" toast.
+  const intervalsLoad = useLoadState([{ queryKey: intervalsKey, query: intervalsQ }]);
+  useRefreshFailedNotice(intervalsLoad.refreshFailed, intervalsLoad.noticeKey);
+  // Refused (401/403): no sprints, even with a list still in the cache from an
+  // earlier read. It stays so until a read of the list succeeds again.
+  const intervals: IntervalWithCount[] | null =
+    readyFor !== projectId
+      ? null
+      : intervalsLoad.accessDenied
+        ? NO_INTERVALS
+        : (intervalsQ.data ?? NO_INTERVALS);
+  // Bumped after each Manage write; the Kanban re-reads on each new value.
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const handleManageChanged = useCallback(() => setRefreshSignal((n) => n + 1), []);
 
   const active = useMemo(() => pickActiveSprint(intervals ?? []), [intervals]);
 
@@ -150,10 +175,22 @@ export function SprintBoard({
     return active;
   }, [selectedId, intervals, active]);
 
+  // What the strip shows, for the echo below. Written after render (not
+  // during it); the Kanban echoes from its own effect, which runs later.
+  const shownIdRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    shownIdRef.current = shown?.id ?? null;
+  });
+
   // Stable identity — KanbanBoard has this in an effect dependency list, so a
   // fresh function each render would re-fire it every time.
+  // A `null` echo while nothing is shown (no sprint yet, or the shown one was
+  // deleted) stays "auto", so the board follows the first sprint that
+  // appears. An explicit "All items" (prev === null) still sticks.
   const handleIntervalChange = useCallback((id: string | null) => {
-    setSelectedId(id);
+    setSelectedId((prev) =>
+      id === null && prev !== null && shownIdRef.current === null ? undefined : id,
+    );
   }, []);
 
   // Points for the strip: an active sprint, and a ready report for this board,
@@ -250,13 +287,14 @@ export function SprintBoard({
 
       <div className="min-h-0 flex-1">
         {/* Gate the Kanban mount until intervals resolve. The board seeds its
-            sprint scope ONCE, from initialIntervalId in a useState initializer
-            (kanban-board.tsx) — so mounting before the active sprint is known
-            would pass initialIntervalId=undefined and the board would show every
-            item, never re-scoping when the sprint resolves a tick later. Waiting
-            for the fetch means a SCRUM board opens already focused on its active
-            sprint. (intervals===null only on the very first load; the fetch always
-            resolves to an array, so this can't hang.) */}
+            sprint scope from initialIntervalId at mount (a useState initializer
+            in kanban-board.tsx), and re-scopes later when that prop changes.
+            Mounting before the active sprint is known would pass
+            initialIntervalId=undefined: the board would open on every item and
+            then jump to the sprint a moment later. Waiting for the fetch means
+            a SCRUM board opens already focused on its active sprint.
+            (intervals===null only until this mount's first read ends, success
+            or error, so this can't hang.) */}
         {intervals === null ? (
           <KanbanBoardMountSkeleton />
         ) : (
@@ -274,6 +312,7 @@ export function SprintBoard({
             showMilestoneFilter={false}
             standupMode={eff.active ? standup : undefined}
             onStandupStatus={handleStandupStatus}
+            refreshSignal={refreshSignal}
           />
         )}
       </div>
@@ -294,6 +333,7 @@ export function SprintBoard({
             orgId={orgId}
             projectId={projectId}
             projectKey={projectKey}
+            onChanged={handleManageChanged}
           />
         </SheetContent>
       </Sheet>

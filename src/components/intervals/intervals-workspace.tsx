@@ -123,9 +123,16 @@ interface IntervalsWorkspaceProps {
   viewerUserId?: string;
   /** For the link to plan many items at once. */
   orgSlug?: string;
+  /**
+   * Called once after each write that saved something (create, edit, start,
+   * complete, delete, move to a PI, add items), after this sheet's own re-read.
+   * The Sprint board uses it to re-read its strip and cards (USMCPO-116). Not
+   * called on the first load, on "Try again", or when the write failed.
+   */
+  onChanged?: () => void;
 }
 
-export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind = "SPRINT", viewerUserId = "", orgSlug }: IntervalsWorkspaceProps) {
+export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind = "SPRINT", viewerUserId = "", orgSlug, onChanged }: IntervalsWorkspaceProps) {
   const { can } = usePermissions();
   const canCreate = can(Permission.SPRINT_CREATE);
   const canPlanItems = !!orgSlug && can(Permission.ITEM_CREATE);
@@ -354,6 +361,7 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
       setOpen(false);
       resetForm();
       await fetchIntervals();
+      onChanged?.();
     } catch (err) {
       notifyError(err, editId ? "Couldn't update the interval." : "Couldn't create the interval.");
     } finally {
@@ -373,6 +381,7 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
       // fixed string that outlived the rule it described.
       if (!res.ok) throw await fetchErrorOf(res, "Failed to start interval");
       await fetchIntervals();
+      onChanged?.();
     } catch (err) {
       notifyError(
         err,
@@ -395,6 +404,7 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
       });
       if (!res.ok) throw await fetchErrorOf(res);
       await fetchIntervals();
+      onChanged?.();
     } catch (err) {
       notifyError(err, "Couldn't move the sprint to that Program Increment.");
     } finally {
@@ -407,6 +417,9 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
   async function startNextSprint() {
     if (!nextName.trim() || !nextStart || !nextEnd) return;
     setStartingNext(true);
+    // A new sprint was saved, whatever happens to the start that follows.
+    let created = false;
+    let started = false;
     try {
       // Already planned → activate it in place. Creating a second sprint of the
       // same name was the bug; skipping over it to invent a third would be no
@@ -426,6 +439,7 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
           }),
         });
         if (!createRes.ok) throw await fetchErrorOf(createRes);
+        created = true;
         targetId = (await createRes.json()).id as string;
       }
 
@@ -441,12 +455,20 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
             ? "Couldn't start that sprint — activate it manually."
             : "Created the sprint, but couldn't start it — activate it manually.",
         );
+      started = true;
       setNextSprintOpen(false);
       await fetchIntervals();
+      onChanged?.();
     } catch (err) {
       notifyError(err, "Couldn't start the next sprint.");
     } finally {
       setStartingNext(false);
+      // Created but not started: the sprint exists now, so this sheet and the
+      // board must both show it.
+      if (created && !started) {
+        await fetchIntervals();
+        onChanged?.();
+      }
     }
   }
 
@@ -465,6 +487,8 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
       setCompleteTarget(null);
       setReview(null);
       await fetchIntervals();
+      // Before the roll-over prompt: the board shows the completed sprint now.
+      onChanged?.();
       // Only SPRINTs roll over — phases / PIs / releases don't prompt a "next".
       if (finished && finished.intervalKind === "SPRINT") {
         // Prefer the sprint the team has ALREADY planned. Rolling over should
@@ -511,6 +535,7 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
       if (!res.ok) throw await fetchErrorOf(res, "Failed to delete interval");
       setDeleteTarget(null);
       await fetchIntervals();
+      onChanged?.();
     } catch (err) {
       notifyError(
         err,
@@ -814,7 +839,7 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
           onClose={() => setStartTarget(null)}
           onStarted={() => {
             setStartTarget(null);
-            fetchIntervals();
+            void fetchIntervals().finally(() => onChanged?.());
           }}
         />
       )}
@@ -827,7 +852,9 @@ export function IntervalsWorkspace({ orgId, projectId, projectKey, defaultKind =
         interval={addIssuesTarget}
         open={addIssuesTarget !== null}
         onOpenChange={(o) => !o && setAddWorkItemsTarget(null)}
-        onAdded={fetchIntervals}
+        onAdded={() => {
+          void fetchIntervals().finally(() => onChanged?.());
+        }}
         intervalNames={intervalNames}
       />
 
