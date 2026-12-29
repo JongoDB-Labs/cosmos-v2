@@ -407,7 +407,7 @@ export function WorkTypeMixPanel({
                 <span className="text-[var(--text)] truncate">{t.name}</span>
                 <span className="text-[var(--text-muted)] tabular-nums shrink-0">
                   {t.count} · {pct}%{" "}
-                  <span className="opacity-70">({t.done} done)</span>
+                  <span>({t.done} done)</span>
                 </span>
               </div>
               <div className="mt-1 h-1.5 rounded-full bg-[var(--border)] overflow-hidden">

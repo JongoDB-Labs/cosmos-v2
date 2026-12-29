@@ -78,12 +78,17 @@ const ATELIER_LIGHT: Record<string, string> = {
   "--clay": "#828279", "--clay-burnt": "#61655f",
   "--radius-sm": "2px", "--radius": "2px", "--radius-md": "2px", "--radius-lg": "4px",
   "--sidebar-gradient": "linear-gradient(180deg, #f9f7f4 0%, #edeae2 100%)",
-  "--atelier-grid": "rgb(33 65 68 / 0.10)",
+  // 0.05, not 0.10 (USMCPO-117 I): page text sits on this grid, and where two
+  // lines cross at 0.10 grey text fell to 3.97:1; a badge on a highlighted
+  // row over a crossing needs 0.05 (page-ground-contrast.test.ts).
+  "--atelier-grid": "rgb(33 65 68 / 0.05)",
 };
 const ATELIER_DARK: Record<string, string> = {
   "color-scheme": "dark",
+  // --text-muted #a9bab5, one step lighter than #9fb0ab (USMCPO-117 C), which
+  // was 4.29:1 on this skin's own --overlay.
   "--bg": "#16282a", "--surface": "#1f3a3d", "--overlay": "#244a4d",
-  "--border": "rgb(249 247 244 / 0.16)", "--text": "#f4f1ea", "--text-muted": "#9fb0ab",
+  "--border": "rgb(249 247 244 / 0.16)", "--text": "#f4f1ea", "--text-muted": "#a9bab5",
   "--primary": "#f9f7f4", "--primary-hover": "#edeae2",
   "--primary-tint": "rgb(249 247 244 / 0.10)", "--primary-foreground": "#16282a",
   // --laser was light-only, but the ::selection rule below references it in BOTH
@@ -102,6 +107,10 @@ const ATELIER_DARK: Record<string, string> = {
   "--clay": "#a3a39c", "--clay-burnt": "#8a8d89",
   "--sidebar-gradient": "linear-gradient(180deg, #1a3134 0%, #16282a 100%)",
   "--atelier-grid": "rgb(249 247 244 / 0.08)",
+  // Solid input fills (USMCPO-117 H). The default --input-fill is --border at
+  // 30% (50% hovered); here --border is a light see-through white, so that fill
+  // lightened the teal grounds until the grey placeholder failed (3.80:1).
+  "--input-fill": "var(--bg)", "--input-fill-hover": "var(--surface)",
 };
 const GRID =
   "linear-gradient(to right, var(--atelier-grid) 1px, transparent 1px), " +
@@ -220,7 +229,7 @@ const CLINICAL: SkinPreset = {
   extras: `:root.skin-clinical { --font-sans: var(--font-clinical); }
 :root.skin-clinical.skin-clinical body::before { background-image: none; background-color: var(--bg); }
 :root.skin-clinical.skin-clinical body::after { content: none; }
-:root.skin-clinical [data-app-canvas] { background-color: transparent; background-image: radial-gradient(rgb(13 148 136 / 0.10) 1px, transparent 1px); background-size: 16px 16px; }
+:root.skin-clinical [data-app-canvas] { background-color: transparent; background-image: radial-gradient(rgb(13 148 136 / 0.085) 1px, transparent 1px); background-size: 16px 16px; }
 :root.skin-clinical ::selection { background: rgb(13 148 136 / 0.18); }`,
 };
 

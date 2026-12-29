@@ -138,7 +138,21 @@ export function highlightStyle(value: unknown): CSSProperties | undefined {
  * already tints this way; `transparent` as the second colour keeps whatever
  * zebra-striping or selection background the row already has showing through.
  */
-export function highlightRowStyle(value: unknown): CSSProperties | undefined {
+/** `CSSProperties` plus the custom properties a highlighted row sets. */
+export type HighlightRowStyle = CSSProperties & Record<`--${string}`, string>;
+
+/*
+ * The wash also changes what reads well on the row (USMCPO-117 C, D):
+ * - grey text: --text-muted (and Tailwind's --color-muted-foreground, which
+ *   `@theme` resolved at :root, so it needs its own override) become the
+ *   stronger row grey, --text-muted-on-wash (globals.css);
+ * - hover tint: --row-hover-tint is transparent, so the inline-edit cell's
+ *   hover fill doesn't stack on the wash;
+ * - accent text: --row-accent-text is --text, for the Key column and the
+ *   table cells that turn --primary on hover.
+ * Plain rows set none of these and look as before.
+ */
+export function highlightRowStyle(value: unknown): HighlightRowStyle | undefined {
   const color = highlightColor(value);
   if (!color) return undefined;
   return {
@@ -146,5 +160,9 @@ export function highlightRowStyle(value: unknown): CSSProperties | undefined {
     borderLeftWidth: 3,
     borderLeftStyle: "solid",
     backgroundColor: `color-mix(in oklab, ${color} 12%, transparent)`,
+    "--text-muted": "var(--text-muted-on-wash)",
+    "--color-muted-foreground": "var(--text-muted-on-wash)",
+    "--row-hover-tint": "transparent",
+    "--row-accent-text": "var(--text)",
   };
 }

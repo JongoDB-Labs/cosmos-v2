@@ -376,8 +376,11 @@ function TimelineChip({
           href={href}
           title={title}
           className={cn(
-            "block truncate rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 pr-5 text-[10px] text-[var(--text)] transition-colors hover:border-[var(--primary)] hover:bg-[var(--surface)]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]",
-            done && "opacity-60 line-through",
+            "block truncate rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 pr-5 text-[10px] transition-colors hover:border-[var(--primary)] hover:bg-[var(--surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]",
+            // Done chips are struck through and grey, not faded (USMCPO-117 B).
+            // The hover fill is solid: see-through, it put the grey on the page
+            // ground (the Universe dark picture, other skins' patterns).
+            done ? "line-through text-[var(--text-muted)]" : "text-[var(--text)]",
           )}
         >
           {label}

@@ -5,7 +5,10 @@
 // snapshots were written against the 1c base, before DashboardView changed,
 // and must still match after. One planned change since: USMCPO-109 B1 adds the
 // `board-end-room` class on the PORTFOLIO / PROGRAM entries (Team layout is on
-// there); the "none" and "off" entries are untouched.
+// there); the "none" and "off" entries are untouched. USMCPO-117 H swaps the
+// assignee filter's dark fill classes (`dark:bg-input/30`,
+// `dark:hover:bg-input/50`) for the `--input-fill` tokens, and B drops the fade
+// on the work-type "(n done)".
 //
 // Deterministic by construction: UTC, a frozen Date, every chart mocked
 // (including the dynamic ResponsiveContainer the delivery panels use), no

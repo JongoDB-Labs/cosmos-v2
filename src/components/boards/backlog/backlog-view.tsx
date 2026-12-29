@@ -1097,7 +1097,7 @@ function BacklogSection({
               {points} pts
             </span>
           )}
-          <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--border)] px-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+          <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--border)] px-1.5 text-[11px] font-medium text-[var(--text)]">
             {count}
           </span>
         </span>
@@ -1136,8 +1136,9 @@ function RowContent({
       data-highlight={item.highlight ?? undefined}
       className={cn(
         "group/action flex items-center gap-2 border-b border-[var(--border)]/60 px-2 py-2 transition-colors hover:bg-[var(--surface)]/60",
-        resolved && "opacity-60",
       )}
+      // A resolved row is NOT faded (USMCPO-117 B): opacity took its grey text
+      // and badges under 4.5:1. The title's strike-through and grey say it.
       // Row shape, not card shape: this is a full-width divider row, so the
       // highlight is a left edge plus a wash rather than an outline.
       style={highlightRowStyle(item.highlight)}
@@ -1165,8 +1166,8 @@ function RowContent({
         </span>
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-sm text-[var(--text)]",
-            resolved && "line-through",
+            "min-w-0 flex-1 truncate text-sm",
+            resolved ? "line-through text-[var(--text-muted)]" : "text-[var(--text)]",
           )}
         >
           {item.title}
@@ -1182,7 +1183,7 @@ function RowContent({
 
       {item.storyPoints != null && (
         <span
-          className="hidden h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--border)] px-1.5 text-[11px] font-medium text-[var(--text-muted)] md:inline-flex"
+          className="hidden h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--border)] px-1.5 text-[11px] font-medium text-[var(--text)] md:inline-flex"
           title={`${item.storyPoints} story points`}
         >
           {item.storyPoints}

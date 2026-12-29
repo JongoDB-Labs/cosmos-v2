@@ -92,7 +92,7 @@ function UnavailableWidget({ widget }: { widget: BuilderWidget }) {
           <p className="text-xs font-medium text-muted-foreground">
             {name} is not available on this board yet
           </p>
-          <p className="font-mono text-[10px] text-muted-foreground/70">
+          <p className="font-mono text-[10px] text-muted-foreground">
             {widget.type}
           </p>
         </>

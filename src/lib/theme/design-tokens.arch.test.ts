@@ -28,7 +28,8 @@
 // happens when the token is absent. This rule is only about the bare form.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { code, declared, isKnownToken, rel, sources } from "./source-scan.testkit";
+import { code, declared, isKnownToken, rel, sources, SET_BY_ROW_STYLE } from "./source-scan.testkit";
+import { highlightRowStyle } from "@/lib/work-items/highlights";
 
 const BARE_USE = /var\((--[a-z0-9-]+)\)/g;
 
@@ -52,5 +53,12 @@ describe("design tokens", () => {
       }
     }
     expect([...new Set(offenders)].sort()).toEqual([]);
+  });
+
+  it("counts a row-style token as known only while highlightRowStyle sets it", () => {
+    // SET_BY_ROW_STYLE lets cells read --row-* tokens that no stylesheet
+    // declares. That is only true while a highlighted row really sets them.
+    const style = highlightRowStyle("RED") as Record<string, unknown>;
+    for (const token of SET_BY_ROW_STYLE) expect(style[token], token).toEqual(expect.any(String));
   });
 });

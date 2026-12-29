@@ -7,6 +7,7 @@ import { Pencil, Check, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { activateOnKey } from "@/lib/a11y/keyboard";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { ActionMenu, type ActionMenuGroup } from "@/components/ui/action-menu";
 import { DeleteWorkItemDialog } from "@/components/work-items/delete-work-item-dialog";
 import { usePermissions } from "@/components/providers/permissions-provider";
@@ -306,8 +307,9 @@ export function KanbanCard({
         className={cn(
           "relative rounded-lg border bg-card p-3 transition-colors",
           // An archived card is normally filtered out entirely; when a surface
-          // deliberately shows one, it should not look like live work.
-          archivedAt && "opacity-60",
+          // deliberately shows one, it should not look like live work. It says
+          // so with the "Archived item" badge below, not by fading (fading took
+          // its text under 4.5:1; USMCPO-117 B).
           selectMode
             ? "cursor-pointer pl-8"
             : "cursor-grab active:cursor-grabbing",
@@ -345,6 +347,14 @@ export function KanbanCard({
 
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
+            {/* First in the wrapping row, so it never squeezes the title.
+                "Archived item", not "Archived": an archived STATUS column is
+                already headed "Archived" (kanban-column.tsx). */}
+            {archivedAt && (
+              <Badge variant="neutral" className="text-[10px]">
+                Archived item
+              </Badge>
+            )}
             <span
               className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-medium bg-muted text-muted-foreground"
             >

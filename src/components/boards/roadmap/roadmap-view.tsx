@@ -414,7 +414,6 @@ function FeatureCard({
       title={highlightLabel(item.highlight) ?? undefined}
       className={cn(
         "flex w-full items-start gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-left text-xs transition-colors hover:border-[var(--primary)]",
-        resolved && "opacity-70",
       )}
     >
       <span
@@ -426,7 +425,9 @@ function FeatureCard({
         {done && <Check className="size-2.5" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className={cn("line-clamp-2 text-[var(--text)]", resolved && "line-through")}>
+        {/* Not faded when resolved (USMCPO-117 B): the strike-through, grey title
+            and done check say it, and stay readable. */}
+        <span className={cn("line-clamp-2", resolved ? "line-through text-[var(--text-muted)]" : "text-[var(--text)]")}>
           {item.title}
         </span>
         <span className="text-[10px] text-[var(--text-muted)]">#{item.ticketNumber}</span>
