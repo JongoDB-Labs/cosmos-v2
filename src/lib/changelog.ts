@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.595.4",
+    date: "2026-12-29",
+    title: "The side drawer leaves room for the page",
+    highlights: [
+      {
+        kind: "fix",
+        text: "On smaller screens the side drawer (Assistant, Chat, Meetings, Notes, Feedback) now narrows to leave room for the page, instead of squeezing the page or running off the window. Your chosen drawer width comes back when the window is wide enough.",
+      },
+    ],
+  },
+  {
     version: "2.595.3",
     date: "2026-12-29",
     title: "Status labels you can read",

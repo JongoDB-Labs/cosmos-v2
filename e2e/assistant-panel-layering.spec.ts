@@ -160,14 +160,23 @@ test.describe("assistant panel layering", () => {
     });
     for (const [vw, vh, wide] of [
       [1440, 900, false],
-      [1024, 768, true],
+      // At 1024 with the sidebar open the drawer is 320 and Expand has no
+      // room (USMCPO-103), so the expanded case moved to 1280 (Expand: 512).
+      [1024, 768, false],
+      [1280, 800, true],
     ] as const) {
       await page.setViewportSize({ width: vw, height: vh });
       await gotoReady(page, PREFS);
       await dirtyPreferences(page);
       await page.getByRole("button", { name: "Save", exact: true }).click();
       const drawer = await openAssistant(page);
-      if (wide) await drawer.getByRole("button", { name: "Expand drawer" }).click();
+      if (wide) {
+        await drawer.getByRole("button", { name: "Expand drawer" }).click();
+        // The expanded case only counts once the drawer is actually wider.
+        await expect
+          .poll(() => drawer.evaluate((el) => Math.round(el.getBoundingClientRect().width)))
+          .toBe(512);
+      }
       const toast = page.locator("[data-sonner-toast]").first();
       await expect(toast).toBeVisible();
       await page.waitForTimeout(400);

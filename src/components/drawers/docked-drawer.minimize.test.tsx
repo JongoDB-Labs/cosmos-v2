@@ -68,7 +68,7 @@ function mount() {
       <Grab />
       <button>page button</button>
       <FloatingAgentBubble orgId="org-1" />
-      <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" />
+      <DockedDrawer orgId="org-1" orgSlug="acme" userId="u1" sidebarWidth={0} />
     </DrawerProvider>,
   );
 }

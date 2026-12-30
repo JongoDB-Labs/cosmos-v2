@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 //
-// `setWidth` is called on every `pointermove` of a resize drag — 60-120 times a
-// second — and `localStorage.setItem` is synchronous main-thread work. Writing
-// on each call put a disk write in a drag's hot path, so a drag that failed to
-// end kept writing for as long as the pointer moved. Persisting is debounced;
-// applying the width is not.
+// `setWidth` used to be called on every `pointermove` of a resize drag — 60-120
+// times a second — and `localStorage.setItem` is synchronous main-thread work.
+// Writing on each call put a disk write in a drag's hot path, so a drag that
+// failed to end kept writing for as long as the pointer moved. A drag now calls
+// it once, on release; persisting stays debounced as a guard, and applying the
+// width is not debounced.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, cleanup, act } from "@testing-library/react";
 import { DrawerProvider, useDrawers } from "./drawer-provider";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { usePageContextStore } from "@/lib/assistant/page-context-store";
 import {
@@ -19,12 +19,15 @@ import { Z_ASSISTANT } from "@/lib/ui/layers";
 import { useBrand } from "@/components/providers/brand-provider";
 import { DrawerTab, DRAWER_TAB_WIDTH, focusDrawerTab } from "./drawer-tab";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
+import { useViewportWidth } from "@/lib/hooks/use-viewport-width";
 import {
   useDrawers,
   type DrawerTool,
   DRAWER_MIN_WIDTH,
   DRAWER_MAX_WIDTH,
 } from "./drawer-provider";
+import { drawerLayout } from "./drawer-layout";
+import { setDrawerShownWidth } from "./drawer-shown-width";
 import { AssistantPanel } from "@/components/assistant/assistant-panel";
 import { ChatPanel } from "./panels/chat-panel";
 import { NoChatAccess } from "./panels/no-chat-access";
@@ -39,6 +42,11 @@ interface DockedDrawerProps {
   orgSlug: string | undefined;
   /** Current user id — ChatPanel needs it to render the live ChannelView. */
   userId: string;
+  /**
+   * The sidebar's target width on desktop (0 on phones). The drawer narrows
+   * to leave the page room beside it.
+   */
+  sidebarWidth: number;
 }
 
 // Order mirrors the topbar nav "Chat · Meetings · Notes" (Meetings before
@@ -52,6 +60,9 @@ const TOOLS: { id: DrawerTool; label: string; icon: typeof Sparkles }[] = [
 ];
 
 const WIDE_WIDTH = 720;
+const NARROW_WIDTH = 460;
+/** Below this shown width the active tool's text label is dropped (desktop). */
+const LABEL_MIN_WIDTH = 400;
 /** The aside's id: the side tab and the Minimize button point at it. */
 export const DRAWER_ID = "cosmos-drawer";
 
@@ -60,10 +71,12 @@ export const DRAWER_ID = "cosmos-drawer";
  * NO blur, and NO focus trap — the page behind stays fully interactive. On
  * desktop it docks on the right and the main content reflows beside it (via the
  * `--cosmos-drawer-w` CSS var the shell's content column reads); on mobile it
- * goes full-width (no room to dock side-by-side). The left edge is a drag handle
- * to resize; the header switches between the five tools.
+ * goes full-width (no room to dock side-by-side). On a small desktop window it
+ * narrows by itself so the page keeps room (see drawerLayout); the stored width
+ * is left alone and comes back when the window is wide enough. The left edge is
+ * a drag handle to resize; the header switches between the five tools.
  */
-export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
+export function DockedDrawer({ orgId, orgSlug, userId, sidebarWidth }: DockedDrawerProps) {
   const { tool, minimized, minimize, restore, close, open, isOpen, width, setWidth } =
     useDrawers();
   const brand = useBrand();
@@ -74,10 +87,36 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
   const tools = chatAllowed ? TOOLS : TOOLS.filter((t) => t.id !== "chat");
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const resizing = useRef(false);
+  /** The pointer driving the drag in flight; null when there is none. */
+  const dragPointer = useRef<number | null>(null);
   /** Aborts the in-flight drag's listeners — one controller per drag. */
   const drag = useRef<AbortController | null>(null);
   const asideRef = useRef<HTMLElement>(null);
   const minimizeRef = useRef<HTMLButtonElement>(null);
+
+  // What is shown: the stored width, narrowed to fit the window, or the live
+  // width while a resize drag is in flight.
+  const viewport = useViewportWidth();
+  const layout = drawerLayout({ viewport, sidebar: sidebarWidth, stored: width });
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const shownWidth = dragWidth ?? layout.width;
+  // Read by the drag handler; written after each render, never during it.
+  const shownRef = useRef(shownWidth);
+  const capRef = useRef(layout.cap);
+  const sidebarRef = useRef(sidebarWidth);
+  /** Ends the drag in flight without saving; null when there is none. */
+  const endNoSaveRef = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    // A sidebar toggle mid-drag changes the room under the pointer: end the
+    // drag and save nothing, like a window resize.
+    if (sidebarRef.current !== sidebarWidth) endNoSaveRef.current?.();
+    // A minimize (Escape, or from anywhere else) hides the drawer under the
+    // pointer: end the drag and save nothing.
+    if (minimized) endNoSaveRef.current?.();
+    sidebarRef.current = sidebarWidth;
+    shownRef.current = shownWidth;
+    capRef.current = layout.cap;
+  });
 
   // `docked`: a tool is selected (open OR minimized) and an org is in context.
   const docked = tool !== null && Boolean(orgId) && Boolean(orgSlug);
@@ -113,14 +152,20 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
   }, [pathname]);
 
   // Reflow the main content beside the drawer (desktop only) by publishing the
-  // width as a CSS var the shell's content column consumes: the drawer's width
-  // when shown, the side tab's while minimized, 0 when closed and on phones.
-  useEffect(() => {
+  // width it covers as a CSS var the shell's content column consumes: the
+  // shown width (narrowed to fit), the side tab's while minimized, 0 when
+  // closed and on phones. A layout effect, so the var changes in the same
+  // frame as the aside. The same value goes to a small store for JS readers.
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    const w = !docked || !isDesktop ? 0 : minimized ? DRAWER_TAB_WIDTH : width;
+    const w = !docked || !isDesktop ? 0 : minimized ? DRAWER_TAB_WIDTH : shownWidth;
     root.style.setProperty("--cosmos-drawer-w", `${w}px`);
-    return () => root.style.setProperty("--cosmos-drawer-w", "0px");
-  }, [docked, minimized, isDesktop, width]);
+    setDrawerShownWidth(w);
+    return () => {
+      root.style.setProperty("--cosmos-drawer-w", "0px");
+      setDrawerShownWidth(0);
+    };
+  }, [docked, minimized, isDesktop, shownWidth]);
 
   const doMinimize = useCallback(() => {
     minimize();
@@ -181,23 +226,47 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
    * listeners cannot outlive it and a second pointerdown cannot stack a second
    * set. `stop` does not name `onMove` (abort removes them all), so there is no
    * mutual reference to order.
+   *
+   * The width is SAVED once, on release, and only if the drawer ends at a
+   * different width than it started. During the drag only the local shown
+   * width moves (the page still reflows live). A drag held at a limit, or one
+   * that comes back to where it started, leaves the stored width alone. The
+   * drag is measured from where it started, so grabbing the handle off-centre
+   * does not jump the edge. A window resize or a sidebar toggle mid-drag
+   * changes the room under the pointer, so it ends the drag without saving;
+   * so does a minimize.
+   *
+   * A drag belongs to the pointer that started it: while it is live, a press
+   * by another pointer is ignored, and only its own pointer's events move or
+   * end it. A second press by the SAME pointer (its release was missed)
+   * restarts the drag from what is on screen.
    */
   const onResizePointerDown = useCallback(
     (e: React.PointerEvent) => {
       e.preventDefault();
       const handle = e.target as Element;
       const pointerId = e.pointerId;
+      if (resizing.current && dragPointer.current !== pointerId) return;
 
-      drag.current?.abort(); // never stack a second drag on an unfinished one
+      // never stack a second drag on an unfinished one; its shown width stays,
+      // so this drag starts from what is on screen
+      drag.current?.abort();
       const ac = new AbortController();
       drag.current = ac;
       resizing.current = true;
+      dragPointer.current = pointerId;
       handle.setPointerCapture?.(pointerId);
 
-      const stop = () => {
-        if (!resizing.current) return;
+      const startX = e.clientX;
+      const startShown = shownRef.current;
+      /** The width this drag last computed: what the drawer shows at release. */
+      let last: number | null = null;
+
+      const end = () => {
         resizing.current = false;
-        ac.abort();
+        dragPointer.current = null;
+        endNoSaveRef.current = null;
+        ac.abort(); // first, so the capture release below cannot re-enter
         try {
           handle.releasePointerCapture?.(pointerId);
         } catch {
@@ -205,33 +274,66 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
         }
       };
 
-      const onMove = (ev: PointerEvent) => {
+      const stop = () => {
         if (!resizing.current) return;
+        end();
+        if (last !== null && last !== startShown) setWidth(last);
+        setDragWidth(null);
+      };
+
+      const endNoSave = () => {
+        if (!resizing.current) return;
+        end();
+        setDragWidth(null);
+      };
+      endNoSaveRef.current = endNoSave;
+
+      const onMove = (ev: PointerEvent) => {
+        if (!resizing.current || ev.pointerId !== pointerId) return;
         // No button held ⇒ the release was missed. End the drag instead of
         // following the pointer around.
         if (ev.buttons === 0) {
           stop();
           return;
         }
-        setWidth(window.innerWidth - ev.clientX);
+        last = Math.max(
+          DRAWER_MIN_WIDTH,
+          Math.round(Math.min(capRef.current, startShown + startX - ev.clientX)),
+        );
+        setDragWidth(last);
+      };
+
+      /** Only this drag's own pointer ends it. */
+      const onRelease = (ev: PointerEvent) => {
+        if (ev.pointerId === pointerId) stop();
       };
 
       const opts = { signal: ac.signal };
       window.addEventListener("pointermove", onMove, opts);
-      window.addEventListener("pointerup", stop, opts);
-      window.addEventListener("pointercancel", stop, opts);
-      window.addEventListener("lostpointercapture", stop, opts);
+      window.addEventListener("pointerup", onRelease, opts);
+      window.addEventListener("pointercancel", onRelease, opts);
+      window.addEventListener("lostpointercapture", onRelease, opts);
       window.addEventListener("blur", stop, opts);
+      // Any resize, even height only, ends the drag without saving.
+      window.addEventListener("resize", endNoSave, opts);
     },
     [setWidth],
   );
 
-  // A drag in flight must not outlive the drawer.
+  // A drag in flight must not outlive the drawer (and saves nothing).
   useEffect(() => () => drag.current?.abort(), []);
 
   if (!docked || !orgId || !orgSlug || !tool) return null;
 
-  const isWide = width >= WIDE_WIDTH - 10;
+  // Expand/Shrink go by what is shown: a stored-width test alone made Expand
+  // a silent no-op when the drawer was already as wide as the window allows.
+  const isWide = width >= WIDE_WIDTH - 10 && Math.min(NARROW_WIDTH, layout.cap) < shownWidth;
+  const noRoom = !isWide && layout.cap <= shownWidth;
+  const onExpandShrink = () => {
+    // aria-disabled does not stop a click, so the rule is checked here too.
+    if (isWide) setWidth(NARROW_WIDTH);
+    else if (!noRoom) setWidth(WIDE_WIDTH);
+  };
   const meta = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
   const tabLabel = tool === "assistant" ? brand.agentName : meta.label;
 
@@ -263,7 +365,7 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
         Z_ASSISTANT,
         minimized && "hidden",
       )}
-      style={{ width: isDesktop ? width : "100%" }}
+      style={{ width: isDesktop ? shownWidth : "100%" }}
     >
       {/* Resize handle (desktop only) — drag the left edge to widen/narrow. */}
       {isDesktop && (
@@ -299,7 +401,12 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                {active && <span className="hidden sm:inline">{t.label}</span>}
+                {active &&
+                  (isDesktop ? (
+                    shownWidth >= LABEL_MIN_WIDTH && <span>{t.label}</span>
+                  ) : (
+                    <span className="hidden sm:inline">{t.label}</span>
+                  ))}
               </button>
             );
           })}
@@ -308,10 +415,19 @@ export function DockedDrawer({ orgId, orgSlug, userId }: DockedDrawerProps) {
           {isDesktop && (
             <button
               type="button"
-              onClick={() => setWidth(isWide ? 460 : WIDE_WIDTH)}
+              onClick={onExpandShrink}
               aria-label={isWide ? "Shrink drawer" : "Expand drawer"}
-              title={isWide ? "Shrink" : "Expand"}
-              className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--primary-tint)] hover:text-[var(--text)]"
+              // Not native disabled: a focused button that turns disabled
+              // drops focus to the body.
+              aria-disabled={noRoom ? "true" : undefined}
+              title={isWide ? "Shrink" : noRoom ? "No room to expand" : "Expand"}
+              // No hover tint on a button that does nothing.
+              className={cn(
+                "rounded p-1.5 text-[var(--text-muted)]",
+                noRoom
+                  ? "cursor-not-allowed opacity-50"
+                  : "hover:bg-[var(--primary-tint)] hover:text-[var(--text)]",
+              )}
             >
               {isWide ? (
                 <Minimize2 className="h-4 w-4" />
