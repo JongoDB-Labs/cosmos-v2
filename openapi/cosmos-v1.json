@@ -4309,6 +4309,14 @@
             ],
             "format": "date-time"
           },
+          "closeEvidenceNote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "For an item created already closed: why it has no supporting file."
+          },
           "tags": {
             "type": "array",
             "items": {

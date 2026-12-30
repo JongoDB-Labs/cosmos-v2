@@ -63,6 +63,28 @@ describe("create", () => {
     expect(body).toMatchObject({ title: "New", tags: ["x"], priority: "MEDIUM" });
   });
 
+  it("keeps the reason an item created already closed has no file, and who gave it", async () => {
+    h.ctx = session();
+    const res = await create(
+      req("POST", { title: "Logged", columnKey: "done", workItemTypeId: typeId, closeEvidenceNote: "  Logged after the fact " }),
+      inProject(),
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.closeEvidenceNote).toBe("Logged after the fact");
+    const history = await prisma.activity.findMany({ where: { workItemId: body.id, field: "closeEvidenceNote" } });
+    expect(history).toMatchObject([{ userId: owner, action: "updated", oldValue: null, newValue: "Logged after the fact" }]);
+  });
+
+  it("a blank reason is no reason, and leaves no history", async () => {
+    h.ctx = session();
+    const res = await create(req("POST", { title: "Logged", columnKey: "done", workItemTypeId: typeId, closeEvidenceNote: "   " }), inProject());
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.closeEvidenceNote).toBeNull();
+    expect(await prisma.activity.count({ where: { workItemId: body.id, field: "closeEvidenceNote" } })).toBe(0);
+  });
+
   it("a body that isn't valid is a problem+json 400 that names the field; bad JSON is a 400 too", async () => {
     h.ctx = session();
     const res = await create(req("POST", { columnKey: "todo" }), inProject());

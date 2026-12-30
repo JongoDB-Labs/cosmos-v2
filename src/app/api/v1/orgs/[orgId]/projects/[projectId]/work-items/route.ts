@@ -206,6 +206,9 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     });
     if (needsInterval) return problem(400, "invalid_request", needsInterval, { request });
 
+    // A reason of only spaces is no reason, as on an update.
+    const closeEvidenceNote = data.closeEvidenceNote?.trim() || null;
+
     const item = await prisma.$transaction(async (tx) => {
       const ticketNumber = await allocateTicketNumber(tx, { orgId, projectId });
       const sortOrder = await allocateSortOrder(tx, {
@@ -246,6 +249,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           actualStart: data.actualStart ? new Date(data.actualStart) : null,
           completedAt: data.completedAt ? new Date(data.completedAt) : null,
           columnEnteredAt: new Date(),
+          closeEvidenceNote,
           // Left empty here on purpose: setWorkItemLabels below is the only
           // writer of this array, and it needs the item's id to exist first.
           tags: [],
@@ -284,6 +288,20 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           action: "created",
         },
       });
+      // Who recorded the reason is the closing rule's audit trail, so it goes in
+      // the history here as it does on an update (apply-change.server.ts).
+      if (closeEvidenceNote) {
+        await tx.activity.create({
+          data: {
+            orgId,
+            workItemId: created.id,
+            userId: ctx.userId,
+            action: "updated",
+            field: "closeEvidenceNote",
+            newValue: closeEvidenceNote,
+          },
+        });
+      }
 
       return created;
     });
