@@ -12,6 +12,7 @@ import {
   CartesianGrid,
   Tooltip,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP } from "@/components/charts/chart-text";
 import {
   cycleTime,
   throughput,
@@ -72,13 +73,6 @@ export function toDeliveryItems(
     workCategory: i.workCategory,
   }));
 }
-
-const CHART_TOOLTIP = {
-  backgroundColor: "var(--overlay)",
-  border: "1px solid var(--border)",
-  borderRadius: "8px",
-  fontSize: "12px",
-} as const;
 
 /**
  * A small label saying which work a panel describes when it does NOT follow the
@@ -245,7 +239,7 @@ export function CycleTimePanel({ items }: { items: DeliveryItemLike[] }) {
             <XAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--text-muted)" }} interval={0} />
             <YAxis tick={{ fontSize: 10, fill: "var(--text-muted)" }} allowDecimals={false} />
             <Tooltip
-              contentStyle={CHART_TOOLTIP}
+              {...CHART_TOOLTIP}
               formatter={(v) => [`${Number(v)} items`, "Count"]}
             />
             <Bar dataKey="count" fill="var(--primary)" radius={[3, 3, 0, 0]} />
@@ -326,7 +320,7 @@ export function ThroughputPanel({
             <XAxis dataKey="name" tick={{ fontSize: 10, fill: "var(--text-muted)" }} />
             <YAxis tick={{ fontSize: 10, fill: "var(--text-muted)" }} allowDecimals={false} />
             <Tooltip
-              contentStyle={CHART_TOOLTIP}
+              {...CHART_TOOLTIP}
               formatter={(v, _name, entry) => {
                 // Total and in-flight come off the datum, so the tooltip says
                 // "3 of 11 finished (in flight)" rather than a bare 3 that reads
@@ -407,7 +401,7 @@ export function WorkTypeMixPanel({
                 <span className="text-[var(--text)] truncate">{t.name}</span>
                 <span className="text-[var(--text-muted)] tabular-nums shrink-0">
                   {t.count} · {pct}%{" "}
-                  <span className="opacity-70">({t.done} done)</span>
+                  <span>({t.done} done)</span>
                 </span>
               </div>
               <div className="mt-1 h-1.5 rounded-full bg-[var(--border)] overflow-hidden">

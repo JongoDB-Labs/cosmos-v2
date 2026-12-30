@@ -269,7 +269,7 @@
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: rgba(5, 7, 16, 0.78);
+  background: rgba(5, 7, 16, 0.86);
   pointer-events: none;
 }
 
@@ -292,7 +292,7 @@
     position: fixed;
     inset: 0;
     z-index: -1;
-    background: rgba(5, 7, 16, 0.78);
+    background: rgba(5, 7, 16, 0.86);
     pointer-events: none;
   }
 }
@@ -358,6 +358,25 @@
   --motion-linger: 420ms cubic-bezier(.16, 1, .3, 1);
 }
 
+/* Derived tokens (USMCPO-117). Declared on :root, the element every skin sets
+ * its tokens on, so each resolves against the active skin and mode.
+ *
+ * --text-muted-on-wash: the grey for text inside a highlighted row. The row's
+ *   12% wash darkens (light) or lightens (dark) the ground enough that plain
+ *   --text-muted drops under 4.5:1, so highlightRowStyle points --text-muted at
+ *   this instead. A row can't define --text-muted from itself, hence the alias.
+ *   sRGB, not oklab, so the contrast test can model the mix exactly.
+ * --input-fill / --input-fill-hover: the dark-mode fill of inputs, selects and
+ *   outline buttons. The defaults are exactly what `dark:bg-input/30` and
+ *   `dark:hover:bg-input/50` produced; Atelier dark overrides them with solid
+ *   grounds (skins.ts), because its see-through light border lightened the
+ *   fill until the grey placeholder failed. */
+:root {
+  --text-muted-on-wash: color-mix(in srgb, var(--text) 30%, var(--text-muted));
+  --input-fill: color-mix(in oklab, var(--color-input) 30%, transparent);
+  --input-fill-hover: color-mix(in oklab, var(--color-input) 50%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -369,6 +388,15 @@
 @layer base {
   *, ::before, ::after, ::backdrop {
     border-color: var(--border);
+  }
+
+  /* Placeholder text is the normal grey (USMCPO-117 J). Tailwind's Preflight
+   * paints it `currentcolor` at 50%, i.e. --text at half strength, which is
+   * as low as 2.56:1 on some grounds. This comes after Preflight in the same layer,
+   * so it wins; any `placeholder:` utility still wins over it. Inside a
+   * highlighted row --text-muted is the row grey, so placeholders follow. */
+  ::placeholder {
+    color: var(--text-muted);
   }
 
   /* The dashboard shell uses `main` as the single scroller. Declaring

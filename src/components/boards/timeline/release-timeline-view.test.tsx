@@ -51,6 +51,14 @@ const DELIVERABLES = [
     baselineDue: "2026-01-15T00:00:00.000Z",
     status: "IN_PROGRESS",
   },
+  // Done (accepted): USMCPO-117 B reads its chip below.
+  {
+    id: "d2",
+    code: "CDRL-A002",
+    title: "Test Plan",
+    baselineDue: "2026-01-10T00:00:00.000Z",
+    status: "ACCEPTED",
+  },
 ];
 const MILESTONES = [
   {
@@ -134,5 +142,31 @@ describe("ReleaseTimelineView — clickable references (COSMOS-45)", () => {
       expect(screen.getByText("Open in new tab")).toBeInTheDocument(),
     );
     expect(screen.getByText("Open")).toBeInTheDocument();
+  });
+});
+
+// USMCPO-117 B: a done chip is struck through and grey, not faded (opacity took
+// its text under 4.5:1). Its hover fill is solid: a see-through one put the
+// grey on the page ground (the Universe dark picture, other skins' patterns).
+describe("ReleaseTimelineView — done chips stay readable (USMCPO-117)", () => {
+  const classes = (el: Element) => el.className.split(/\s+/);
+
+  it("a done chip has no fade, is struck through and grey, and hovers to a solid fill", async () => {
+    renderView();
+    const done = classes(await screen.findByRole("link", { name: /CDRL-A002/ }));
+    expect(done.filter((c) => /(^|:)opacity-/.test(c))).toEqual([]);
+    expect(done).toContain("line-through");
+    expect(done).toContain("text-[var(--text-muted)]");
+    expect(done).not.toContain("text-[var(--text)]");
+    expect(done).toContain("hover:bg-[var(--surface)]");
+    expect(done.filter((c) => c.startsWith("hover:bg-") && c !== "hover:bg-[var(--surface)]")).toEqual([]);
+  });
+
+  it("CONTROL: an open chip is not struck and keeps the text colour", async () => {
+    renderView();
+    const open = classes(await screen.findByRole("link", { name: /CDRL-A001/ }));
+    expect(open).not.toContain("line-through");
+    expect(open).toContain("text-[var(--text)]");
+    expect(open).toContain("hover:bg-[var(--surface)]");
   });
 });

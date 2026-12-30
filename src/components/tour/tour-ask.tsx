@@ -181,7 +181,7 @@ export function TourAsk({
           placeholder={turns.length ? "Ask a follow-up…" : "Ask anything about this…"}
           aria-label={`Ask about ${step.title}`}
           disabled={busy}
-          className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--primary-tint)] px-2 py-1 text-sm"
+          className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm"
         />
         <Button size="icon-xs" onClick={() => void ask(question)} disabled={busy || !question.trim()} aria-label="Ask">
           <Send className="size-3.5" />

@@ -80,7 +80,8 @@ const BUG = { id: "t-bug", key: "BUG", name: "Bug" };
 const STORY = { id: "t-story", key: "STORY", name: "Story" };
 
 const ITEMS = [
-  item(1, BUG, "todo"),
+  // Highlighted (USMCPO-117): the row tests at the bottom read its row style.
+  { ...item(1, BUG, "todo"), highlight: "AMBER" },
   item(2, STORY, "todo"),
   item(3, BUG, "done"),
 ];
@@ -106,6 +107,7 @@ vi.mock("@/lib/query/json-fetcher", () => ({
 }));
 
 import { TableView } from "./table-view";
+import { PLAIN_ROW, expectedHighlightedRow, rowHighlightStyle } from "@/lib/work-items/highlight-row.testkit";
 
 const renderTable = () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -136,5 +138,37 @@ describe("TableView title button", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Item 2/ }));
     // Looked up when the sheet closes, so a re-rendered button is still found.
     expect(sheet.finalFocus?.()).toBe(screen.getByRole("button", { name: /Item 2/ }));
+  });
+});
+
+// USMCPO-117 C, D: the board table hands each row its highlight style (the
+// view's own wiring, no test-supplied rowStyle), and the 5 cells that turn the
+// accent colour on hover read --row-accent-text, which a highlighted row sets
+// to --text: the accent on the wash fell under 4.5:1.
+describe("TableView highlighted rows (USMCPO-117)", () => {
+  const rowOf = async (title: string) => {
+    const tr = (await screen.findByRole("button", { name: new RegExp(title) })).closest("tr");
+    expect(tr).not.toBeNull();
+    return tr!;
+  };
+
+  it("the highlighted row carries the wash and the row tokens; a plain row carries none", async () => {
+    renderTable();
+    expect(rowHighlightStyle(await rowOf("Item 1"))).toEqual(expectedHighlightedRow("AMBER"));
+    expect(rowHighlightStyle(await rowOf("Item 2"))).toEqual(PLAIN_ROW);
+  });
+
+  it("the 5 hover-accent cells use --row-accent-text, and none uses bare hover:text-primary", async () => {
+    renderTable();
+    for (const title of ["Item 1", "Item 2"]) {
+      const tr = await rowOf(title);
+      // Every hover text colour that is an accent (the row's ⋯ menu turns
+      // --text on hover, which reads on the wash already).
+      const hovers = [...tr.querySelectorAll<HTMLElement>("[class*='hover:text-']")]
+        .map((el) => el.className.split(/\s+/).filter((c) => c.startsWith("hover:text-") && /primary|accent/.test(c)))
+        .filter((cs) => cs.length);
+      // Title, status, assignee, points and due date.
+      expect(hovers, title).toEqual(Array(5).fill(["hover:text-[var(--row-accent-text,var(--primary))]"]));
+    }
   });
 });

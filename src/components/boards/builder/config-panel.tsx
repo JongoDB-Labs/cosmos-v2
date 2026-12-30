@@ -117,7 +117,7 @@ export function ConfigPanel({ widget, onUpdateConfig, onDelete }: ConfigPanelPro
             <Label htmlFor="widget-content">Content</Label>
             <textarea
               id="widget-content"
-              className="flex min-h-[80px] w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+              className="flex min-h-[80px] w-full rounded-lg border border-input bg-transparent px-2.5 placeholder:text-muted-foreground py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-[var(--input-fill)]"
               value={(config.content as string) ?? ""}
               onChange={(e) => onUpdateConfig({ content: e.target.value })}
               placeholder="Enter text content..."
@@ -131,7 +131,7 @@ export function ConfigPanel({ widget, onUpdateConfig, onDelete }: ConfigPanelPro
             <Label htmlFor="widget-links">Links (one per line, format: Label|URL)</Label>
             <textarea
               id="widget-links"
-              className="flex min-h-[80px] w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/30"
+              className="flex min-h-[80px] w-full rounded-lg border border-input bg-transparent px-2.5 placeholder:text-muted-foreground py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-[var(--input-fill)]"
               value={(config.links as string) ?? ""}
               onChange={(e) => onUpdateConfig({ links: e.target.value })}
               placeholder={"Docs|https://...\nAPI|https://..."}

@@ -67,7 +67,7 @@ import {
   Pie,
   Cell,
 } from "@/components/charts/lazy-recharts";
-import type { PieLabelRenderProps } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP, PieLabel } from "@/components/charts/chart-text";
 import type { Revenue, Expense } from "@/types/models";
 import { localDateString } from "@/lib/time/local-date";
 
@@ -633,13 +633,8 @@ export function FinanceDashboard({ orgId, userId }: FinanceDashboardProps) {
                 <XAxis dataKey="month" tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }} stroke="var(--color-border)" />
                 <YAxis tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }} stroke="var(--color-border)" />
                 <Tooltip
+                  {...CHART_TOOLTIP}
                   formatter={(value) => formatCurrency(Number(value ?? 0))}
-                  contentStyle={{
-                    backgroundColor: "var(--color-popover)",
-                    border: "1px solid var(--color-border)",
-                    borderRadius: "8px",
-                    fontSize: "12px",
-                  }}
                 />
                 <Bar dataKey="revenue" fill="var(--status-progress)" radius={[4, 4, 0, 0]} name="Revenue" />
                 <Bar dataKey="expenses" fill="var(--status-critical)" radius={[4, 4, 0, 0]} name="Expenses" />
@@ -664,15 +659,17 @@ export function FinanceDashboard({ orgId, userId }: FinanceDashboardProps) {
                   cx="50%"
                   cy="50%"
                   outerRadius={100}
-                  label={(props: PieLabelRenderProps) =>
-                    `${String(props.name ?? "")} (${(((props.percent as number) ?? 0) * 100).toFixed(0)}%)`
+                  label={
+                    <PieLabel
+                      text={(slice) => `${String(slice.name ?? "")} (${((slice.percent ?? 0) * 100).toFixed(0)}%)`}
+                    />
                   }
                 >
                   {summary.revenueByType.map((_, index) => (
                     <Cell key={index} fill={PIE_COLORS[index % PIE_COLORS.length]} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} />
+                <Tooltip {...CHART_TOOLTIP} formatter={(value) => formatCurrency(Number(value ?? 0))} />
               </PieChart>
             </ResponsiveContainer>
           ) : (
@@ -692,13 +689,8 @@ export function FinanceDashboard({ orgId, userId }: FinanceDashboardProps) {
               <XAxis type="number" tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }} stroke="var(--color-border)" />
               <YAxis dataKey="category" type="category" width={120} tick={{ fontSize: 12, fill: "var(--color-muted-foreground)" }} stroke="var(--color-border)" />
               <Tooltip
+                {...CHART_TOOLTIP}
                 formatter={(value) => formatCurrency(Number(value ?? 0))}
-                contentStyle={{
-                  backgroundColor: "var(--color-popover)",
-                  border: "1px solid var(--color-border)",
-                  borderRadius: "8px",
-                  fontSize: "12px",
-                }}
               />
               <Bar dataKey="amount" fill="var(--status-discovery)" radius={[0, 4, 4, 0]} />
             </BarChart>

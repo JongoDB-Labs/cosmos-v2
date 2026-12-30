@@ -279,21 +279,27 @@ export function DependencyMap({ orgId, projectId, projectKey }: DependencyMapPro
     const inInterval = graph.cycleNodes.has(id);
     const status = statusColor(item);
     const isSelected = selected === id;
-    // When a node is focused, fade everything outside its chain.
+    // When a node is focused, fade the shapes of every node outside its chain.
     const dimmed = chainSet ? !chainSet.has(id) : false;
     const label = item.title.length > 24 ? item.title.slice(0, 23) + "…" : item.title;
+    // A dimmed node fades its SHAPES, not its text (USMCPO-117 B): the whole
+    // group at 0.28 took the text and the ⟳ under 4.5:1. An opaque --bg backing
+    // keeps edges from showing through; the box, stripe, underline and status
+    // dot fade over it, so the node still reads as faded; the text turns grey.
+    const fade = dimmed ? 0.28 : undefined;
     return (
       <g
         key={id}
         transform={`translate(${p.x}, ${p.y})`}
         className="cursor-pointer"
-        opacity={dimmed ? 0.28 : 1}
         onClick={() => setSelected(id)}
       >
+        {dimmed && <rect width={NODE_W} height={NODE_H} rx={8} className="fill-[var(--bg)]" />}
         <rect
           width={NODE_W}
           height={NODE_H}
           rx={8}
+          opacity={fade}
           className="fill-[var(--surface)]"
           stroke={isSelected ? "var(--primary)" : inInterval ? "var(--status-critical)" : "var(--border)"}
           strokeWidth={isSelected || inInterval ? 2 : 1}
@@ -302,22 +308,29 @@ export function DependencyMap({ orgId, projectId, projectKey }: DependencyMapPro
             selected / in-a-cycle, so the meeting highlight takes the bottom
             edge — the same channel the Gantt uses. Inset from the left so it
             does not run into the type stripe's rounded corner. */}
-        <rect width={4} height={NODE_H} rx={2} fill={color} />
-        <HighlightUnderline
-          highlight={item.highlight}
-          x={6}
-          y={0}
-          width={NODE_W - 12}
-          height={NODE_H}
-        />
+        <rect width={4} height={NODE_H} rx={2} fill={color} opacity={fade} />
+        <g opacity={fade}>
+          <HighlightUnderline
+            highlight={item.highlight}
+            x={6}
+            y={0}
+            width={NODE_W - 12}
+            height={NODE_H}
+          />
+        </g>
         <text x={14} y={19} className="fill-[var(--text-muted)] text-[10px]" style={{ fontSize: 10 }}>
           {projectKey}-{item.ticketNumber}
         </text>
-        <text x={14} y={34} className="fill-[var(--text)] text-xs font-medium" style={{ fontSize: 12 }}>
+        <text
+          x={14}
+          y={34}
+          className={cn(dimmed ? "fill-[var(--text-muted)]" : "fill-[var(--text)]", "text-xs font-medium")}
+          style={{ fontSize: 12 }}
+        >
           {label}
         </text>
         {/* Dependency-state dot (done / overdue / open). */}
-        <circle cx={NODE_W - 12} cy={12} r={4} fill={status.color}>
+        <circle cx={NODE_W - 12} cy={12} r={4} fill={status.color} opacity={fade}>
           <title>{status.label}</title>
         </circle>
         {inInterval && (

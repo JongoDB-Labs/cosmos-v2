@@ -740,7 +740,7 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
         accessorKey: "ticketKey",
         header: "Key",
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-[var(--primary)]">
+          <span className="font-mono text-xs text-[var(--row-accent-text,var(--primary))]">
             {row.original.ticketKey}
           </span>
         ),
@@ -1406,7 +1406,7 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
           {resultsFatal || isLoading || cqlSchema.isLoading ? null : (
             <>
               {total.toLocaleString()} work item{total === 1 ? "" : "s"}
-              {isFetching && <span className="ml-2 opacity-70">updating…</span>}
+              {isFetching && <span className="ml-2">updating…</span>}
             </>
           )}
         </span>
@@ -1565,7 +1565,7 @@ export function WorkItemsView({ orgId, orgSlug }: { orgId: string; orgSlug: stri
 
       {selectedCount > 0 && (canBulkEdit || canBulkDelete) && (
         <div className="pointer-events-none sticky bottom-4 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)]/95 px-3 py-2 shadow-lg ring-1 ring-foreground/10 supports-backdrop-filter:backdrop-blur">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-lg ring-1 ring-foreground/10">
             <span className="text-xs font-medium text-[var(--text)]">
               {selectedCount} selected
             </span>
@@ -1864,7 +1864,7 @@ function InlineEditCell({
           <button
             type="button"
             onClick={(e) => e.stopPropagation()}
-            className="-mx-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-[var(--primary-tint)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="-mx-1 rounded px-1 py-0.5 text-left transition-colors hover:bg-[var(--row-hover-tint,var(--primary-tint))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span aria-hidden="true">{display}</span>
             <span className="sr-only">{`${text}, change ${label}`}</span>

@@ -1,6 +1,7 @@
 "use client";
 
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP } from "@/components/charts/chart-text";
 
 interface PriorityChartProps {
   data: Array<{ name: string; value: number; color: string }>;
@@ -32,14 +33,7 @@ export function PriorityChart({ data, onSliceClick }: PriorityChartProps) {
           tickLine={false}
           allowDecimals={false}
         />
-        <Tooltip
-          contentStyle={{
-            backgroundColor: "var(--overlay)",
-            border: "1px solid var(--border)",
-            borderRadius: "8px",
-            fontSize: "12px",
-          }}
-        />
+        <Tooltip {...CHART_TOOLTIP} />
         <Bar
           dataKey="value"
           radius={[4, 4, 0, 0]}

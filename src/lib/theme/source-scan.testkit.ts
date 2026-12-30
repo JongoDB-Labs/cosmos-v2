@@ -44,6 +44,14 @@ export const TAILWIND_NAMESPACE =
  */
 export const PROVIDED_BY_LIBRARY = new Set(["--available-height", "--anchor-width", "--transform-origin"]);
 
+/**
+ * Set inline on a highlighted row by `highlightRowStyle` (lib/work-items/
+ * highlights.ts, USMCPO-117 D) and read, with a fallback, by cells inside the
+ * row: on a plain row the fallback (today's colour) is meant to show.
+ * design-tokens.arch.test.ts checks highlightRowStyle still sets each one.
+ */
+export const SET_BY_ROW_STYLE = new Set(["--row-accent-text", "--row-hover-tint"]);
+
 /** Absolute paths of our .ts/.tsx sources: no tests, no `src/plugins/**`. */
 export const sources = all.filter((f) => {
   const rel = relative(ROOT, f);
@@ -76,7 +84,13 @@ export function setsInline(text: string, token: string): boolean {
 
 /** A token is real if a stylesheet declares it, Tailwind or a library provides it, or the file sets it inline. */
 export function isKnownToken(token: string, fileText: string): boolean {
-  return declared.has(token) || TAILWIND_NAMESPACE.test(token) || PROVIDED_BY_LIBRARY.has(token) || setsInline(fileText, token);
+  return (
+    declared.has(token) ||
+    TAILWIND_NAMESPACE.test(token) ||
+    PROVIDED_BY_LIBRARY.has(token) ||
+    SET_BY_ROW_STYLE.has(token) ||
+    setsInline(fileText, token)
+  );
 }
 
 export const rel = (f: string) => relative(ROOT, f);

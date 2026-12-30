@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.595.5",
+    date: "2026-12-30",
+    title: "Easier-to-read charts, rows and inputs",
+    highlights: [
+      {
+        kind: "fix",
+        text: "Charts, highlighted rows, finished items, dark inputs, placeholders and the page background are easier to read.",
+      },
+    ],
+  },
+  {
     version: "2.595.4",
     date: "2026-12-29",
     title: "The side drawer leaves room for the page",

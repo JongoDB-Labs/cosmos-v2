@@ -416,3 +416,36 @@ describe("KanbanCard stand-up markers", () => {
     expect(screen.getByText("Blocked")).toBeTruthy();
   });
 });
+
+// USMCPO-117 B: an archived card is not faded (opacity took its text under
+// 4.5:1). It says so with a neutral "Archived item" badge, the first item of
+// the card's wrapping metadata row, so it never squeezes the title in the
+// key/title row, which does not wrap. No strike-through: archived is not
+// settled (an open item can be archived), and resolved-strikethrough.arch
+// allows line-through only through isWorkItemResolved.
+describe("KanbanCard archived item (USMCPO-117)", () => {
+  afterEach(cleanup);
+  const classes = (el: Element) => el.className.split(/\s+/);
+
+  it("an archived, unresolved card is not faded and leads its metadata row with the badge", () => {
+    renderCard({ item: makeItem({ archivedAt: "2026-02-01T00:00:00Z" } as Partial<WorkItem>) });
+    const card = getCard();
+    expect(card.getAttribute("data-archived")).toBe("true");
+    expect(classes(card).filter((c) => /(^|:)opacity-/.test(c))).toEqual([]);
+    const badge = screen.getByText("Archived item");
+    const metaRow = badge.parentElement!;
+    expect(classes(metaRow)).toContain("flex-wrap");
+    expect(metaRow.firstElementChild).toBe(badge);
+    // The key/title row holds only the key and the title.
+    const title = screen.getByRole("heading", { name: "Test card" });
+    expect(title.parentElement!.children.length).toBe(2);
+    expect(title.parentElement!.contains(badge)).toBe(false);
+    expect(classes(title)).not.toContain("line-through");
+  });
+
+  it("CONTROL: a live card has no badge", () => {
+    renderCard();
+    expect(getCard().hasAttribute("data-archived")).toBe(false);
+    expect(screen.queryByText("Archived item")).toBeNull();
+  });
+});

@@ -39,6 +39,8 @@ const ALLOWED_IMPORTS = new Set([
   "@/lib/boards/widget-data",
   "@/lib/boards/widget-definitions",
   "@/components/charts/lazy-recharts",
+  // The shared chart text colours (USMCPO-117 E); pure, no fetching.
+  "@/components/charts/chart-text",
   // Backticks, not quotes: `src/types/exports-are-reachable.arch.test.ts`
   // counts every QUOTED mention of this module as an import statement, and an
   // allowlist entry is not one.

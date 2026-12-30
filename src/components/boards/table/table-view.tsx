@@ -664,7 +664,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
           return (
             <button
               type="button"
-              className="text-left w-full truncate hover:text-primary transition-colors"
+              className="text-left w-full truncate hover:text-[var(--row-accent-text,var(--primary))] transition-colors"
               // Opens the item, and only that. It used to start the inline
               // title edit while the click also bubbled to the row and opened
               // the sheet, so closing the sheet left the row mid-edit and
@@ -759,7 +759,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
           return (
             <button
               type="button"
-              className="text-sm text-left hover:text-primary transition-colors"
+              className="text-sm text-left hover:text-[var(--row-accent-text,var(--primary))] transition-colors"
               onClick={() =>
                 setEditingCell({
                   rowId: info.row.original.id,
@@ -807,7 +807,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
           return (
             <button
               type="button"
-              className="flex items-center gap-1.5 text-sm text-left hover:text-primary transition-colors"
+              className="flex items-center gap-1.5 text-sm text-left hover:text-[var(--row-accent-text,var(--primary))] transition-colors"
               onClick={() =>
                 setEditingCell({
                   rowId: info.row.original.id,
@@ -874,7 +874,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
           return (
             <button
               type="button"
-              className="text-sm text-center w-full hover:text-primary transition-colors"
+              className="text-sm text-center w-full hover:text-[var(--row-accent-text,var(--primary))] transition-colors"
               onClick={() =>
                 setEditingCell({
                   rowId: info.row.original.id,
@@ -916,7 +916,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
             <button
               type="button"
               className={cn(
-                "text-sm text-left hover:text-primary transition-colors",
+                "text-sm text-left hover:text-[var(--row-accent-text,var(--primary))] transition-colors",
                 // `text-red-400` (#F87171) is ~3.3:1 on the row ground and
                 // fails WCAG AA, which is why the a11y gate has been red on
                 // main. The other `text-red-400` uses in this file sit on a
@@ -1163,7 +1163,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
       {/* Bulk-action toolbar — floats over the table while rows are selected */}
       {selectedCount > 0 && (canBulkEdit || canBulkDelete) && (
         <div className="board-end-bar pointer-events-none sticky bottom-4 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border bg-popover/95 px-3 py-2 shadow-lg ring-1 ring-foreground/10 supports-backdrop-filter:backdrop-blur">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border bg-popover px-3 py-2 shadow-lg ring-1 ring-foreground/10">
             <span className="text-xs font-medium text-foreground">
               {selectedCount} selected
             </span>

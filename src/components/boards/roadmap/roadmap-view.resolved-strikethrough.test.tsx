@@ -163,3 +163,34 @@ describe("RoadmapView — the tick still means DELIVERED, not merely settled", (
     expect(ticked("Open feature")).toBe(false);
   });
 });
+
+// USMCPO-117 B: a resolved feature card is not faded. Whole-card opacity took
+// its text under 4.5:1; the strike-through, a grey title and the tick say it.
+const classes = (el: Element) => el.className.split(/\s+/);
+const card = (title: string) => {
+  const c = screen.getByText(title).closest("button");
+  expect(c).not.toBeNull();
+  return c!;
+};
+const faded = (el: Element) => classes(el).filter((c) => /(^|:)opacity-/.test(c));
+
+describe("RoadmapView — a resolved feature stays readable (USMCPO-117)", () => {
+  it("a delivered and a dropped card have no fade; the title is struck through and grey", async () => {
+    renderRoadmap();
+    await screen.findByText("Delivered feature");
+    for (const title of ["Delivered feature", "Dropped feature"]) {
+      expect(faded(card(title)), title).toEqual([]);
+      const t = classes(screen.getByText(title));
+      expect(t, title).toContain("line-through");
+      expect(t, title).toContain("text-[var(--text-muted)]");
+      expect(t, title).not.toContain("text-[var(--text)]");
+    }
+  });
+
+  it("CONTROL: an open card's title keeps the text colour", async () => {
+    renderRoadmap();
+    const t = classes(await screen.findByText("Open feature"));
+    expect(t).toContain("text-[var(--text)]");
+    expect(t).not.toContain("text-[var(--text-muted)]");
+  });
+});

@@ -217,7 +217,7 @@ const BARE_FILL_PINS: Record<string, [count: number, why: string]> = {
   "src/components/brand/orbit-illustration.tsx": [1, "illustration fill"],
   "src/components/finance/finance-dashboard.tsx": [
     9,
-    "chart series and bar fills; Recharts also uses the fill for pie labels and tooltip rows (pre-existing, outside USMCPO-114)",
+    "chart series and bar fills; the pie labels and tooltip rows that Recharts would colour with them now use var(--text) (chart-text, USMCPO-117)",
   ],
   "src/components/milestones/milestones-timeline.tsx": [4, "dot and line backgroundColor"],
   "src/components/pm-dashboard/burn-state.ts": [3, "bar (BURN_BAR; the text is BURN_TEXT)"],

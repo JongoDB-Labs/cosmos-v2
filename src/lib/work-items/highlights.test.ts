@@ -128,6 +128,22 @@ describe("highlightRowStyle", () => {
     expect(highlightRowStyle("FUCHSIA_FROM_A_NEWER_BUILD")).toBeUndefined();
   });
 
+  it("keeps grey text, hover tints and accent text readable on the wash (USMCPO-117 C, D)", () => {
+    // Grey text takes the row grey, both spellings: `text-[var(--text-muted)]`
+    // and Tailwind's `text-muted-foreground` (@theme is not inline, so
+    // --color-muted-foreground was resolved at :root and needs its own
+    // override). The inline-edit cell's hover fill and the accent-coloured
+    // cells read --row-hover-tint / --row-accent-text, with today's look as
+    // their fallback on a plain row.
+    for (const key of WORK_ITEM_HIGHLIGHT_ORDER) {
+      const style = highlightRowStyle(key) as Record<string, unknown>;
+      expect(style["--text-muted"], key).toBe("var(--text-muted-on-wash)");
+      expect(style["--color-muted-foreground"], key).toBe("var(--text-muted-on-wash)");
+      expect(style["--row-hover-tint"], key).toBe("transparent");
+      expect(style["--row-accent-text"], key).toBe("var(--text)");
+    }
+  });
+
   it("agrees with the card style on which colour a key means", () => {
     // Two shapes, ONE palette. If these ever disagree the same item reads as a
     // different status depending on which board you opened.

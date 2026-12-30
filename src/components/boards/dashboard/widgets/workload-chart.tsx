@@ -1,6 +1,7 @@
 "use client";
 
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP } from "@/components/charts/chart-text";
 
 interface WorkloadChartProps {
   data: Array<{ name: string; items: number }>;
@@ -49,14 +50,7 @@ export function WorkloadChart({ data, onSliceClick, max, animate }: WorkloadChar
           tickLine={false}
           width={100}
         />
-        <Tooltip
-          contentStyle={{
-            backgroundColor: "var(--overlay)",
-            border: "1px solid var(--border)",
-            borderRadius: "8px",
-            fontSize: "12px",
-          }}
-        />
+        <Tooltip {...CHART_TOOLTIP} />
         <Bar
           dataKey="items"
           fill="var(--status-discovery)"

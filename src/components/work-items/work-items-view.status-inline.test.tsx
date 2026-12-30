@@ -67,8 +67,11 @@ vi.mock("@/components/providers/permissions-provider", async (importActual) => {
 
 vi.mock("@/lib/query/json-fetcher", () => ({ jsonFetch: vi.fn() }));
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { WorkItemsView } from "./work-items-view";
 import { jsonFetch } from "@/lib/query/json-fetcher";
+import { PLAIN_ROW, expectedHighlightedRow, rowHighlightStyle } from "@/lib/work-items/highlight-row.testkit";
 
 const FACETS = {
   projects: [
@@ -356,5 +359,62 @@ describe("WorkItemsView — an inline-edit trigger's name is one run of words", 
     expect(el.textContent).toContain("A");
     expect(el.querySelector('[data-slot="avatar-fallback"]')?.textContent).toBe("A");
     expect(name).toBe("Ada Lovelace, change assignee");
+  });
+});
+
+// USMCPO-117 C, D: a highlighted row's wash changes what reads well on it. The
+// view must hand the row style to the table (no test-supplied rowStyle here:
+// this is the Issues view's own wiring), and the two cells that would put a
+// tint or the accent colour on the wash read the row's tokens instead.
+describe("WorkItemsView — highlighted rows (USMCPO-117)", () => {
+  const PLAIN = { ...ROW, id: "w2", ticketNumber: 2, ticketKey: "ENG-2", title: "Plain row", highlight: null };
+  beforeEach(() => {
+    vi.mocked(jsonFetch).mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/work-items/facets")) return Promise.resolve(FACETS);
+      if (url.includes("/work-items/search")) {
+        return Promise.resolve({ data: [{ ...ROW, highlight: "RED" }, PLAIN], total: 2 });
+      }
+      if (url.includes("/saved-views")) return Promise.resolve([]);
+      return Promise.resolve({});
+    });
+  });
+
+  it("the highlighted row carries the wash and the row tokens; a plain row carries none", async () => {
+    renderView();
+    const key = await screen.findByText("ENG-1");
+    const row = key.closest("tr");
+    const plain = screen.getByText("ENG-2").closest("tr");
+    expect(row).not.toBeNull();
+    expect(plain).not.toBeNull();
+    expect(rowHighlightStyle(row!)).toEqual(expectedHighlightedRow("RED"));
+    expect(rowHighlightStyle(plain!)).toEqual(PLAIN_ROW);
+  });
+
+  it("the inline-edit button's hover fill and the Key column read the row tokens", async () => {
+    renderView();
+    const key = await screen.findByText("ENG-1");
+    const classes = (el: Element) => el.className.split(/\s+/);
+    expect(classes(key)).toContain("text-[var(--row-accent-text,var(--primary))]");
+    expect(classes(key)).not.toContain("text-[var(--primary)]");
+    const buttons = screen.getAllByRole("button", { name: /change (status|priority|assignee)$/i });
+    // Positive control: both rows' three inline editors are here.
+    expect(buttons.length).toBe(6);
+    for (const b of buttons) {
+      expect(classes(b)).toContain("hover:bg-[var(--row-hover-tint,var(--primary-tint))]");
+      expect(classes(b)).not.toContain("hover:bg-[var(--primary-tint)]");
+    }
+  });
+});
+
+// USMCPO-117 B: "updating…" shows only while a refetch is in flight, so it is
+// checked in the source. It is grey already; a fade on top took it under 4.5:1.
+describe("WorkItemsView — the count bar's \"updating…\" is not faded (USMCPO-117)", () => {
+  it("the line that renders it has no opacity class", () => {
+    const src = readFileSync(join(process.cwd(), "src/components/work-items/work-items-view.tsx"), "utf8");
+    const lines = src.split("\n").filter((l) => l.includes("updating…") && !/^\s*(\/\/|\*|\{\/\*)/.test(l));
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toMatch(/<span\b/);
+    expect(lines[0]).not.toMatch(/opacity-|\/\d+\b/);
   });
 });

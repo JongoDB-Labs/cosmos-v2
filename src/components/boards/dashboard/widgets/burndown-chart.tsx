@@ -9,6 +9,7 @@ import {
   ResponsiveContainer,
   ReferenceLine,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP } from "@/components/charts/chart-text";
 
 interface BurndownChartProps {
   data: Array<{ date: string; ideal: number; actual: number }>;
@@ -46,14 +47,7 @@ export function BurndownChart({ data, max, animate }: BurndownChartProps) {
           allowDecimals={false}
           {...domain}
         />
-        <Tooltip
-          contentStyle={{
-            backgroundColor: "var(--overlay)",
-            border: "1px solid var(--border)",
-            borderRadius: "8px",
-            fontSize: "12px",
-          }}
-        />
+        <Tooltip {...CHART_TOOLTIP} />
         <ReferenceLine y={0} stroke="var(--border)" />
         <Line
           type="monotone"

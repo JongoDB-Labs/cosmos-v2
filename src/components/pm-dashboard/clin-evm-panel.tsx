@@ -15,6 +15,7 @@ import {
   Legend,
   ReferenceLine,
 } from "@/components/charts/lazy-recharts";
+import { CHART_TOOLTIP, chartLegendText } from "@/components/charts/chart-text";
 
 interface SeriesPoint {
   month: string;
@@ -41,6 +42,14 @@ const ACTUAL = "#16a34a";
 const FORECAST = "#2563eb";
 const CEILING = "#dc2626";
 const FUNDED = "#d97706";
+
+// The tones are line and border colours (3:1), too faint for text; a card's
+// sub-line reads in the matching status text ink instead (USMCPO-117 F).
+const TONE_INK: Record<string, string> = {
+  [ACTUAL]: "var(--status-done-text)",
+  [FUNDED]: "var(--status-blocked-text)",
+  [FORECAST]: "var(--status-progress-text)",
+};
 
 function money(n: number | null | undefined): string {
   if (n == null) return "—";
@@ -78,9 +87,9 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
   const overCeiling = data.eacVsCeiling > 0;
   const eacTone = overCeiling ? CEILING : ACTUAL;
 
-  // `tone` is the card's top border; `ink`, when set, is its sub-line text.
-  // Over the ceiling the sub-line is red text, so it takes --danger, which
-  // clears 4.5:1; #dc2626 does not in dark mode (USMCPO-110).
+  // `tone` is the card's top border; its sub-line text is `ink` when set,
+  // else the tone's TONE_INK. Over the ceiling the sub-line is red text, so it
+  // takes --danger, which clears 4.5:1; #dc2626 does not in dark mode (USMCPO-110).
   const cards: { label: string; value: string; sub: string; tone: string; ink?: string }[] = [
     {
       label: "Contract Ceiling",
@@ -128,7 +137,7 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
           >
             <div className="text-xs uppercase tracking-wide text-[var(--text-muted)]">{c.label}</div>
             <div className="mt-1 text-2xl font-bold tabular-nums text-[var(--text)]">{c.value}</div>
-            <div className="mt-0.5 text-xs" style={{ color: c.ink ?? c.tone }}>
+            <div className="mt-0.5 text-xs" style={{ color: c.ink ?? TONE_INK[c.tone] }}>
               {c.sub}
             </div>
           </div>
@@ -154,12 +163,8 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
                 tickFormatter={(v: number) => money(v)}
                 width={56}
               />
-              <Tooltip
-                formatter={(value) => money(Number(value))}
-                labelStyle={{ color: "#111827" }}
-                contentStyle={{ fontSize: 12, borderRadius: 8 }}
-              />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Tooltip {...CHART_TOOLTIP} formatter={(value) => money(Number(value))} />
+              <Legend wrapperStyle={{ fontSize: 12 }} formatter={(v) => chartLegendText(v)} />
               <ReferenceLine
                 y={data.ceiling}
                 stroke={CEILING}
@@ -170,7 +175,7 @@ export function ClinEvmPanel({ orgId, projectId }: Props) {
                 y={data.funded}
                 stroke={FUNDED}
                 strokeDasharray="5 4"
-                label={{ value: "Funded", position: "insideBottomRight", fontSize: 10, fill: FUNDED }}
+                label={{ value: "Funded", position: "insideBottomRight", fontSize: 10, fill: "var(--status-blocked-text)" }}
               />
               <Line
                 type="monotone"

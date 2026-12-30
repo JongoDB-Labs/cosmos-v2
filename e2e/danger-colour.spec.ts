@@ -56,7 +56,7 @@ const alpha = (c: string) => {
 
 for (const c of CASES) {
   const name = `${c.skin}, ${c.theme ?? "System"} theme, OS ${c.os}`;
-  test(`--danger, badge inks and the dark: variant: ${name}`, async ({ page, context, baseURL }) => {
+  test(`--danger, badge inks, the dark: variant and placeholders: ${name}`, async ({ page, context, baseURL }) => {
     const cookies = [{ name: "skin", value: c.skin, url: baseURL! }];
     if (c.theme) cookies.push({ name: "theme", value: c.theme, url: baseURL! });
     await context.addCookies(cookies);
@@ -82,9 +82,28 @@ for (const c of CASES) {
         danger: css.getPropertyValue("--danger").trim().toLowerCase(),
         surface: css.getPropertyValue("--surface").trim().toLowerCase(),
         inks: Object.fromEntries(variants.map((v) => [v, probe(`color: var(--status-${v}-text)`).color])),
-        // `dark:bg-input/30` is built (9 UI files use it). The inline `--color-input`
-        // makes its dark result exactly 30% black on every skin.
-        darkVariant: probe("--color-input: #000", "dark:bg-input/30").background,
+        // `dark:bg-[var(--input-fill)]` is built: the dark fill of every input,
+        // select and outline button uses it (USMCPO-117 H). The inline
+        // `--input-fill` makes its dark result exactly 30% black on every skin.
+        darkVariant: probe("--input-fill: rgb(0 0 0 / 0.3)", "dark:bg-[var(--input-fill)]").background,
+        // Placeholder text is the skin's grey (USMCPO-117 J), read through the
+        // variable: an input with no class of its own, and one under a wrapper
+        // that sets --text-muted to black.
+        placeholder: (() => {
+          const grey = probe("color: var(--text-muted)").color;
+          const read = (wrapStyle: string) => {
+            const wrap = document.createElement("div");
+            if (wrapStyle) wrap.setAttribute("style", wrapStyle);
+            const input = document.createElement("input");
+            input.placeholder = "Type here";
+            wrap.appendChild(input);
+            document.body.appendChild(wrap);
+            const c = getComputedStyle(input, "::placeholder").color;
+            wrap.remove();
+            return c;
+          };
+          return { grey, plain: read(""), underBlack: read("--text-muted: #000") };
+        })(),
       };
     }, VARIANTS);
 
@@ -107,5 +126,9 @@ for (const c of CASES) {
     const a = alpha(got.darkVariant);
     if (c.dark) expect(a, `dark: fires (${got.darkVariant})`).toBeCloseTo(0.3, 2);
     else expect(a, `dark: stays off (${got.darkVariant})`).toBeLessThan(0.005);
+
+    // Placeholders use --text-muted, not Preflight's `currentcolor` at 50%.
+    expect(got.placeholder.plain, "placeholder is the skin grey").toBe(got.placeholder.grey);
+    expect(got.placeholder.underBlack, "placeholder reads --text-muted").toBe("rgb(0, 0, 0)");
   });
 }
