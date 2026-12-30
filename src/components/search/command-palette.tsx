@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import {
   CommandDialog,
@@ -59,6 +59,8 @@ import {
 import {
   QuickCreateWorkItem,
   type PaletteProject,
+  type QuickCreateBusy,
+  type QuickCreateHandle,
 } from "./quick-create-work-item";
 import { CreateWorkItemDialog } from "@/components/work-items/create-work-item-dialog";
 import {
@@ -114,6 +116,12 @@ interface CommandPaletteProps {
 /** Most pages shown above the search results when typing without ">". */
 const MAX_PAGE_MATCHES = 5;
 
+interface ProjectsLoad {
+  projects: PaletteProject[];
+  state: "idle" | "loading" | "failed";
+}
+const NO_PROJECTS: ProjectsLoad = { projects: [], state: "idle" };
+
 type Mode = "search" | "create" | "projects";
 
 export function CommandPalette({ orgs }: CommandPaletteProps) {
@@ -125,8 +133,11 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
   const [resultsFor, setResultsFor] = useState("");
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("search");
-  const [projects, setProjects] = useState<PaletteProject[]>([]);
-  const [projectsLoading, setProjectsLoading] = useState(false);
+  // By org id: the palette stays mounted across an org switch, and one org's
+  // projects must never be offered in another.
+  const [projectsByOrg, setProjectsByOrg] = useState<Record<string, ProjectsLoad>>({});
+  const createForm = useRef<QuickCreateHandle>(null);
+  const [createBusy, setCreateBusy] = useState<QuickCreateBusy>(null);
   // The surface-published "new work item, here" context, SNAPSHOT when the palette
   // opens (COSMOS-166). Snapshotting rather than subscribing keeps the globally
   // mounted palette out of the Gantt's hover re-render path, and it is the right
@@ -150,13 +161,13 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        setOpen((prev) => !prev);
+        if (createBusy !== "saving") setOpen((prev) => !prev);
       }
     }
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [createBusy]);
 
   useEffect(() => {
     const handler = () => setOpen(true);
@@ -175,28 +186,29 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
     } else {
       setMode("search");
       setQuery("");
+      setCreateBusy(null);
     }
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [open]);
 
   // Lazily fetch the org's projects — only when an action view that needs them
   // is opened (create / project picker). Keeps the common search path fast.
-  const ensureProjects = useCallback(async () => {
-    if (!currentOrg || projects.length > 0 || projectsLoading) return;
-    setProjectsLoading(true);
+  // Fetched again on every open, with the last list showing meanwhile, so a
+  // project created since is offered.
+  const loadProjects = useCallback(async () => {
+    if (!currentOrg) return;
+    const orgId = currentOrg.id;
+    const update = (next: Partial<ProjectsLoad>) =>
+      setProjectsByOrg((prev) => ({ ...prev, [orgId]: { ...(prev[orgId] ?? NO_PROJECTS), ...next } }));
+    update({ state: "loading" });
     try {
-      const data = await jsonFetch<
-        { id: string; key: string; name: string }[]
-      >(`/api/v1/orgs/${currentOrg.id}/projects`);
-      setProjects(
-        data.map((p) => ({ id: p.id, key: p.key, name: p.name })),
-      );
+      const data = await jsonFetch<PaletteProject[]>(`/api/v1/orgs/${orgId}/projects`);
+      update({ state: "idle", projects: data.map((p) => ({ id: p.id, key: p.key, name: p.name })) });
     } catch {
-      // Leave the list empty; pickers degrade gracefully.
-    } finally {
-      setProjectsLoading(false);
+      update({ state: "failed" });
     }
-  }, [currentOrg, projects.length, projectsLoading]);
+  }, [currentOrg]);
+  const { projects, state: projectsState } = (currentOrg && projectsByOrg[currentOrg.id]) ?? NO_PROJECTS;
 
   // Resolve the prefilled project for the route we're on (needs the project
   // list to map key -> id). Case-insensitive, matching the route resolver.
@@ -206,6 +218,10 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
           (p) => p.key.toLowerCase() === routeProjectKey.toLowerCase(),
         ) ?? null)
       : null;
+  // Loading only until the answer is known: on a project page that is once THIS
+  // project is in the list, elsewhere once there is any list.
+  const projectsLoading =
+    projectsState === "loading" && (routeProjectKey != null ? !prefilledProject : projects.length === 0);
 
   // Debounced search: clearing/streaming results from inside the effect is the
   // intended pattern here (synchronizing with the query input + fetch).
@@ -270,8 +286,10 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
 
   const openCreate = useCallback(() => {
     setMode("create");
-    void ensureProjects();
-  }, [ensureProjects]);
+    // The box is now the title: what was typed to find this action (">create") isn't one.
+    setQuery("");
+    void loadProjects();
+  }, [loadProjects]);
 
   // Hand off to the SAME full create dialog the surface's own "New work item"
   // button opens — project, board, and the dates of the row in focus already
@@ -283,8 +301,8 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
 
   const openProjectPicker = useCallback(() => {
     setMode("projects");
-    void ensureProjects();
-  }, [ensureProjects]);
+    void loadProjects();
+  }, [loadProjects]);
 
   const goToNewBoard = useCallback(() => {
     if (routeProjectKey) {
@@ -391,6 +409,18 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
     enter?: boolean;
     allowed: boolean;
   }[] = [
+    // Quick capture is always first, so "⌘K, Enter, type, ⌘Enter" logs done
+    // work on every page. A surface's own "New work item in …" (the full
+    // dialog, e.g. on a Timeline) comes right after it.
+    {
+      value: "action-create-work-item",
+      label: createLabel,
+      text: `${createLabel}…`,
+      icon: <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />,
+      onSelect: openCreate,
+      enter: true,
+      allowed: can(Permission.ITEM_CREATE),
+    },
     ...(newIssueLabel
       ? [{
           value: "action-new-work-item",
@@ -402,15 +432,6 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
           allowed: can(Permission.ITEM_CREATE),
         }]
       : []),
-    {
-      value: "action-create-work-item",
-      label: createLabel,
-      text: `${createLabel}…`,
-      icon: <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />,
-      onSelect: openCreate,
-      enter: true,
-      allowed: can(Permission.ITEM_CREATE),
-    },
     {
       // Its picker loads the project list, which needs PROJECT_READ.
       value: "action-go-to-project",
@@ -461,16 +482,37 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
         ? "Filter projects…"
         : "Search everything, pages too · “>” for actions";
 
+  // Typing in the title box is the whole form for most people, so Enter and
+  // ⌘Enter work from it. A held key repeats, and repeats never count.
+  function handleInputKeyDown(e: React.KeyboardEvent) {
+    if (e.key !== "Enter") return;
+    // While the palette closes, a second press would pick the first action.
+    if (!open) {
+      e.preventDefault();
+      return;
+    }
+    if (mode !== "create" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    if (!e.repeat) createForm.current?.submit(e.metaKey || e.ctrlKey ? "done" : "todo");
+  }
+
   // shouldFilter={false}: results are filtered server-side; cmdk's client filter
   // would otherwise re-hide rows (it matches the query against the item value, a
   // "{type}-{id}" string, not the visible name).
   return (
     <>
-    <CommandDialog open={open} onOpenChange={setOpen} shouldFilter={false}>
+    <CommandDialog
+      open={open}
+      // Not mid-save: if it fails, the text has to still be here.
+      onOpenChange={(next) => (next || createBusy !== "saving") && setOpen(next)}
+      shouldFilter={false}
+    >
       <CommandInput
         placeholder={inputPlaceholder}
         value={query}
         onValueChange={setQuery}
+        onKeyDown={handleInputKeyDown}
+        readOnly={createBusy !== null}
       />
 
       {mode === "create" && currentOrg ? (
@@ -481,7 +523,11 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
           prefilledProject={prefilledProject}
           projects={projects}
           projectsLoading={projectsLoading}
+          projectsFailed={projectsState === "failed" && projects.length === 0}
+          onRetryProjects={() => void loadProjects()}
+          onBusyChange={setCreateBusy}
           onClose={() => setOpen(false)}
+          ref={createForm}
         />
       ) : mode === "projects" ? (
         <CommandList>

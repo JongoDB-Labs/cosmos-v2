@@ -530,7 +530,8 @@
   inset: auto 0 0 0;
   height: 2px;
   transform-origin: left center;
-  animation: toast-progress 4s linear forwards;
+  /* A toast shown for longer than sonner's 4s says so in --toast-duration. */
+  animation: toast-progress var(--toast-duration, 4s) linear forwards;
   background-color: var(--text-muted);
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   pointer-events: none;

@@ -121,6 +121,10 @@ export const WorkItemCreate = z.object({
   startDate: z.string().datetime().nullable().optional(),
   actualStart: z.string().datetime().nullable().optional(),
   completedAt: z.string().datetime().nullable().optional(),
+  // A create isn't held to the closing rule, so an item logged straight into a
+  // Done status says here why it has no file.
+  closeEvidenceNote: z.string().max(500).nullish()
+    .describe("For an item created already closed: why it has no supporting file."),
   tags: z.array(z.string()).optional().describe("Label names, matched to the org's labels (created if new)."),
   customFields: z.record(z.string(), z.unknown()).optional(),
 }).meta({ id: "WorkItemCreate" });

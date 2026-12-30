@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const me = vi.hoisted(() => ({ id: "u2" as string | null }));
 vi.mock("@/lib/hooks/use-current-user", () => ({ useCurrentUserId: () => me.id }));
@@ -18,7 +19,7 @@ vi.mock("@/lib/query/json-fetcher", async (importOriginal) => ({
   jsonFetch: vi.fn(),
 }));
 vi.mock("@/lib/errors/notify", () => ({ notifyError: vi.fn() }));
-vi.mock("sonner", () => ({ toast: { warning: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { warning: vi.fn(), success: vi.fn() } }));
 
 import { QuickCreateWorkItem } from "./quick-create-work-item";
 import { FetchError, jsonFetch } from "@/lib/query/json-fetcher";
@@ -40,6 +41,7 @@ afterEach(() => {
 });
 
 function renderIt() {
+  const client = new QueryClient();
   return render(
     <QuickCreateWorkItem
       orgId="o1"
@@ -50,6 +52,7 @@ function renderIt() {
       projectsLoading={false}
       onClose={vi.fn()}
     />,
+    { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> },
   );
 }
 
@@ -136,26 +139,22 @@ describe("QuickCreateWorkItem — submit and fallback", () => {
     expect(toast.warning).toHaveBeenCalled();
   });
 
-  it("does not show the creator as assignee mid-submit when the request is unassigned", async () => {
-    // Create pressed before the member list lands: the request captures
-    // "unassigned"; the picker must not then switch to the creator.
+  it("waits for the members when Create is pressed first, so the item isn't left unassigned", async () => {
     let releaseMembers!: (v: unknown) => void;
-    let releaseBoards!: (v: unknown) => void;
     vi.mocked(jsonFetch).mockImplementation(((url: string, init?: RequestInit) => {
       if (init?.method === "POST") return new Promise(() => {});
       if (url.endsWith("/members")) return new Promise((r) => (releaseMembers = r));
-      if (url.endsWith("/boards")) return new Promise((r) => (releaseBoards = r));
       return Promise.resolve([]);
     }) as never);
     const user = userEvent.setup();
     renderIt();
     await user.click(screen.getByRole("button", { name: "Create" }));
-    releaseMembers(MEMBERS);
-    await screen.findByText("Bob Carr");
     await new Promise((r) => setTimeout(r, 50));
-    expect(assigneeSelect().value).toBe("");
-    releaseBoards([]);
+    expect(posts()).toHaveLength(0);
+    releaseMembers(MEMBERS);
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0].assigneeId).toBeNull();
+    // What the picker shows is what the request says.
+    expect(posts()[0].assigneeId).toBe("u2");
+    expect(assigneeSelect().value).toBe("u2");
   });
 });

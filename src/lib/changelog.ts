@@ -49,6 +49,29 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.596.0",
+    date: "2026-12-30",
+    title: "Log work the moment it's done",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Record unplanned work in seconds: press ⌘K (Ctrl+K on Windows), Enter, type what you did, then ⌘Enter (Ctrl+Enter). It's saved as done now, assigned to you and labelled “unplanned”, so planning can see how much work was never planned. Its history notes “Logged after the fact”. Plain Enter makes a to-do instead. Note: ⌘Enter in this form used to make a to-do; it now logs the work as done. On a Timeline, its own “New work item in …” dialog is next in the list.",
+      },
+      {
+        kind: "feature",
+        text: "End what you log with how long it took, like “Fixed the login page 45m” or “1h 30m”, and ⌘Enter also adds that time to today's timesheet, linked to the item. You see the time, and that it's billable, before you save.",
+      },
+      {
+        kind: "improvement",
+        text: "Creating a work item from ⌘K keeps you on the page you're on. A message links the new item and, if you're allowed to delete items, offers Undo. Off a project page it starts on the project you last used, and you can always pick another.",
+      },
+      {
+        kind: "fix",
+        text: "Creating a work item from ⌘K on a project page could save it to a different project than the one shown. It now always saves to the project shown. If saving fails, your text stays and the reason is shown.",
+      },
+    ],
+  },
+  {
     version: "2.595.5",
     date: "2026-12-30",
     title: "Easier-to-read charts, rows and inputs",
