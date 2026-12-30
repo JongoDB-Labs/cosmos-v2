@@ -1163,7 +1163,7 @@ export function TableView({ orgId, projectId, projectKey, boardId }: TableViewPr
       {/* Bulk-action toolbar — floats over the table while rows are selected */}
       {selectedCount > 0 && (canBulkEdit || canBulkDelete) && (
         <div className="board-end-bar pointer-events-none sticky bottom-4 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border bg-popover px-3 py-2 shadow-lg ring-1 ring-foreground/10 supports-backdrop-filter:backdrop-blur">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border bg-popover px-3 py-2 shadow-lg ring-1 ring-foreground/10">
             <span className="text-xs font-medium text-foreground">
               {selectedCount} selected
             </span>

@@ -279,7 +279,7 @@ export function DependencyMap({ orgId, projectId, projectKey }: DependencyMapPro
     const inInterval = graph.cycleNodes.has(id);
     const status = statusColor(item);
     const isSelected = selected === id;
-    // When a node is focused, fade everything outside its chain.
+    // When a node is focused, fade the shapes of every node outside its chain.
     const dimmed = chainSet ? !chainSet.has(id) : false;
     const label = item.title.length > 24 ? item.title.slice(0, 23) + "…" : item.title;
     // A dimmed node fades its SHAPES, not its text (USMCPO-117 B): the whole

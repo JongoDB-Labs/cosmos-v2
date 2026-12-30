@@ -122,6 +122,9 @@ export function highlightStyle(value: unknown): CSSProperties | undefined {
   return { borderColor: color, boxShadow: `inset 0 0 0 2px ${color}` };
 }
 
+/** `CSSProperties` plus the custom properties a highlighted row sets. */
+type HighlightRowStyle = CSSProperties & Record<`--${string}`, string>;
+
 /**
  * The same highlight, shaped for a TABLE ROW rather than a card.
  *
@@ -137,11 +140,7 @@ export function highlightStyle(value: unknown): CSSProperties | undefined {
  * at one card. 12% and `color-mix(in oklab, …)` match `ui/stat-card.tsx`, which
  * already tints this way; `transparent` as the second colour keeps whatever
  * zebra-striping or selection background the row already has showing through.
- */
-/** `CSSProperties` plus the custom properties a highlighted row sets. */
-export type HighlightRowStyle = CSSProperties & Record<`--${string}`, string>;
-
-/*
+ *
  * The wash also changes what reads well on the row (USMCPO-117 C, D):
  * - grey text: --text-muted (and Tailwind's --color-muted-foreground, which
  *   `@theme` resolved at :root, so it needs its own override) become the

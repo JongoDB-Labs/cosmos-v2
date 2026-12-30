@@ -95,7 +95,11 @@ describe("PieLabel", () => {
     ]);
     // Recharts' default position: it handed the label a point and an anchor.
     for (const l of labels) {
-      expect(Number(l.getAttribute("x"))).not.toBeNaN();
+      for (const axis of ["x", "y"]) {
+        const v = l.getAttribute(axis);
+        expect(v, `label ${axis}`).not.toBeNull();
+        expect(Number.isFinite(Number(v)), `label ${axis} = ${v}`).toBe(true);
+      }
       expect(l.getAttribute("text-anchor")).toMatch(/^(start|end)$/);
     }
   });

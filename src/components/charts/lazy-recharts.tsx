@@ -19,10 +19,6 @@
 
 import dynamic from "next/dynamic";
 
-// Re-export recharts types directly. Type-only imports are erased at compile
-// time, so they do not pull recharts into the runtime bundle.
-export type { PieLabelRenderProps } from "recharts";
-
 const ChartFallback = () => (
   <div className="flex h-full min-h-[200px] items-center justify-center text-xs text-muted-foreground">
     Loading chart…
