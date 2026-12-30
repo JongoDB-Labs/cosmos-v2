@@ -58,6 +58,10 @@ const RELEASES: Release[] = [
         text: "Record unplanned work in seconds: press ⌘K (Ctrl+K on Windows), Enter, type what you did, then ⌘Enter (Ctrl+Enter). It's saved as done now, assigned to you and labelled “unplanned”, so planning can see how much work was never planned. Plain Enter makes a to-do instead.",
       },
       {
+        kind: "feature",
+        text: "End what you log with how long it took, like “Fixed the login page 45m” or “1h 30m”, and ⌘Enter also adds that time to today's timesheet, linked to the item. You see the time, and that it's billable, before you save.",
+      },
+      {
         kind: "improvement",
         text: "Creating a work item from ⌘K keeps you on the page you're on. A message links the new item and, if you're allowed to delete items, offers Undo. Off a project page it starts on the project you last used, and you can always pick another.",
       },

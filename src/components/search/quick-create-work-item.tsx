@@ -23,6 +23,8 @@ import {
   readLastProject,
   rememberProject,
   saveQuickItem,
+  saveQuickTime,
+  splitTime,
   undoQuickItem,
   type QuickIntent,
 } from "./quick-log";
@@ -151,8 +153,12 @@ export function QuickCreateWorkItem({
   const canBeAssigned = (userId: string) => membersFailed || !!members?.some((m) => m.userId === userId);
   const assigneeId = pickedAssigneeId ?? (currentUserId && canBeAssigned(currentUserId) ? currentUserId : "");
 
+  // Time is about the past, so only a log takes it; a to-do keeps its title
+  // whole. So does a log by someone who may not record time.
+  const time = can(Permission.TIME_CREATE) ? splitTime(title) : null;
+
   // One press: what was asked for, held until everything it needs has loaded.
-  const [attempt, setAttempt] = useState<{ intent: QuickIntent; title: string; at: Date } | null>(null);
+  const [attempt, setAttempt] = useState<{ intent: QuickIntent; title: string; hours: number | null; at: Date } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A ref, because a second press can arrive before the first one has rendered.
@@ -164,7 +170,8 @@ export function QuickCreateWorkItem({
     if (!trimmed || inFlight.current) return;
     inFlight.current = true;
     setError(null);
-    setAttempt({ intent, title: trimmed, at: new Date() });
+    const logged = intent === "done" ? time : null;
+    setAttempt({ intent, title: logged?.title ?? trimmed, hours: logged?.hours ?? null, at: new Date() });
     onBusyChange?.("waiting");
     if (projectsFailed) onRetryProjects?.();
   }
@@ -179,7 +186,7 @@ export function QuickCreateWorkItem({
   }
 
   const ready = !projectsLoading && !typesPending && (pickedAssigneeId !== null || members !== null);
-  const save = useEffectEvent(async ({ intent, title: savedTitle, at }: NonNullable<typeof attempt>) => {
+  const save = useEffectEvent(async ({ intent, title: savedTitle, hours, at }: NonNullable<typeof attempt>) => {
     if (!project) {
       finish(projectsFailed ? "Couldn't load your projects. Press the key again to retry." : "There's no project to save this to.");
       return;
@@ -201,6 +208,16 @@ export function QuickCreateWorkItem({
         assigneeIsDefault: pickedAssigneeId === null,
         dueDate,
       });
+      // The item is saved from here on: time that fails is reported, never undone.
+      let timeEntryId: string | null = null;
+      let timeError: string | null = null;
+      if (hours !== null) {
+        try {
+          timeEntryId = await saveQuickTime(orgId, item, hours, at);
+        } catch (err) {
+          timeError = err instanceof FetchError && err.message.trim() ? err.message : "check your connection.";
+        }
+      }
       rememberProject(orgId, project.id);
       refreshViews(project.id);
       finish(null);
@@ -211,6 +228,9 @@ export function QuickCreateWorkItem({
         verb: intent === "done" ? "Logged" : "Created",
         // Asked for me, got nobody.
         lostAssignee: pickedAssigneeId === null && !item.assigneeId,
+        hours,
+        timeEntryId,
+        timeError,
       });
     } catch (err) {
       finish(
@@ -233,20 +253,24 @@ export function QuickCreateWorkItem({
     }
   }
 
-  function announce({ item, projectKey, verb, lostAssignee }: {
+  function announce({ item, projectKey, verb, lostAssignee, hours, timeEntryId, timeError }: {
     item: { id: string; projectId: string; ticketNumber: number; assigneeId: string | null };
     projectKey: string;
     verb: "Logged" | "Created";
     lostAssignee: boolean;
+    hours: number | null;
+    timeEntryId: string | null;
+    timeError: string | null;
   }) {
     const ticket = `${projectKey}-${item.ticketNumber}`;
     const undo = async () => {
       try {
-        await undoQuickItem(orgId, item);
+        await undoQuickItem(orgId, item, timeEntryId);
         refreshViews(item.projectId);
-        toast.success(`Removed ${ticket}`);
+        toast.success(`Removed ${ticket}${timeEntryId ? " and its time" : ""}`);
       } catch (err) {
-        notifyError(err, `Couldn't undo. ${ticket} is still there.`);
+        if (err instanceof QuickLogError) toast.error(err.message);
+        else notifyError(err, `Couldn't undo. ${ticket} is still there.`);
       }
     };
     const message = (
@@ -255,15 +279,19 @@ export function QuickCreateWorkItem({
         <Link href={entityUrl("workItem", { orgSlug, id: ticket })!} className="font-medium underline underline-offset-2">
           {ticket}
         </Link>
+        {timeEntryId && ` with ${hours} h`}
         {lostAssignee && " unassigned: you can't be assigned this item."}
+        {timeError && ` but not its ${hours} h of time: ${timeError}`}
       </span>
     );
-    (lostAssignee ? toast.warning : toast.success)(message, {
+    // Both permissions when there is time to remove: half an undo is no undo.
+    const canUndo = can(Permission.ITEM_DELETE) && (!timeEntryId || can(Permission.TIME_DELETE));
+    (lostAssignee || timeError ? toast.warning : toast.success)(message, {
       duration: TOAST_MS,
       // The countdown bar (globals.css) has to run as long as the toast does.
       style: { "--toast-duration": `${TOAST_MS}ms` } as React.CSSProperties,
       // Deleting is permanent and needs its own permission, which most members lack.
-      ...(can(Permission.ITEM_DELETE) && { action: { label: "Undo", onClick: () => void undo() } }),
+      ...(canUndo && { action: { label: "Undo", onClick: () => void undo() } }),
     });
   }
 
@@ -368,6 +396,13 @@ export function QuickCreateWorkItem({
           />
         </div>
       </div>
+
+      {time && (
+        <p className="px-1 text-xs text-muted-foreground">
+          {modEnter()} also logs <span className="font-medium text-foreground">{time.hours} h today, billable</span>, and
+          takes the time out of the title
+        </p>
+      )}
 
       {error && (
         <p role="alert" className="px-1 text-xs text-[var(--status-critical-text)]">

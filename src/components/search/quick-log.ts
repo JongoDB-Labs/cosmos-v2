@@ -4,6 +4,8 @@
  * so the form is left with fields and keys.
  */
 import { FetchError, jsonFetch } from "@/lib/query/json-fetcher";
+import { parseDurationSeconds } from "@/lib/import/work-item-fields";
+import { localDateString } from "@/lib/time/local-date";
 import type { StatusColumn } from "@/lib/boards/project-statuses";
 import type { Board, WorkItem } from "@/types/models";
 
@@ -18,6 +20,18 @@ export const LOGGED_AFTER_THE_FACT = "Logged after the fact";
 
 /** A refusal of our own, worded for the person: shown as it is. */
 export class QuickLogError extends Error {}
+
+// Lower-case hours and minutes, at the very end, after a space. Days and weeks
+// would be more than today holds, and "in 3D" or "at 5M" isn't time.
+const TRAILING_TIME = /^(.*?\S)\s+(\d+(?:\.\d+)?h(?:\s*\d+(?:\.\d+)?m)?|\d+(?:\.\d+)?m)$/;
+
+/** "Fixed the login page 45m" -> the title without the time, and 0.75 hours. */
+export function splitTime(text: string): { title: string; hours: number } | null {
+  const match = TRAILING_TIME.exec(text.trim());
+  if (!match) return null;
+  const hours = Math.round((parseDurationSeconds(match[2]) ?? 0) / 36) / 100;
+  return hours > 0 && hours <= 24 ? { title: match[1], hours } : null;
+}
 
 /** The project's first finished status, by category: teams name it what they like. */
 export function doneStatusKey(statuses: readonly StatusColumn[]): string | null {
@@ -95,9 +109,48 @@ export async function saveQuickItem(q: QuickItem): Promise<WorkItem> {
   }
 }
 
-/** Deletes exactly the item that was just created. */
-export async function undoQuickItem(orgId: string, item: Pick<WorkItem, "id" | "projectId">): Promise<void> {
-  await jsonFetch(`/api/v1/orgs/${orgId}/projects/${item.projectId}/work-items/${item.id}`, { method: "DELETE" });
+/** Time for the day the work was logged, on the item. Returns the entry's id. */
+export async function saveQuickTime(
+  orgId: string,
+  item: Pick<WorkItem, "id" | "projectId" | "title">,
+  hours: number,
+  at: Date,
+): Promise<string> {
+  const entry = await jsonFetch<{ id: string }>(`/api/v1/orgs/${orgId}/time-entries`, {
+    method: "POST",
+    body: JSON.stringify({
+      date: localDateString(at),
+      hours,
+      projectId: item.projectId,
+      workItemId: item.id,
+      description: item.title,
+      billableType: "BILLABLE",
+    }),
+  });
+  return entry.id;
+}
+
+/**
+ * Deletes exactly the item that was just created, and voids its time entry.
+ * Time first: if that is refused, both are still there and nothing is half done.
+ */
+export async function undoQuickItem(
+  orgId: string,
+  item: Pick<WorkItem, "id" | "projectId">,
+  timeEntryId: string | null,
+): Promise<void> {
+  if (timeEntryId) {
+    await jsonFetch(`/api/v1/orgs/${orgId}/time-entries/${timeEntryId}`, {
+      method: "DELETE",
+      body: JSON.stringify({ reason: "Undone right after it was logged" }),
+    });
+  }
+  try {
+    await jsonFetch(`/api/v1/orgs/${orgId}/projects/${item.projectId}/work-items/${item.id}`, { method: "DELETE" });
+  } catch (err) {
+    if (timeEntryId) throw new QuickLogError("The time was removed, but the item couldn't be deleted.");
+    throw err;
+  }
 }
 
 const lastProjectKey = (orgId: string) => `cosmos:quick-log:last-project:${orgId}`;

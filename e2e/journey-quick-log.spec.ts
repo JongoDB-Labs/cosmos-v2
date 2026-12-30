@@ -83,6 +83,32 @@ test.describe("journey — quick log", () => {
     await expect(page.getByText(title)).toHaveCount(0, { timeout: 15_000 });
   });
 
+  test("time at the end goes on the timesheet, and Undo takes it off again", async ({ page, signInAs }) => {
+    test.setTimeout(90_000);
+    await signInAs(EMAIL);
+    await page.goto(`/${ORG}/projects/TEST`, { waitUntil: "domcontentloaded" });
+    await page.waitForURL(/\/boards\//, { timeout: 30_000 });
+    const title = `Quick log with time ${Date.now()}`;
+
+    await openForm(page);
+    await page.keyboard.type(`${title} 45m`);
+    await expect(page.getByText("0.75 h today, billable")).toBeVisible();
+    const { item, url } = await saveWith(page, "Control+Enter");
+    expect(item.title).toBe(title);
+    await expect(page.getByText(/^Logged/)).toContainText("with 0.75 h");
+
+    const entries = async () => {
+      const list = await (await page.request.get(url.replace(/projects\/.*/, "time-entries"))).json();
+      return (list.data as { workItemId: string | null }[]).filter((e) => e.workItemId === item.id);
+    };
+    expect(await entries()).toMatchObject([{ hours: 0.75, billableType: "BILLABLE", description: title }]);
+
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText(/^Removed TEST-\d+ and its time/)).toBeVisible();
+    expect(await entries()).toHaveLength(0);
+    expect((await page.request.get(url)).status()).toBe(404);
+  });
+
   test("Enter creates a to-do, and pressing it repeatedly makes only one", async ({ page, signInAs }) => {
     test.setTimeout(90_000);
     await signInAs(EMAIL);

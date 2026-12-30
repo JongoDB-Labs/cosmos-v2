@@ -29,9 +29,11 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { CommandPalette } from "./command-palette";
+import { splitTime } from "./quick-log";
+import { localDateString } from "@/lib/time/local-date";
 import { DrawerProvider } from "@/components/drawers/drawer-provider";
 import { PermissionsProvider } from "@/components/providers/permissions-provider";
-import { RolePermissions, permissionNames } from "@/lib/rbac/permissions";
+import { Permission, RolePermissions, permissionNames } from "@/lib/rbac/permissions";
 
 const AAA = { id: "p-aaa", key: "AAA", name: "First" };
 const FSC = { id: "p-fsc", key: "FSC", name: "Here" };
@@ -53,6 +55,7 @@ const problem = (status: number, detail: string): Reply => ({ status, body: { de
 let api: Record<string, Handler>;
 let sent: { method: string; url: string; body: Record<string, unknown> }[];
 const items = () => sent.filter((r) => r.method === "POST" && r.url.endsWith("/work-items"));
+const times = () => sent.filter((r) => r.method === "POST" && r.url.endsWith("/time-entries"));
 const deletes = () => sent.filter((r) => r.method === "DELETE");
 
 beforeEach(() => {
@@ -69,8 +72,9 @@ beforeEach(() => {
     "GET /boards": () => ok([{ id: "b0", columns: [] }, { id: "b1", columns: [{ key: "doing", sortOrder: 1 }, { key: "todo", sortOrder: 0 }] }]),
     "POST /work-items": (url, init) => {
       const body = JSON.parse(String(init!.body));
-      return { status: 201, body: { id: `item-${items().length}`, ticketNumber: 122 + items().length, projectId: url.split("/projects/")[1].split("/")[0], assigneeId: body.assigneeId } };
+      return { status: 201, body: { id: `item-${items().length}`, ticketNumber: 122 + items().length, projectId: url.split("/projects/")[1].split("/")[0], assigneeId: body.assigneeId, title: body.title } };
     },
+    "POST /time-entries": () => ({ status: 201, body: { id: "time-1" } }),
     "DELETE item": () => ({ status: 204, body: null }),
   };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -87,10 +91,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function app(role: "ADMIN" | "MEMBER") {
+type Role = "ADMIN" | "MEMBER";
+function app(role: Role, without: bigint = 0n) {
   const orgs = [{ id: "org-1", slug: "acme" }, { id: "org-2", slug: "globex" }];
   return (
-    <PermissionsProvider orgs={orgs.map((o) => ({ ...o, role, permissions: permissionNames(RolePermissions[role]) }))}>
+    <PermissionsProvider orgs={orgs.map((o) => ({ ...o, role, permissions: permissionNames(RolePermissions[role] & ~without) }))}>
       <DrawerProvider>
         <CommandPalette orgs={orgs} />
         <Toaster />
@@ -98,12 +103,12 @@ function app(role: "ADMIN" | "MEMBER") {
     </PermissionsProvider>
   );
 }
-function renderApp(role: "ADMIN" | "MEMBER" = "ADMIN") {
+function renderApp(role: Role = "ADMIN", without: bigint = 0n) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const view = render(app(role), {
+  const view = render(app(role, without), {
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
-  return { user: userEvent.setup(), rerender: () => view.rerender(app(role)) };
+  return { user: userEvent.setup(), rerender: () => view.rerender(app(role, without)) };
 }
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -391,5 +396,110 @@ describe("Undo", () => {
     await user.keyboard(CMD_ENTER);
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Couldn't undo. FSC-123 is still there.")).toBeInTheDocument();
+  });
+});
+
+describe("time at the end of a log", () => {
+  it.each([
+    ["fixed the login page 45m", "fixed the login page", 0.75],
+    ["fixed it 1h 30m", "fixed it", 1.5],
+    ["fixed it 1h30m", "fixed it", 1.5],
+    ["fixed it 1.5h  ", "fixed it", 1.5],
+    ["fixed it 20m", "fixed it", 0.33],
+    ["measured 5m 45m", "measured 5m", 0.75],
+  ])("%j is %j and %d h", (text, title, hours) => {
+    expect(splitTime(text)).toEqual({ title, hours });
+  });
+
+  it.each(["fixed bug 45", "45m", "45m call with Bo", "drew it in 3D", "raised 5M", "planned the next 2w", "waited 30s", "nothing 0m", "ran 25h", "fixed v1.2m", "room B45m"])(
+    "%j has no time in it",
+    (text) => expect(splitTime(text)).toBeNull(),
+  );
+
+  it("is shown before saving, then logged for today on the item, billable, and out of the title", async () => {
+    const { user } = renderApp();
+    await openAndType(user, "Fixed the login page 45m");
+    expect(screen.getByText("0.75 h today, billable")).toBeInTheDocument();
+    await user.keyboard(CMD_ENTER);
+    expect(await screen.findByText(/^Logged/)).toHaveTextContent("Logged FSC-123 with 0.75 h");
+    expect(items()[0].body.title).toBe("Fixed the login page");
+    expect(times().map((t) => t.body)).toEqual([{
+      date: localDateString(), hours: 0.75, projectId: "p-fsc", workItemId: "item-1",
+      description: "Fixed the login page", billableType: "BILLABLE",
+    }]);
+  });
+
+  it("stays in a to-do's title: nothing has been done yet", async () => {
+    const { user } = renderApp();
+    await openAndType(user, "Call Bo 30m");
+    await user.keyboard(ENTER);
+    await screen.findByText(/^Created/);
+    expect(items()[0].body.title).toBe("Call Bo 30m");
+    expect(times()).toHaveLength(0);
+  });
+
+  it("stays in the title for someone who can't record time", async () => {
+    const { user } = renderApp("MEMBER", Permission.TIME_CREATE);
+    await openAndType(user, "Fixed it 45m");
+    expect(screen.queryByText(/h today/)).toBeNull();
+    await user.keyboard(CMD_ENTER);
+    await screen.findByText(/^Logged/);
+    expect(items()[0].body.title).toBe("Fixed it 45m");
+    expect(times()).toHaveLength(0);
+  });
+
+  it("that can't be saved keeps the item and says so", async () => {
+    api["POST /time-entries"] = () => problem(409, "That week is closed.");
+    const { user } = renderApp();
+    await openAndType(user, "Fixed it 45m");
+    await user.keyboard(CMD_ENTER);
+    expect(await screen.findByText(/^Logged/)).toHaveTextContent(
+      "Logged FSC-123 but not its 0.75 h of time: That week is closed.",
+    );
+    expect(items()).toHaveLength(1);
+    expect(deletes()).toHaveLength(0);
+    // Undo then has only the item to remove.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await screen.findByText("Removed FSC-123");
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it("is removed by Undo too, with a reason, before the item", async () => {
+    const { user } = renderApp();
+    await openAndType(user, "Fixed it 45m");
+    await user.keyboard(CMD_ENTER);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("Removed FSC-123 and its time");
+    expect(deletes().map((d) => [d.url.split("/org-1/")[1], d.body])).toEqual([
+      ["time-entries/time-1", { reason: "Undone right after it was logged" }],
+      ["projects/p-fsc/work-items/item-1", {}],
+    ]);
+  });
+
+  it("that Undo can't remove keeps the item as well", async () => {
+    api["DELETE item"] = (url) => (url.includes("time-entries") ? problem(400, "Only draft entries can be deleted") : { status: 204, body: null });
+    const { user } = renderApp();
+    await openAndType(user, "Fixed it 45m");
+    await user.keyboard(CMD_ENTER);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("Only draft entries can be deleted");
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it("says so when Undo removed the time but not the item", async () => {
+    api["DELETE item"] = (url) => (url.includes("time-entries") ? { status: 204, body: null } : problem(403, "Access denied by policy"));
+    const { user } = renderApp();
+    await openAndType(user, "Fixed it 45m");
+    await user.keyboard(CMD_ENTER);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("The time was removed, but the item couldn't be deleted.");
+  });
+
+  it("takes away Undo from someone who may not remove time", async () => {
+    const { user } = renderApp("ADMIN", Permission.TIME_DELETE);
+    await openAndType(user, "Fixed it 45m");
+    await user.keyboard(CMD_ENTER);
+    await screen.findByText(/^Logged/);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 });
