@@ -55,7 +55,7 @@ const RELEASES: Release[] = [
     highlights: [
       {
         kind: "feature",
-        text: "Record unplanned work in seconds: press ⌘K (Ctrl+K on Windows), Enter, type what you did, then ⌘Enter (Ctrl+Enter). It's saved as done now, assigned to you and labelled “unplanned”, so planning can see how much work was never planned. Plain Enter makes a to-do instead.",
+        text: "Record unplanned work in seconds: press ⌘K (Ctrl+K on Windows), Enter, type what you did, then ⌘Enter (Ctrl+Enter). It's saved as done now, assigned to you and labelled “unplanned”, so planning can see how much work was never planned. Its history notes “Logged after the fact”. Plain Enter makes a to-do instead. Note: ⌘Enter in this form used to make a to-do; it now logs the work as done. On a Timeline, its own “New work item in …” dialog is next in the list.",
       },
       {
         kind: "feature",

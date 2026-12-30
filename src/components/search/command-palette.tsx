@@ -409,6 +409,18 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
     enter?: boolean;
     allowed: boolean;
   }[] = [
+    // Quick capture is always first, so "⌘K, Enter, type, ⌘Enter" logs done
+    // work on every page. A surface's own "New work item in …" (the full
+    // dialog, e.g. on a Timeline) comes right after it.
+    {
+      value: "action-create-work-item",
+      label: createLabel,
+      text: `${createLabel}…`,
+      icon: <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />,
+      onSelect: openCreate,
+      enter: true,
+      allowed: can(Permission.ITEM_CREATE),
+    },
     ...(newIssueLabel
       ? [{
           value: "action-new-work-item",
@@ -420,15 +432,6 @@ export function CommandPalette({ orgs }: CommandPaletteProps) {
           allowed: can(Permission.ITEM_CREATE),
         }]
       : []),
-    {
-      value: "action-create-work-item",
-      label: createLabel,
-      text: `${createLabel}…`,
-      icon: <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />,
-      onSelect: openCreate,
-      enter: true,
-      allowed: can(Permission.ITEM_CREATE),
-    },
     {
       // Its picker loads the project list, which needs PROJECT_READ.
       value: "action-go-to-project",

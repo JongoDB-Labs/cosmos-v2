@@ -34,6 +34,7 @@ import { localDateString } from "@/lib/time/local-date";
 import { DrawerProvider } from "@/components/drawers/drawer-provider";
 import { PermissionsProvider } from "@/components/providers/permissions-provider";
 import { Permission, RolePermissions, permissionNames } from "@/lib/rbac/permissions";
+import { setNewWorkItemContext } from "@/lib/boards/new-work-item-context";
 
 const AAA = { id: "p-aaa", key: "AAA", name: "First" };
 const FSC = { id: "p-fsc", key: "FSC", name: "Here" };
@@ -88,6 +89,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   toast.dismiss();
+  setNewWorkItemContext(null);
   vi.unstubAllGlobals();
 });
 
@@ -161,6 +163,24 @@ describe("the two keys, from the title box", () => {
       expect(Date.parse(String(completedAt))).toBeLessThanOrEqual(Date.now());
     },
   );
+
+  it("on a Timeline, which offers its own full dialog too, still logs done work", async () => {
+    // A Timeline publishes "New work item in FSC timeline…" (the full dialog).
+    // Quick capture stays first, so the same keys work there; the dialog is next.
+    setNewWorkItemContext({ scopeLabel: "FSC timeline", orgId: "org-1", projectId: "p-fsc", projectKey: "FSC", boardId: "b1" });
+    const { user } = renderApp();
+    await user.keyboard("{Meta>}k{/Meta}");
+    await screen.findByPlaceholderText(/Search everything/);
+    const rows = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(rows.slice(0, 2)).toEqual(["Create work item…", "New work item in FSC timeline…"]);
+    await user.keyboard("{Enter}");
+    expect(titleBox()).toHaveFocus();
+    await user.keyboard("Fixed the login page");
+    await user.keyboard(CMD_ENTER);
+    expect(await screen.findByText(/^Logged/)).toBeInTheDocument();
+    expect(items()).toHaveLength(1);
+    expect(items()[0].body).toMatchObject({ columnKey: "shipped", tags: ["unplanned"] });
+  });
 
   it("closes the palette, stays on the page, and links the item", async () => {
     const { user } = renderApp();
