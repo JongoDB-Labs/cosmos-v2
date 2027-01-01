@@ -24,6 +24,8 @@ Either way: run the bump, then commit immediately with only the changelog explic
 
 When several changes are in flight, pick the version against `origin/main` **at merge time**; a stale claim from an earlier rebase fails the parity gate.
 
+**`main` is kept in step with a private copy, both ways and automatically.** A change merged on either side reaches the other within minutes. Open your pull request on whichever side you work on, not on both. Pull requests from `sync/drydock-*` branches are opened and merged by that sync: leave them alone, and never squash one, because a squash drops the shared history the sync relies on.
+
 # Before you push: check `e2e/`
 
 `eslint` and `vitest` never load `e2e/`. `tsc` **does** typecheck it (`tsconfig.json` includes `**/*.ts` and excludes only `node_modules` and `plugins`) — verified by planting a type error there and watching it fail — but that buys you almost nothing here, because the specs locate elements by accessible NAME: button text, tab labels, placeholders, `aria-label`s, headings. Those are strings. Rename one and every type still checks out, Playwright breaks silently, and CI fails 15+ minutes later.
