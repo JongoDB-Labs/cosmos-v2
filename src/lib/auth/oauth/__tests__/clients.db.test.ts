@@ -91,6 +91,13 @@ describe("registration", () => {
     expect(r).toMatchObject({ client_name: `Evil${stamp}`, token_endpoint_auth_method: "none" });
     expect(r).not.toHaveProperty("client_secret");
   });
+  it("keeps the addresses it supports of the ones listed, and says which", async () => {
+    // What Cursor sends when it registers, plus one nobody supports.
+    const uris = ["cursor://anysphere.cursor-mcp/oauth/callback", "https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"];
+    const r = await registerClient({ client_name: `Cursor ${stamp}`, redirect_uris: [...uris, "myapp://cb", "http://evil.test/cb", `https://a.test/${"x".repeat(600)}`] });
+    expect(r.redirect_uris).toEqual(uris);
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { clientId: r.client_id } })).redirectUris).toEqual(uris);
+  });
   it("refuses an address that is neither https nor this computer", async () => {
     await expect(registerClient({ client_name: stamp, redirect_uris: ["http://evil.test/cb"] })).rejects.toMatchObject({ code: "invalid_redirect_uri" });
     await expect(registerClient({ client_name: stamp })).rejects.toMatchObject({ code: "invalid_client_metadata" });

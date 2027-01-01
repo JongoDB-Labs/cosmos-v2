@@ -8,7 +8,7 @@ import { getAuthContext, type SessionUser } from "@/lib/auth/session";
 import { loadEffectivePermissions } from "@/lib/rbac/effective-permissions";
 import { getVisibleProjectIds } from "@/lib/rbac/project-access";
 import { clientAllowed, clientHost } from "./clients.server";
-import { isLoopbackRedirect, redirectHost } from "./redirect-uri";
+import { appForRedirect, isLoopbackRedirect, redirectHost } from "./redirect-uri";
 import { GRANTABLE_SCOPES, grantable, isReadScope, OFFLINE_SCOPE, type GrantableScope } from "./scopes";
 import { loadApiAccess } from "./settings.server";
 
@@ -93,6 +93,8 @@ export function describeRequest(request: ConsentRequest) {
     /** The metadata document's full address: one host can serve many people's files. */
     clientAddress: clientHost(request.client) ? request.client.clientId : null,
     redirectHost: redirectHost(request.redirectUri),
+    /** The desktop app the answer is handed to through a link of its own, if that is where it goes. */
+    redirectsToApp: appForRedirect(request.redirectUri),
     redirectsToThisComputer: isLoopbackRedirect(request.redirectUri),
     requested: grantable(request.scopes),
     offline: request.scopes.includes(OFFLINE_SCOPE),

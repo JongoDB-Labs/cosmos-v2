@@ -25,11 +25,18 @@ const UNUSED_METADATA_MS = 24 * 60 * 60 * 1000;
 const UNUSED_CLIENT_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_UNUSED_CLIENTS = 5_000;
 
+/**
+ * The addresses Cosmos will send to, of those a client lists. The rest are
+ * left out rather than refused (RFC 7591 §3.2.1 lets a server change what was
+ * asked for, and the answer says what was kept): one client may list every
+ * address its desktop, web and phone versions use.
+ */
 const RedirectUris = z
-  .array(z.string().max(500))
+  .array(z.string())
   .min(1)
   .max(20)
-  .refine((uris) => uris.every(isAllowedRedirectUri), "redirect_uris must be https, or http on localhost");
+  .transform((uris) => uris.filter((uri) => uri.length <= 500 && isAllowedRedirectUri(uri)))
+  .refine((uris) => uris.length > 0, "redirect_uris must include an https address, or http on localhost");
 
 /** One line of printable text: it is shown to people deciding whether to trust it. */
 const ClientName = z
@@ -158,7 +165,7 @@ export async function registerClient(input: unknown) {
   const parsed = Registration.safeParse(input);
   if (!parsed.success) throw new OAuthError("invalid_client_metadata", "redirect_uris must list 1 to 20 addresses");
   const uris = RedirectUris.safeParse(parsed.data.redirect_uris);
-  if (!uris.success) throw new OAuthError("invalid_redirect_uri", "redirect_uris must be https, or http on localhost");
+  if (!uris.success) throw new OAuthError("invalid_redirect_uri", "redirect_uris must include an https address, or http on localhost");
 
   await makeRoomForClient();
   const client = await prisma.oAuthClient.create({

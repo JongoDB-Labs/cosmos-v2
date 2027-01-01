@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { classifyBearer } from "@/lib/auth/bearer";
 import { clientAllowed, isMetadataClientId } from "../clients.server";
 import { limitKey } from "../http";
-import { isAllowedRedirectUri, redirectUriRegistered, withResponseParams } from "../redirect-uri";
+import { appForRedirect, isAllowedRedirectUri, redirectUriRegistered, withResponseParams } from "../redirect-uri";
 import { GRANTABLE_SCOPES, OAUTH_SCOPES, parseScope } from "../scopes";
 import { isS256Challenge, splitToken, verifierMatches } from "../tokens";
 
@@ -16,6 +16,23 @@ describe("redirect addresses", () => {
       "http://example.com/cb", "http://localhost.evil.test/cb", "http://127.0.0.1.evil.test/cb", "javascript:alert(1)",
       "data:text/html,x", "https://user:pw@claude.ai/cb", "https://claude.ai/cb#frag", "https://claude.ai\\@evil.test/", "", "/cb",
     ]) expect(isAllowedRedirectUri(bad), bad).toBe(false);
+  });
+
+  it("hands the answer to a named desktop app's own link, exactly as registered", () => {
+    const cursor = "cursor://anysphere.cursor-mcp/oauth/callback";
+    expect(appForRedirect(cursor)).toBe("Cursor");
+    expect(redirectUriRegistered([cursor], cursor)).toBe(true);
+    for (const other of ["cursor://anysphere.cursor-mcp/oauth/callback/", "cursor://other.extension/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback?x=1"]) {
+      expect(redirectUriRegistered([cursor], other), other).toBe(false);
+    }
+    for (const bad of [
+      "cursor:alert(1)", "cursor:///oauth/callback", "cursor://u:p@anysphere.cursor-mcp/cb", "cursor://anysphere.cursor-mcp/cb#x", "cursorx://a/cb",
+      "constructor://a/cb", "vbscript://a/cb", "file:///etc/passwd", "ms-settings://a", "slack://a/cb", "javascript://a/%0aalert(1)",
+    ]) {
+      expect(appForRedirect(bad), bad).toBeNull();
+      expect(isAllowedRedirectUri(bad), bad).toBe(false);
+    }
+    expect(appForRedirect("https://cursor.com/cb")).toBeNull();
   });
 
   it("matches https exactly", () => {

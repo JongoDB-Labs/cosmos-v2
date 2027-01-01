@@ -157,3 +157,23 @@ create, label, move, comment and search.
 - **Settings use `SECURITY_MANAGE`**, as the API key policy does, rather than a new permission.
 - **The migration freeze is checked in the pipeline**: the proxy reads the org from the URL, and
   this URL has none.
+
+## 5. Clients other than Claude Code
+
+Date: 2027-01-01. Signed in, and tools listed, against a running app: Codex 0.155.1, Gemini CLI
+0.74.1 and Claude Code 2.1.358. Cursor and VS Code: their published redirect addresses, in
+`flow.db.test.ts`; neither app itself has been run against Cosmos yet.
+
+- **One desktop app's own link is allowed as a redirect** (`cursor://`), where §4.2 says https or
+  loopback only. Cursor lists it when it registers itself and uses it in some versions. Schemes are
+  named one by one, and an address still has to match exactly what was registered. Another app on
+  the computer could claim the scheme; the code is no use to it without the PKCE verifier.
+- **A registration keeps the addresses Cosmos supports** and leaves the rest out (RFC 7591 §3.2.1),
+  rather than being refused for one of them.
+- Every client tested sends `resource` exactly as the metadata gives it, so audience matching stays
+  exact.
+- **The single 30-second repeat (§3) is enough for many sessions on one credential.** Claude Code
+  and Codex each take a lock on theirs before renewing. With an expired token and 12 processes at
+  once the server saw one renewal per round and no repeat: Claude Code starting (3 rounds), Claude
+  Code already running and reconnecting (4), Codex starting (3). Not tried: a token expiring in
+  the middle of a tool call.

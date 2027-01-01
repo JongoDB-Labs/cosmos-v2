@@ -173,6 +173,42 @@ describe("the authorization request", () => {
   });
 });
 
+describe("other apps", () => {
+  // The addresses each registers, from its own published client document
+  // (read 2027-01-01) or what it sends when it registers itself.
+  const apps: [name: string, registered: string[], asks: string][] = [
+    ["Codex", ["http://127.0.0.1/callback", "http://localhost/callback"], "http://127.0.0.1:56136/callback"],
+    ["VS Code", ["http://127.0.0.1:33418/", "https://vscode.dev/redirect"], "https://vscode.dev/redirect"],
+    ["VS Code, its port taken", ["http://127.0.0.1:33418/", "https://vscode.dev/redirect"], "http://127.0.0.1:50123/"],
+    ["Cursor", ["https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"], "http://localhost:8787/callback"],
+    ["Cursor, its own link", ["cursor://anysphere.cursor-mcp/oauth/callback", "http://localhost:8787/callback"], "cursor://anysphere.cursor-mcp/oauth/callback"],
+    ["Gemini CLI", ["http://localhost:56918/oauth/callback"], "http://localhost:56918/oauth/callback"],
+  ];
+  it.each(apps)("%s connects", async (name, redirectUris, redirect) => {
+    const client = await prisma.oAuthClient.create({ data: { clientId: randomUUID(), registrationType: "DCR", name: `${name} ${stamp}`, redirectUris } });
+    try {
+      const { verifier, challenge } = pkce();
+      const res = await start(challenge, { client_id: client.clientId, redirect_uri: redirect });
+      const { body } = await answer(requestIdOf(res), yes());
+      const to = new URL(body.redirectTo);
+      expect(body.redirectTo.startsWith(redirect)).toBe(true);
+      expect(Object.fromEntries(to.searchParams)).toMatchObject({ state: "st&te", iss: ORIGIN });
+      const r = await exchange(to.searchParams.get("code")!, verifier, { client_id: client.clientId, redirect_uri: redirect });
+      expect((await check(r.body.access_token)).refusal).toBeNull();
+    } finally {
+      await prisma.oAuthClient.delete({ where: { id: client.id } });
+    }
+  });
+
+  it("a problem is shown here, not sent to an app's own link nobody has agreed to open", async () => {
+    const link = "cursor://anysphere.cursor-mcp/oauth/callback";
+    const client = await prisma.oAuthClient.create({ data: { clientId: randomUUID(), registrationType: "DCR", name: `c ${stamp}`, redirectUris: [link] } });
+    const res = await start(pkce().challenge, { client_id: client.clientId, redirect_uri: link, response_type: "token" });
+    expect([res.status, res.headers.get("location")]).toEqual([400, null]);
+    await prisma.oAuthClient.delete({ where: { id: client.id } });
+  });
+});
+
 describe("consent", () => {
   it("offers only orgs that allow it, to their own members", async () => {
     const request = (await loadRequest(requestIdOf(await start(pkce().challenge))))!;

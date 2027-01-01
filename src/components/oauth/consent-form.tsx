@@ -30,6 +30,7 @@ export function ConsentForm({
   const [offline, setOffline] = useState(true);
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<"approve" | "deny" | null>(null);
   const org = orgs.find((o) => o.id === orgId);
 
   const { data: projects = [] } = useQuery({
@@ -38,7 +39,10 @@ export function ConsentForm({
     enabled: limited && orgId !== "",
   });
 
-  const destination = request.redirectsToThisComputer ? "an app on this computer" : request.redirectHost;
+  const destination = request.redirectsToApp
+    ? `${request.redirectsToApp} on this computer`
+    : request.redirectsToThisComputer ? "an app on this computer" : request.redirectHost;
+
 
   async function answer(decision: "approve" | "deny") {
     if (decision === "approve" && limited && projectIds.length === 0) {
@@ -56,10 +60,23 @@ export function ConsentForm({
         ),
       });
       navigate(redirectTo);
+      // An app's own link opens the app and leaves this page where it is.
+      if (request.redirectsToApp) setDone(decision);
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : "Something went wrong. Try again.");
       setBusy(null);
     }
+  }
+
+  if (done) {
+    return (
+      <div role="status">
+        <h1 className="text-lg font-semibold">{done === "approve" ? `Connected to ${request.redirectsToApp}` : "Not connected"}</h1>
+        <p className="mt-2 text-sm text-[var(--text-muted)]">
+          {request.redirectsToApp} should have opened. Go back to it; you can close this page.
+        </p>
+      </div>
+    );
   }
 
   return (
@@ -74,7 +91,7 @@ export function ConsentForm({
         </p>
       </div>
 
-      {request.redirectsToThisComputer && (
+      {(request.redirectsToThisComputer || request.redirectsToApp) && (
         <p className="flex gap-2 rounded-md border border-[var(--border)] p-3 text-sm">
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>Only continue if you just started this from an app on this computer. Cosmos can&apos;t check which app is asking.</span>

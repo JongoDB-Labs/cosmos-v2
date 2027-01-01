@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.598.1",
+    date: "2027-01-01",
+    title: "Connect Codex, Cursor, VS Code and Gemini CLI",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "Settings \u2192 Connected Apps now has the exact steps for Claude Code, Codex, Cursor, VS Code and Gemini CLI, and for any other app that supports remote MCP servers. The same steps are in the developer guide.",
+      },
+      {
+        kind: "fix",
+        text: "The command for Claude Code connected Cosmos in one folder only. It now works in all your projects.",
+      },
+      {
+        kind: "fix",
+        text: "Cursor can now finish signing in when it asks to be opened through its own link.",
+      },
+    ],
+  },
+  {
     version: "2.598.0",
     date: "2027-01-01",
     title: "Work in Cosmos from Claude Code and other AI apps",
