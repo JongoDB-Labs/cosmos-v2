@@ -1,13 +1,24 @@
 /**
  * Where an authorization code may be sent. PURE.
  *
- * A code goes only to an https address or to the person's own machine (RFC
- * 8252 loopback), and only to one the client registered. The match is exact,
+ * A code goes only to an https address, to the person's own machine (RFC 8252
+ * loopback), or to a desktop app that opens its own links (§7.1, the few named
+ * below), and only to one the client registered. The match is exact,
  * with one exception the RFC requires (§7.3): a loopback address matches on
  * any port, because a desktop client listens on whichever port is free.
  * Claude Code registers `http://localhost/callback` and then asks for
  * `http://localhost:54321/callback`.
  */
+/**
+ * Desktop apps that take the answer through a link of their own, by that link's
+ * whole address, compared character for character. Never by scheme: an app's
+ * other links do other things (Cursor's `anysphere.cursor-deeplink` installs
+ * servers), and a scheme like `javascript:` runs something. Any app on a
+ * computer can claim a scheme, so the answer may reach the wrong one; it is no
+ * use there without the PKCE verifier. Add one only from its maker's own word.
+ */
+const APP_CALLBACKS: ReadonlyMap<string, string> = new Map([["cursor://anysphere.cursor-mcp/oauth/callback", "Cursor"]]);
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function parse(uri: string): URL | null {
@@ -27,11 +38,14 @@ export function isLoopbackRedirect(uri: string): boolean {
   return url !== null && url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
 }
 
+/** The desktop app this address is the callback of, or null for any other address. */
+export const appForRedirect = (uri: string): string | null => APP_CALLBACKS.get(uri) ?? null;
+
 /** May a client register this address at all? */
 export function isAllowedRedirectUri(uri: string): boolean {
   const url = parse(uri);
   if (!url) return false;
-  return url.protocol === "https:" || isLoopbackRedirect(uri);
+  return url.protocol === "https:" || isLoopbackRedirect(uri) || appForRedirect(uri) !== null;
 }
 
 /** Is `requested` one of the client's registered addresses? */

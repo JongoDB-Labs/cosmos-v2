@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { ConnectedAppsList } from "@/components/settings/connected-apps-list";
 import { ConnectedAppsPolicy } from "@/components/settings/connected-apps-policy";
-import { CodeSnippet } from "@/components/ui/code-snippet";
+import { McpClientSetup } from "@/components/mcp/client-setup";
 import { PageShell } from "@/components/ui/page-shell";
 import { SectionCard } from "@/components/ui/section-card";
 import { Plug } from "lucide-react";
@@ -27,15 +27,12 @@ export default async function ConnectedAppsPage({ params }: { params: Promise<{ 
   const { tenantClass, ...settings } = access;
 
   return (
-    <PageShell title="Connected apps" description="AI apps, such as Claude Code, that work in Cosmos as you">
+    <PageShell title="Connected apps" description="AI apps, such as Claude Code, Codex and Cursor, that work in Cosmos as you">
       <div className="flex flex-col gap-8">
         {manages && <ConnectedAppsPolicy orgId={ctx.orgId} initial={settings} gov={tenantClass === "GOV"} />}
         {access.mcpServerEnabled ? (
-          <SectionCard icon={Plug} title="Connect an app" description="Run this in a terminal to connect Claude Code, then approve it in your browser">
-            <CodeSnippet code={`claude mcp add --transport http cosmos ${url}`} />
-            <p className="mt-3 text-sm text-muted-foreground">
-              For any other app that supports remote MCP servers, add this address: <span className="break-all font-mono text-xs">{url}</span>
-            </p>
+          <SectionCard icon={Plug} title="Connect an app" description="Choose your AI app and follow its steps">
+            <McpClientSetup url={url} />
           </SectionCard>
         ) : !manages && (
           <p className="text-sm text-muted-foreground">

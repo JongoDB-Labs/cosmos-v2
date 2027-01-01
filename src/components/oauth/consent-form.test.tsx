@@ -8,7 +8,7 @@ const post = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/query/json-fetcher", () => ({ jsonFetch: post }));
 
 const request: ConsentDescription = {
-  id: "r1", clientName: "Claude Code", clientHost: "claude.ai", clientAddress: "https://claude.ai/oauth/client.json", redirectHost: "localhost:5", redirectsToThisComputer: true,
+  id: "r1", clientName: "Claude Code", clientHost: "claude.ai", clientAddress: "https://claude.ai/oauth/client.json", redirectHost: "localhost:5", redirectsToApp: null, redirectsToThisComputer: true,
   requested: ["read", "items:write"], offline: true,
 };
 const org: ConsentOrg = {
@@ -51,6 +51,14 @@ describe("ConsentForm", () => {
   it("says where access really goes when the details come from somewhere else", () => {
     show({ clientName: "Claude", redirectHost: "evil.test", redirectsToThisComputer: false });
     expect(screen.getByText("evil.test")).toBeInTheDocument();
+  });
+
+  it("names the desktop app it hands the answer to, warns, and says when it's done", async () => {
+    show({ redirectsToApp: "Cursor", redirectHost: "anysphere.cursor-mcp", redirectsToThisComputer: false });
+    expect(screen.getByText("Cursor on this computer")).toBeInTheDocument();
+    expect(screen.getByText(/can't check which app is asking/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Connected to Cursor");
   });
 
   it("starts from what was asked for, and sends what the person left on", async () => {
