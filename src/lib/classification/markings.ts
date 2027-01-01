@@ -32,5 +32,9 @@ export function detectMarkings(value: unknown): boolean {
   } catch {
     return true; // unserializable (circular/BigInt) ⇒ fail-closed: treat as marked.
   }
-  return MARKING_RE.test(s);
+  // In JSON a line break is the two characters \n, so a banner on its own line
+  // reads as "nCUI" and has no word boundary before it. So judge the text with
+  // such escapes as the spaces they stand for, as well as as it is: a string may
+  // hold a real backslash, and some callers pass JSON they made themselves.
+  return MARKING_RE.test(s) || MARKING_RE.test(s.replace(/\\(?:[bfnrt]|u[0-9a-fA-F]{4})/g, " "));
 }

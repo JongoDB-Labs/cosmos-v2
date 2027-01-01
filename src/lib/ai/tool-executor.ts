@@ -146,6 +146,11 @@ interface ToolContext extends ExecutorToolContext {
    * tool is refused). The agent loop always supplies it.
    */
   tenantClass?: "gov" | "commercial";
+  /**
+   * Who is driving the tool when it isn't the in-app assistant: an outside app
+   * at the MCP endpoint. Recorded on the audit row of everything it changes.
+   */
+  agent?: { via: "mcp"; credential: "oauth" | "api_key"; credentialId: string; client: string };
   /** Conversation id for the connector-block audit record. */
   conversationId?: string;
   /**
@@ -817,7 +822,7 @@ async function auditAssistantToolUse(
       action: mapping.action,
       entity: mapping.entity,
       entityId: pickEntityId(result),
-      metadata: { via: "assistant", tool: name, arguments: summarizeArgs(input) },
+      metadata: { via: "assistant", ...ctx.agent, tool: name, arguments: summarizeArgs(input) },
     });
   } catch (err) {
     console.warn(`[auditAssistantToolUse] failed to log ${name}:`, (err as Error).message);

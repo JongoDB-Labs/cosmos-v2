@@ -9,7 +9,7 @@ import { loadEffectivePermissions } from "@/lib/rbac/effective-permissions";
 import { getVisibleProjectIds } from "@/lib/rbac/project-access";
 import { clientAllowed, clientHost } from "./clients.server";
 import { isLoopbackRedirect, redirectHost } from "./redirect-uri";
-import { GRANTABLE_SCOPES, grantable, OFFLINE_SCOPE, type GrantableScope } from "./scopes";
+import { GRANTABLE_SCOPES, grantable, isReadScope, OFFLINE_SCOPE, type GrantableScope } from "./scopes";
 import { loadApiAccess } from "./settings.server";
 
 export type ConsentRequest = NonNullable<Awaited<ReturnType<typeof loadRequest>>>;
@@ -48,7 +48,7 @@ export async function consentOrg(
   // Judged as the app will be: without the owner's break-glass.
   const eff = await loadEffectivePermissions(org.id, user.id, { forApiKey: true });
   if (!eff) return null;
-  const isWrite = (s: GrantableScope) => s.endsWith(":write");
+  const isWrite = (s: GrantableScope) => !isReadScope(s);
   return {
     ...org, maxDays: access.oauthGrantMaxDays, writesOff: !access.mcpWritesEnabled,
     scopes: GRANTABLE_SCOPES.map((scope) => ({

@@ -29,6 +29,8 @@ export const API_KEY_SCOPES = [
   "webhooks:manage",
   "audit:read",
   "rules:run",
+  "projects:create",
+  "mcp",
 ] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
@@ -88,6 +90,13 @@ const SCOPE_MASK: Record<ApiKeyScope, bigint> = {
   // TRIGGER rules, not to browse the org. Anything wider would hand a key that
   // sits on a cron box the ability to read projects.
   "rules:run": Permission.RULES_RUN,
+  // Starting a project is a decision of its own: it is visible to the whole org
+  // by default, so no write scope carries it.
+  "projects:create": Permission.PROJECT_CREATE,
+  // A marker, not a permission: the key may be used at the MCP endpoint
+  // (/api/mcp), where an AI app acts with its other scopes. Never implied, so a
+  // key minted for a script can't be handed to an agent unnoticed.
+  mcp: 0n,
 };
 
 /** OR together the bit-masks for the given scope names; unknown scopes contribute

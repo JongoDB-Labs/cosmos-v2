@@ -245,14 +245,14 @@ describe("scopeGrantable, against the real role masks", () => {
   // a reviewed diff rather than silently widening what a key may carry.
   const Y = true, N = false;
   const expected: Record<(typeof ROLES)[number], Record<(typeof API_KEY_SCOPES)[number], boolean>> = {
-    OWNER:         { read: Y, "items:write": Y, "items:delete": Y, "planning:write": Y, "documents:write": Y, "time:read": Y, "time:write": Y, "members:read": Y, "webhooks:manage": Y, "audit:read": Y, "rules:run": Y },
-    ADMIN:         { read: Y, "items:write": Y, "items:delete": Y, "planning:write": Y, "documents:write": Y, "time:read": Y, "time:write": Y, "members:read": Y, "webhooks:manage": Y, "audit:read": Y, "rules:run": Y },
-    BILLING_ADMIN: { read: Y, "items:write": N, "items:delete": N, "planning:write": N, "documents:write": N, "time:read": Y, "time:write": N, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N },
-    MEMBER:        { read: Y, "items:write": Y, "items:delete": N, "planning:write": Y, "documents:write": Y, "time:read": Y, "time:write": Y, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N },
-    VIEWER:        { read: Y, "items:write": N, "items:delete": N, "planning:write": N, "documents:write": N, "time:read": Y, "time:write": N, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N },
+    OWNER:         { read: Y, "items:write": Y, "items:delete": Y, "planning:write": Y, "documents:write": Y, "time:read": Y, "time:write": Y, "members:read": Y, "webhooks:manage": Y, "audit:read": Y, "rules:run": Y, "projects:create": Y, mcp: Y },
+    ADMIN:         { read: Y, "items:write": Y, "items:delete": Y, "planning:write": Y, "documents:write": Y, "time:read": Y, "time:write": Y, "members:read": Y, "webhooks:manage": Y, "audit:read": Y, "rules:run": Y, "projects:create": Y, mcp: Y },
+    BILLING_ADMIN: { read: Y, "items:write": N, "items:delete": N, "planning:write": N, "documents:write": N, "time:read": Y, "time:write": N, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N, "projects:create": N, mcp: Y },
+    MEMBER:        { read: Y, "items:write": Y, "items:delete": N, "planning:write": Y, "documents:write": Y, "time:read": Y, "time:write": Y, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N, "projects:create": N, mcp: Y },
+    VIEWER:        { read: Y, "items:write": N, "items:delete": N, "planning:write": N, "documents:write": N, "time:read": Y, "time:write": N, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N, "projects:create": N, mcp: Y },
     // GUEST can't mint at all (no API_KEY_CREATE); the row is here so a future
     // grant of the bit is reviewed against what it would let a key carry.
-    GUEST:         { read: Y, "items:write": Y, "items:delete": N, "planning:write": N, "documents:write": N, "time:read": N, "time:write": N, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N },
+    GUEST:         { read: Y, "items:write": Y, "items:delete": N, "planning:write": N, "documents:write": N, "time:read": N, "time:write": N, "members:read": Y, "webhooks:manage": N, "audit:read": N, "rules:run": N, "projects:create": N, mcp: Y },
   };
 
   it.each(ROLES)("%s", (role) => {

@@ -220,6 +220,8 @@ const createProjectSchema = z.object({
 export async function createProject(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.PROJECT_CREATE);
   if (denied) return denied;
+  // A new project is outside any list of projects the caller is limited to.
+  if (ctx.auth.projectScope) return { error: "Access here is limited to some projects, so it can't create one." };
 
   const parsed = createProjectSchema.safeParse(input);
   if (!parsed.success) {

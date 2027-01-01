@@ -1,5 +1,9 @@
 # COSMOS BYO-LLM ingest — MCP server
 
+> To let an AI app work in Cosmos, connect it to the built-in server at `https://<your-cosmos>/api/mcp`
+> instead (Settings → Connected Apps). It needs no install and no key. This script is kept for
+> bulk ingest, which the built-in server does not do.
+
 A tiny, dependency-free stdio [MCP](https://modelcontextprotocol.io) server that
 lets an MCP-capable LLM client ingest structured items and documents into a
 COSMOS project. It wraps the bearer-authed HTTP ingest API

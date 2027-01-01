@@ -14,6 +14,7 @@ import type { ApiKeyScope } from "@/lib/auth/api-key-scopes";
 export const GRANTABLE_SCOPES = [
   "read",
   "items:write",
+  "projects:create",
   "planning:write",
   "time:read",
   "time:write",
@@ -36,12 +37,17 @@ export const DEFAULT_SCOPES: readonly string[] = [MCP_SCOPE, "read", "items:writ
 /** The consent screen's words. */
 export const SCOPE_LABEL: Record<GrantableScope, { title: string; detail: string }> = {
   read: { title: "Read projects and work items", detail: "Includes comments, sprints, milestones and goals you can see." },
-  "items:write": { title: "Create and edit work items", detail: "Includes comments and links. It can't delete anything." },
-  "planning:write": { title: "Change plans", detail: "Sprints, milestones, objectives and goals." },
+  "items:write": { title: "Create and edit work items", detail: "Includes comments, links and feedback. It can't delete anything." },
+  "projects:create": { title: "Create projects", detail: "New projects are visible to your whole organization." },
+  "planning:write": { title: "Change plans", detail: "Project details, sprints, milestones, objectives, goals and KPIs." },
   "time:read": { title: "See time entries", detail: "The time entries you can see in Cosmos." },
   "time:write": { title: "Log time", detail: "Adds time entries as you." },
   "members:read": { title: "See members' email addresses", detail: "Names are always visible." },
 };
+
+const READ_ONLY: ReadonlySet<string> = new Set([MCP_SCOPE, OFFLINE_SCOPE, "read", "time:read", "members:read"]);
+/** Does this scope only read? Anything not known to is a write, so a new scope is held back where writes are off. */
+export const isReadScope = (scope: string) => READ_ONLY.has(scope);
 
 /** A space-separated scope string as the scopes Cosmos knows, in a fixed order. Unknown ones drop out. */
 export function parseScope(raw: string | null | undefined): string[] {

@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   ListFilter,
   PanelsTopLeft,
+  Plug,
   Upload,
   Puzzle,
   ScrollText,
@@ -47,6 +48,9 @@ export const SETTINGS_ACCESS: Record<string, SettingsAccess> = {
   "/settings/agent-policy": { view: Permission.AGENT_POLICY_MANAGE },
   "/settings/agent-governance": { view: Permission.SECURITY_MANAGE },
   "/settings/mcp-servers": { view: Permission.MCP_MANAGE },
+  // Everyone sees and ends the apps they connected; SECURITY_MANAGE also sees
+  // everyone's and decides whether apps may connect at all.
+  "/settings/connected-apps": { view: null, manage: Permission.SECURITY_MANAGE },
   "/settings/plugins": { view: Permission.PLUGIN_MANAGE },
   "/settings/runtime-config": { view: Permission.INTEGRATION_MANAGE },
   "/settings/integrations": { view: Permission.INTEGRATION_MANAGE },
@@ -87,6 +91,7 @@ export const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
     { icon: User, label: "Profile", href: "/settings/profile" },
     { icon: SlidersHorizontal, label: "Preferences", href: "/settings/preferences" },
     { icon: KeyRound, label: "Account security", href: "/settings/account-security" },
+    { icon: Plug, label: "Connected Apps", href: "/settings/connected-apps" },
   ]},
   { label: "Organization", items: [
     { icon: Building2, label: "Organization", href: "/settings/organization" },
