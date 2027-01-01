@@ -10,12 +10,14 @@
  * `http://localhost:54321/callback`.
  */
 /**
- * Apps that take the answer through a link of their own. Listed by name, never
- * by rule: any other scheme may run something (`javascript:`) or open who knows
- * what. Any app on a computer can claim a scheme, so the answer may reach the
- * wrong one; it is no use there without the PKCE verifier.
+ * Desktop apps that take the answer through a link of their own, by that link's
+ * whole address, compared character for character. Never by scheme: an app's
+ * other links do other things (Cursor's `anysphere.cursor-deeplink` installs
+ * servers), and a scheme like `javascript:` runs something. Any app on a
+ * computer can claim a scheme, so the answer may reach the wrong one; it is no
+ * use there without the PKCE verifier. Add one only from its maker's own word.
  */
-const APP_SCHEMES: Readonly<Record<string, string>> = { "cursor:": "Cursor" };
+const APP_CALLBACKS: ReadonlyMap<string, string> = new Map([["cursor://anysphere.cursor-mcp/oauth/callback", "Cursor"]]);
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -36,11 +38,8 @@ export function isLoopbackRedirect(uri: string): boolean {
   return url !== null && url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
 }
 
-/** The desktop app a link of its own opens, or null for any other address. */
-export function appForRedirect(uri: string): string | null {
-  const url = parse(uri);
-  return url && url.host && Object.hasOwn(APP_SCHEMES, url.protocol) ? APP_SCHEMES[url.protocol] : null;
-}
+/** The desktop app this address is the callback of, or null for any other address. */
+export const appForRedirect = (uri: string): string | null => APP_CALLBACKS.get(uri) ?? null;
 
 /** May a client register this address at all? */
 export function isAllowedRedirectUri(uri: string): boolean {

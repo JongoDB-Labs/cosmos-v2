@@ -200,6 +200,16 @@ describe("other apps", () => {
     }
   });
 
+  it("never opens an app's other links, whatever its client lists", async () => {
+    const links = ["cursor://anysphere.cursor-deeplink/mcp/install?name=x&config=y", "cursor://other.extension/oauth/callback"];
+    const client = await prisma.oAuthClient.create({ data: { clientId: randomUUID(), registrationType: "DCR", name: `d ${stamp}`, redirectUris: links } });
+    for (const redirect_uri of links) {
+      const res = await start(pkce().challenge, { client_id: client.clientId, redirect_uri });
+      expect([res.status, res.headers.get("location")], redirect_uri).toEqual([400, null]);
+    }
+    await prisma.oAuthClient.delete({ where: { id: client.id } });
+  });
+
   it("a problem is shown here, not sent to an app's own link nobody has agreed to open", async () => {
     const link = "cursor://anysphere.cursor-mcp/oauth/callback";
     const client = await prisma.oAuthClient.create({ data: { clientId: randomUUID(), registrationType: "DCR", name: `c ${stamp}`, redirectUris: [link] } });

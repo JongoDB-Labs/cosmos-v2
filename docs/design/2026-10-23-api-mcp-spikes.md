@@ -165,8 +165,9 @@ Date: 2027-01-01. Signed in, and tools listed, against a running app: Codex 0.15
 `flow.db.test.ts`; neither app itself has been run against Cosmos yet.
 
 - **One desktop app's own link is allowed as a redirect** (`cursor://`), where §4.2 says https or
-  loopback only. Cursor lists it when it registers itself and uses it in some versions. Schemes are
-  named one by one, and an address still has to match exactly what was registered. Another app on
+  loopback only. Cursor lists it when it registers itself and uses it in some versions. Allowed by
+  its whole address (`cursor://anysphere.cursor-mcp/oauth/callback`), not by scheme: Cursor's
+  other links do other things, such as install a server. Another app on
   the computer could claim the scheme; the code is no use to it without the PKCE verifier.
 - **A registration keeps the addresses Cosmos supports** and leaves the rest out (RFC 7591 §3.2.1),
   rather than being refused for one of them.

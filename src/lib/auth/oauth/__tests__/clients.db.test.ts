@@ -94,7 +94,7 @@ describe("registration", () => {
   it("keeps the addresses it supports of the ones listed, and says which", async () => {
     // What Cursor sends when it registers, plus one nobody supports.
     const uris = ["cursor://anysphere.cursor-mcp/oauth/callback", "https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"];
-    const r = await registerClient({ client_name: `Cursor ${stamp}`, redirect_uris: [...uris, "myapp://cb", "http://evil.test/cb", `https://a.test/${"x".repeat(600)}`] });
+    const r = await registerClient({ client_name: `Cursor ${stamp}`, redirect_uris: [...uris, "cursor://anysphere.cursor-deeplink/mcp/install?name=x", "cursor://other.extension/oauth/callback", "myapp://cb", "http://evil.test/cb", `https://a.test/${"x".repeat(600)}`] });
     expect(r.redirect_uris).toEqual(uris);
     expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { clientId: r.client_id } })).redirectUris).toEqual(uris);
   });

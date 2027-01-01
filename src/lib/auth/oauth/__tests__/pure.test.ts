@@ -22,8 +22,14 @@ describe("redirect addresses", () => {
     const cursor = "cursor://anysphere.cursor-mcp/oauth/callback";
     expect(appForRedirect(cursor)).toBe("Cursor");
     expect(redirectUriRegistered([cursor], cursor)).toBe(true);
-    for (const other of ["cursor://anysphere.cursor-mcp/oauth/callback/", "cursor://other.extension/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback?x=1"]) {
-      expect(redirectUriRegistered([cursor], other), other).toBe(false);
+    for (const other of [
+      "cursor://anysphere.cursor-deeplink/mcp/install?name=x&config=y", "cursor://other.extension/oauth/callback",
+      `${cursor}/`, `${cursor}?x=1`, `${cursor}#x`, `${cursor} `, "CURSOR://anysphere.cursor-mcp/oauth/callback",
+      "cursor://Anysphere.cursor-mcp/oauth/callback", "cursor://anysphere.cursor-mcp:1/oauth/callback", "cursor://anysphere.cursor-mcp/x/../oauth/callback",
+    ]) {
+      expect(isAllowedRedirectUri(other), other).toBe(false);
+      // Even had it got into a client's list.
+      expect(redirectUriRegistered([cursor, other], other), other).toBe(false);
     }
     for (const bad of [
       "cursor:alert(1)", "cursor:///oauth/callback", "cursor://u:p@anysphere.cursor-mcp/cb", "cursor://anysphere.cursor-mcp/cb#x", "cursorx://a/cb",
