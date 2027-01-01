@@ -213,9 +213,9 @@ export function delegatedContext(
   orgId: string,
   userId: string,
   eff: NonNullable<Awaited<ReturnType<typeof loadEffectivePermissions>>>,
-  credential: { scopes: string[]; projectIds: string[] | null },
+  credential: { scopes: string[]; projectIds: string[] | null; viaMcp?: boolean },
 ): AuthContext {
-  const mask = scopeMask(credential.scopes);
+  const mask = scopeMask(credential.scopes, { viaMcp: credential.viaMcp });
   return {
     userId, orgId, orgRole: eff.orgRole,
     permissions: eff.permissions & mask, basePermissions: eff.basePermissions & mask,
@@ -229,6 +229,7 @@ export function delegatedContext(
     // ignored for any key an owner minted.
     isApiKey: true,
     scopes: credential.scopes,
+    ...(credential.viaMcp && { viaMcp: true }),
     abacRules: eff.abacRules,
     // Empty means org-wide, so it must stay UNDEFINED rather than become an
     // empty allowlist — `[]` as a ceiling would deny everything, turning every

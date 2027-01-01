@@ -27,6 +27,20 @@ describe("detectMarkings", () => {
     }
   });
 
+  it.each([
+    "https://fedramp.gov/x", "see http://www.federalregister.gov", "HTTPS://LES.example.com", "http://nfs-server/share", "//fedramp.gov/logo.png",
+    'src="//les.example.com/a.js"', "(//nf-cdn.example.org)", "ftp://federal:8080/", "wss://fed-stream/x", "url:https://federal/x",
+  ])("reads %j as a web address", (text) => {
+    expect(detectMarkings(text)).toBe(false);
+    expect(detectMarkings({ text: `a\n${text}` })).toBe(false);
+  });
+
+  it.each(["SECRET//NF", "S//NF.See below", "U//FED ONLY", "//LES", "// NF", "SECRET//SP-EXPT", "C//PROPIN", "(U//FEDCON)", "//NF see https://a.gov", "Classification://FED ONLY", "Handling: //NF", "Reviews://LES", "https://a.gov S//NF"])(
+    "still reads %j as a marking", (text) => {
+      expect(detectMarkings(text)).toBe(true);
+      expect(detectMarkings({ text: `a\n${text}` })).toBe(true);
+    });
+
   it("treats what it can't read as marked", () => {
     const loop: Record<string, unknown> = {};
     loop.self = loop;

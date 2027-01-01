@@ -2,6 +2,7 @@ import { cosmosTools, type ToolDefinition } from "./tools";
 import { connectorToolDefs, connectorToolNames } from "./connectors";
 import { pluginToolDefs } from "./plugin-tools";
 import { executeTool } from "./tool-executor";
+import { originalsOfMarked, withheldRecords } from "./whole-record.server";
 import { getRuntimeConfig } from "@/lib/runtime-config";
 import { getAgentPolicy } from "./policy";
 import { checkAgentPolicy } from "./policy/enforce";
@@ -652,7 +653,9 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
       }
       // Thread the tenant class + conversation id so the connector dispatch layer
       // (L2) can hard-refuse a commercial-only tool for a gov tenant and AUDIT it.
+      const before: { value?: unknown } = {};
       const output = gateOutput ?? await executeTool(u.name, execInput, {
+        original: before,
         orgId: opts.orgId,
         userId: opts.userId,
         // `scopedAuth`, NOT `opts.auth`: the agent policy's project allowlist rides on the
@@ -668,6 +671,7 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
         // What the confirmed preview bound (an email's final text), from the row.
         ...(confirmedBound !== undefined && { confirmedBound }),
       });
+      const original = before.value ?? output;
       if (creating.has(u.name) && usesSlot(u.name, output)) itemsCreated++;
       // C1 FIX: fold the resolved handles' mint-time ceiling into the result's
       // effective gate ceiling (max-by-rank). Resolving a CUI-minted handle forces
@@ -714,7 +718,7 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
       // Distinct from the `handle_mint` row below, which hashes the WITHHELD structural view
       // (what the model was handed). This row hashes the SOURCE value the gate judged, so the
       // two are telling you different things and both are wanted.
-      logEgressDecision(projected.decision);
+      logEgressDecision(projected.decision.exposed ? { ...projected.decision, withheldCount: withheldRecords(output) } : projected.decision);
       // On WITHHOLD, don't hand the model the opaque placeholder — give it a
       // STRUCTURAL projection (id + allowlisted enums/dates, never free-text/CUI)
       // so it can still orchestrate entities by id under the MAC ceiling.
@@ -729,12 +733,14 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
       // present on a source entity, mint an opaque token and ADD it to the model
       // view (the structural fields stay). The model gets TOKENS, never the values
       // — and can later carry a token into a tool call (resolved above, in-boundary).
-      if (flagOn && !projected.decision.exposed) {
+      // A result shown with some records withheld mints for those records alone.
+      const withheldHere = projected.decision.exposed && withheldRecords(output) > 0;
+      if (flagOn && (!projected.decision.exposed || withheldHere)) {
         const entityType = entityTypeForTool(u.name);
         // Bind THIS result's (possibly handle-raised) ceiling to any handle minted on
         // the withheld structural view, so a downstream resolve of one of these tokens
         // re-gates at ≥ this ceiling too (C1 binding propagates transitively).
-        const aug = await augmentWithHandles(modelView, output, entityType, handleScope, ceiling);
+        const aug = await augmentWithHandles(modelView, withheldHere ? originalsOfMarked(output, original) : original, entityType, handleScope, ceiling);
         modelView = aug.modelView;
         if (aug.minted > 0) {
           // AC-4: record that N withheld CUI fields were minted as opaque handles.
@@ -758,7 +764,7 @@ async function runLoop(opts: RunAgentLoopOptions, forced: { claimed: boolean }):
       // so widening this UI/audit record to the resolved CUI would re-expose it to a
       // surface that only ever shows what the invoking user already sees. Keep it
       // consistent with the existing "userView/arguments → UI" rule.
-      toolCalls.push({ id: u.id, name: u.name, arguments: confirmClass.has(u.name) ? withoutToken(u.input) : u.input, result: output });
+      toolCalls.push({ id: u.id, name: u.name, arguments: confirmClass.has(u.name) ? withoutToken(u.input) : u.input, result: original });
     }
     messages.push({ role: "user", content: toolResultBlocks });
     // A run a Confirm click started stops after its one call, with a fixed

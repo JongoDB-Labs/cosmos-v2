@@ -55,7 +55,7 @@ describe("runAgentLoop (native tool_use)", () => {
       systemPrompt: "sys", initialPrompt: "list projects", conversationId: "c1",
     });
 
-    expect(executeTool).toHaveBeenCalledWith("list_projects", {}, { orgId: "o1", userId: "u1", auth: stubAuth("o1", "u1"), offered: expect.any(Set), tenantClass: "commercial", conversationId: "c1", enabled: { enabledConnectors: null, breadthEnabled: true } });
+    expect(executeTool).toHaveBeenCalledWith("list_projects", {}, { orgId: "o1", userId: "u1", auth: stubAuth("o1", "u1"), offered: expect.any(Set), tenantClass: "commercial", conversationId: "c1", enabled: { enabledConnectors: null, breadthEnabled: true }, original: {} });
     expect(res.text).toBe("You have 2 projects.");
     expect(res.toolCalls).toHaveLength(1);
     expect(res.toolCalls[0].name).toBe("list_projects");
@@ -64,6 +64,26 @@ describe("runAgentLoop (native tool_use)", () => {
     expect(JSON.stringify(secondCallMessages)).toContain("tool_result");
     // commercial + UNCLASSIFIED ceiling => the result is EXPOSED (not withheld).
     expect(JSON.stringify(secondCallMessages)).toContain("p1");
+  });
+
+  it("keeps a marked record's text from the model and on the asker's screen", async () => {
+    runModelTurn
+      .mockResolvedValueOnce({ text: "", toolUses: [{ id: "tu1", name: "list_projects", input: {} }], stopReason: "tool_use" })
+      .mockResolvedValueOnce({ text: "done", toolUses: [], stopReason: "end_turn" });
+    const textWithheld = "This record carries a classification marking. Open it in Cosmos.";
+    executeTool.mockImplementation(async (_n: string, _i: unknown, c: { original?: { value?: unknown } }) => {
+      c.original!.value = { projects: [{ id: "p1", name: "Marked name" }, { id: "p2", name: "Plain name" }] };
+      return { projects: [{ id: "p1", textWithheld }, { id: "p2", name: "Plain name" }] };
+    });
+    const { runAgentLoop } = await import("../agent-loop");
+    const res = await runAgentLoop({
+      orgId: "o1", userId: "u1", auth: stubAuth("o1", "u1"), tenantClass: "commercial",
+      systemPrompt: "sys", initialPrompt: "list projects", conversationId: "c1",
+    });
+    const sent = JSON.stringify(runModelTurn.mock.calls[1][0].messages);
+    expect(sent).toContain("Plain name");
+    expect(sent).not.toContain("Marked name");
+    expect(JSON.stringify(res.toolCalls[0].result)).toContain("Marked name");
   });
 
   it("hands the user's own texts to the tool, so a link tool can tell what the user typed", async () => {

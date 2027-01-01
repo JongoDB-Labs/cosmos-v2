@@ -1,3 +1,4 @@
+import { missingSee } from "@/lib/auth/scope-pairs";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db/client";
@@ -93,6 +94,10 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           ". Remove " + (refused.length === 1 ? "it" : "them") + " and try again.",
       );
     }
+
+    // time:write on its own is an older key's habit, and says what it carries (time:read) in the docs.
+    const half = missingSee(scopes.filter((s) => s !== "time:write"));
+    if (half) throw new ProblemError(400, "invalid_request", `${half.change} needs ${half.see} too. Add it, or remove ${half.change}.`);
 
     const expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
     const expiryProblem = expiryRefusal(expiresAt, standing.managesAll, new Date());

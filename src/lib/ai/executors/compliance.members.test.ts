@@ -35,8 +35,8 @@ import { Permission } from "@/lib/rbac/permissions";
 
 const auth = (over: Partial<AuthContext> = {}): AuthContext => ({
   userId: ME, orgId: ORG, orgRole: OrgRole.MEMBER,
-  permissions: Permission.ORG_READ | Permission.ITEM_READ,
-  basePermissions: Permission.ORG_READ | Permission.ITEM_READ,
+  permissions: Permission.ORG_READ | Permission.PROJECT_READ | Permission.ITEM_READ,
+  basePermissions: Permission.ORG_READ | Permission.PROJECT_READ | Permission.ITEM_READ,
   abacRules: [], ...over,
 });
 const list = (a: AuthContext, input: Record<string, unknown> = {}) =>

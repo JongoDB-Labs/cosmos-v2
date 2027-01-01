@@ -8,7 +8,8 @@ import { allProjectsVisible, consentOrg, loadRequest } from "@/lib/auth/oauth/co
 import { NO_STORE } from "@/lib/auth/oauth/error";
 import { approve } from "@/lib/auth/oauth/grants.server";
 import { withResponseParams } from "@/lib/auth/oauth/redirect-uri";
-import { GRANTABLE_SCOPES, MCP_SCOPE, OFFLINE_SCOPE } from "@/lib/auth/oauth/scopes";
+import { GRANTABLE_SCOPES, MCP_SCOPE, OFFLINE_SCOPE, SCOPE_LABEL, type GrantableScope } from "@/lib/auth/oauth/scopes";
+import { missingSee } from "@/lib/auth/scope-pairs";
 import { ProblemError } from "@/lib/openapi/problem";
 
 const Answer = z.discriminatedUnion("decision", [
@@ -55,6 +56,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const scopes = new Set([...body.scopes, "read" as const]);
     const refused = org.scopes.find((s) => scopes.has(s.scope) && s.refusal);
     if (refused) throw new ProblemError(400, "invalid_request", refused.refusal!);
+
+    const half = missingSee([...scopes]) as { change: GrantableScope; see: GrantableScope } | null;
+    if (half) {
+      throw new ProblemError(400, "invalid_request", `"${SCOPE_LABEL[half.change].title}" needs "${SCOPE_LABEL[half.see].title}" too. Allow both, or neither.`);
+    }
 
     const projectIds = [...new Set(body.projectIds)];
     if (!(await allProjectsVisible(org, projectIds))) {

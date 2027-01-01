@@ -149,6 +149,10 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "Too many draft calls in a minute. Wait a minute, then try again. Nothing was saved.",
   "You have 20 open drafts in this project. Ask the user to finish or discard one first. Nothing was saved.",
   "Access here is limited to some projects, so it can't create one.",
+  "Document not found",
+  "Access here is limited to some projects, so a meeting needs one of them.",
+  "This document carries a classification marking, so its text can't be read here. Open it in Cosmos.",
+  "This records a person's decision or sign-off, so it is done in Cosmos by a person. Nothing was changed.",
 ]);
 
 /** What the model reads for a schema rejection on a withheld result. */

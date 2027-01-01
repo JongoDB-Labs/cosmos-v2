@@ -97,7 +97,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       action: "note.created",
       entity: "note",
       entityId: note.id,
-      metadata: { title: data.title ?? "", visibility: data.visibility } as Record<string, string>,
+      // Not its title: people who read the log may not be able to open the note.
+      metadata: { visibility: data.visibility } as Record<string, string>,
       ipAddress: getIpAddress(request),
     });
 

@@ -2,10 +2,12 @@ import { prisma } from "@/lib/db/client";
 import { z } from "zod";
 import { Permission } from "@/lib/rbac/permissions";
 import { assertPermission, assertProjectRead, loadAuthContext, type ToolContext } from "./_ctx";
-import { documentVisibilityWhere } from "@/lib/files/access";
+import { markedDocuments } from "@/lib/ai/whole-record.server";
+import { keyMay } from "@/lib/rbac/key-role";
+import { documentVisibilityWhere, readableDocument } from "@/lib/files/access";
 
 /**
- * Document executor — read-only listing of a project's ingested documents.
+ * Document executor — lists a project's ingested documents, and reads one.
  * Org+project scoped. Mirrors `api/v1/orgs/[orgId]/projects/[projectId]/documents`
  * (GET). No dedicated DOC permission bit exists, so this uses PROJECT_READ
  * (the same gate the HTTP GET route enforces).
@@ -49,4 +51,48 @@ export async function listDocuments(input: Record<string, unknown>, ctx: ToolCon
     },
   });
   return { count: documents.length, documents };
+}
+
+const readSchema = z.object({ documentId: z.string().uuid(), startAt: z.number().int().min(0).optional() });
+const MAX_TEXT = 40_000;
+
+/**
+ * A document's text, as Cosmos parsed it, in pieces. A marking
+ * anywhere in the file refuses every piece (lib/ai/whole-record.server.ts).
+ */
+export async function getDocument(input: Record<string, unknown>, ctx: ToolContext) {
+  const denied = await assertPermission(ctx, Permission.PROJECT_READ);
+  if (denied) return denied;
+  const parsed = readSchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error);
+  const { documentId, startAt = 0 } = parsed.data;
+  const auth = await loadAuthContext(ctx);
+  const policyDoc = auth && (await readableDocument(ctx.orgId, documentId, auth));
+  if (!auth || !policyDoc) return { error: "Document not found" };
+  // One filed under no project asks what the org library does, ORG_READ, and
+  // is outside whatever projects a caller is limited to.
+  if (!policyDoc.projectId && (auth.projectScope || !keyMay(auth, "PROJECT_READ", "ORG_READ"))) return { error: "Document not found" };
+
+  const document = await prisma.document.findFirst({
+    where: { id: documentId, orgId: ctx.orgId },
+    select: {
+      id: true, projectId: true, title: true, contentType: true, format: true, status: true, pageCount: true,
+      classificationLevel: true, createdAt: true, updatedAt: true,
+      blocks: { where: { ordinal: { gte: startAt } }, orderBy: { ordinal: "asc" }, take: 2_000, select: { ordinal: true, text: true } },
+    },
+  });
+  if (!document) return { error: "Document not found" };
+  if ((await markedDocuments(ctx.orgId, [documentId])).length > 0) {
+    return { error: "This document carries a classification marking, so its text can't be read here. Open it in Cosmos." };
+  }
+  const { blocks, ...rest } = document;
+  let text = "";
+  let nextStartAt: number | null = null;
+  for (const b of blocks) {
+    // One block is always returned, cut if it must be, so reading moves on.
+    if (text && text.length + b.text.length > MAX_TEXT) { nextStartAt = b.ordinal; break; }
+    text += `${text ? "\n\n" : ""}${b.text.slice(0, MAX_TEXT)}`;
+  }
+  if (nextStartAt === null && blocks.length === 2_000) nextStartAt = blocks[blocks.length - 1].ordinal + 1;
+  return { document: { ...rest, text, nextStartAt } };
 }

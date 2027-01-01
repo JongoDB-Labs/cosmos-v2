@@ -53,12 +53,41 @@ describe("ConsentForm", () => {
     expect(screen.getByText("evil.test")).toBeInTheDocument();
   });
 
+  const paired: ConsentOrg = {
+    ...org, scopes: [{ scope: "read", refusal: null }, { scope: "notes:read", refusal: null }, { scope: "program:read", refusal: null }, { scope: "notes:write", refusal: null }, { scope: "program:write", refusal: null }],
+  };
+  const SEE = /^Read meetings, notes and documents/, CHANGE = /^Write meetings and notes/;
+
+  it("ticks seeing with changing, where the person can see it, and lets go of both together", async () => {
+    show({ requested: ["read"] }, [paired]);
+    fireEvent.click(box(CHANGE));
+    expect(box(SEE)).toBeChecked();
+    fireEvent.click(box(SEE));
+    expect(box(CHANGE)).not.toBeChecked();
+    fireEvent.click(box(SEE));
+    expect(box(CHANGE)).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    // What was let go is not sent, and what was never ticked isn't either.
+    expect(sent().scopes).toEqual(["read", "notes:read"]);
+  });
+
+  it("shows an app that asks only to change something as asking to see it too", () => {
+    show({ requested: ["read", "notes:write"] }, [paired]);
+    expect(box(SEE)).toBeChecked();
+    expect(box(CHANGE)).toBeChecked();
+    expect(box(/^See people, boards/)).not.toBeChecked();
+  });
+
   it("names the desktop app it hands the answer to, warns, and says when it's done", async () => {
     show({ redirectsToApp: "Cursor", redirectHost: "anysphere.cursor-mcp", redirectsToThisComputer: false });
-    expect(screen.getByText("Cursor on this computer")).toBeInTheDocument();
+    expect(screen.getByText("the app that opens Cursor links on this computer")).toBeInTheDocument();
     expect(screen.getByText(/can't check which app is asking/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Connected to Cursor");
+    expect(await screen.findByRole("status")).toHaveTextContent("Approved. Finish in Cursor.");
+    // The page can't know that the link opened anything.
+    expect(screen.getByRole("status")).toHaveTextContent("If it didn't open, start again from Cursor.");
+    expect(screen.queryByText(/Connected to/)).toBeNull();
   });
 
   it("starts from what was asked for, and sends what the person left on", async () => {

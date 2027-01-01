@@ -12,7 +12,11 @@ const MARKING_RE = new RegExp(
     "\\bCUI\\b",                                  // CUI token / CUI//SP-... banner
     "\\bFOUO\\b",                                 // For Official Use Only
     "\\bNOFORN\\b",                               // Not Releasable to Foreign Nationals
-    "//\\s*(SP-|FED|PRVCY|PROPIN|FOUO|NF|LES)",   // portion / dissemination control marks
+    // Portion / dissemination control marks. A web address has slashes too: not
+    // after its scheme (https://fedramp.gov), nor when a host name follows slashes
+    // that stand alone (src="//les.example.com"). After a word they are a marking's
+    // own, whatever follows: "SECRET//NF.See below". (The n of a \n is no word.)
+    "(?<!(?:^|[^a-zA-Z0-9]|\\\\[bfnrt])(?:https?|ftp|wss?):)(?:(?<=[a-zA-Z0-9_):])(?<!\\\\[bfnrt])//|//(?!(?:[a-zA-Z0-9_-]+\\.)+[a-zA-Z]{2}))\\s*(?:SP-|FED|PRVCY|PROPIN|FOUO|NF|LES)",
     "\\(LES\\)",                                  // Law Enforcement Sensitive (parenthetical mark)
     "CONTROLLED\\s+UNCLASSIFIED\\s+INFORMATION",
     "LAW\\s+ENFORCEMENT\\s+SENSITIVE",            // LES, spelled out
@@ -23,6 +27,26 @@ const MARKING_RE = new RegExp(
   ].join("|"),
   "i",
 );
+
+/** White space as JavaScript means it (Postgres' follows the locale), or a break as JSON writes it. */
+const GAP = "(?:[\\s\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]|\\\\[bfnrt]|\\\\u[0-9a-f]{4})";
+/**
+ * For Postgres (`~*`): true of any text detectMarkings would call marked, and of
+ * some it wouldn't, so that many megabytes can be passed over where they lie and
+ * only what this picks out is read and judged. Also true of text that stops
+ * partway through a marking, which the next piece of a document may finish.
+ *
+ * No look-ahead or look-behind: those make Postgres some fifty times slower.
+ * Nor a bare CONTROLLED or LAW, which ordinary text is full of.
+ * markings.db.test.ts holds it to missing nothing, and to its speed.
+ */
+export const MARKING_GUARD_SQL = [
+  "(?:^|[^a-zA-Z0-9_]|\\\\[bfnrt]|\\\\u[0-9a-f]{4})(?:CUI|FOUO|NOFORN)(?:[^a-zA-Z0-9_]|$)",
+  `//${GAP}*(?:SP-|FED|PRVCY|PROPIN|FOUO|NF|LES|$)`,
+  "[(]LES[)]",
+  `CONTROLLED${GAP}*(?:${GAP}UNCLASSIFIED|$)`,
+  `LAW${GAP}*(?:${GAP}ENFORCEMENT|$)`,
+].join("|");
 
 /** True if `value` (string, or any value stringified) contains a controlled marking. */
 export function detectMarkings(value: unknown): boolean {

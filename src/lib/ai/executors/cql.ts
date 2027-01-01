@@ -168,10 +168,10 @@ export async function describeCql(input: Record<string, unknown>, ctx: ToolConte
 
   // Values exactly as the editor suggests them: scoped like the resolver, and
   // each `value` is the text that reads back as that value in a query.
-  const values = await suggestValues(auth, { field, prefix: prefix ?? "", limit: 50 });
+  const values = await suggestValues(auth, { field, prefix: prefix ?? "", limit: 50, withRecords: true });
   return {
     field: def ? describeField(def) : `${cf!.key} ("${cf!.name}", custom ${cf!.fieldType.toLowerCase()})`,
     count: values.length,
-    values: values.map((v) => ({ value: v.insert, label: v.label, ...(v.detail ? { detail: v.detail } : {}) })),
+    values: values.map((v) => ({ ...(v.recordId && { id: v.recordId }), value: v.insert, label: v.label, ...(v.detail ? { detail: v.detail } : {}) })),
   };
 }

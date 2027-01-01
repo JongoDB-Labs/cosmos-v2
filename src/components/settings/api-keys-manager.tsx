@@ -32,6 +32,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import type { ApiKeyScope } from "@/lib/auth/api-key-scopes";
+import { withScope } from "@/lib/auth/scope-pairs";
 import {
   API_KEY_LIMITS,
   KEY_INACTIVE_TEXT,
@@ -81,6 +82,10 @@ const SCOPE_LABELS: Record<ApiKeyScope, string> = {
   "audit:read": "Read the audit log",
   "rules:run": "Run checks",
   "projects:create": "Create projects",
+  "notes:read": "Read meetings, notes and documents (AI apps only)",
+  "notes:write": "Write meetings and notes (AI apps only)",
+  "program:read": "Read people, boards, risks and compliance (AI apps only)",
+  "program:write": "Change boards, risks and compliance (AI apps only)",
   mcp: "Use with AI apps (MCP)",
 };
 
@@ -200,9 +205,7 @@ export function ApiKeysManager({
   }
 
   function toggleScope(scope: ApiKeyScope) {
-    setFormScopes((prev) =>
-      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope],
-    );
+    setFormScopes((prev) => [...withScope(prev, scope, !prev.includes(scope))]);
     clearError("scopes");
   }
 

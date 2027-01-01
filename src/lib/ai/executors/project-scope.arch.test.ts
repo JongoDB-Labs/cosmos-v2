@@ -177,7 +177,7 @@ describe("agent tools cannot read past project scoping", () => {
   // are the one meeting-read rule: the project visible AND MEETING_READ passing
   // for it. Pinned in project-read-gate.arch.test.ts.
   const HAS_GATE =
-    /assertProjectRead|assertProjectManage|getReadableProjectIds|visibleProjectIdsForActor|visibleProjectRecordsWhere|canReadMeeting|readableMeetingsWhere/;
+    /assertProjectRead|assertProjectManage|getReadableProjectIds|visibleProjectIdsForActor|visibleProjectRecordsWhere|canReadMeeting|readableMeetingsWhere|readableDocument/;
   // `assertProjectVisible` is only the visibility half of assertProjectRead:
   // it asks no action and no access rule. It counts only beside a call that
   // asks the action with the row's own attributes (create_work_item asks

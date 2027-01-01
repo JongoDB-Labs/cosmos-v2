@@ -30,11 +30,18 @@ export const API_KEY_SCOPES = [
   "audit:read",
   "rules:run",
   "projects:create",
+  "notes:read",
+  "notes:write",
+  "program:read",
+  "program:write",
   "mcp",
 ] as const;
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
-const SCOPE_MASK: Record<ApiKeyScope, bigint> = {
+/** The scopes that mean something only at the MCP endpoint (MCP_MASK). */
+type McpOnlyScope = "notes:read" | "notes:write" | "program:read" | "program:write";
+
+const SCOPE_MASK: Record<Exclude<ApiKeyScope, McpOnlyScope>, bigint> = {
   // COMMENT_READ belongs in `read` for the same reason the others do: a
   // conversation is part of reading an item, and without it a key could POST a
   // comment (with items:write) and then be denied its own reply on the way back
@@ -99,10 +106,39 @@ const SCOPE_MASK: Record<ApiKeyScope, bigint> = {
   mcp: 0n,
 };
 
+/**
+ * What the MCP-only scopes add, at /api/mcp and nowhere else. There a fixed
+ * list of tools decides what the bits are used for. On the REST API most
+ * routes ask for a bit alone, and these bits open more than their names say:
+ * MEETING_READ would let a key send Outlook invites, BOARD_UPDATE delete a
+ * status. So a key carrying one of these gets nothing for it there.
+ */
+const MCP_MASK: Record<McpOnlyScope, bigint> = {
+  // Meetings, notes and documents: what people wrote down, a person's own
+  // private notes included. Apart from `read`, so an app that works tickets needn't see them.
+  "notes:read": Permission.PROJECT_READ | Permission.ITEM_READ | Permission.MEETING_READ | Permission.NOTE_READ,
+  "notes:write":
+    Permission.MEETING_READ | Permission.MEETING_CREATE | Permission.MEETING_UPDATE |
+    Permission.NOTE_READ | Permission.NOTE_CREATE | Permission.NOTE_UPDATE,
+  // Running the program: people, boards, ceremonies, the risk, blocker,
+  // deliverable and change registers, and compliance controls.
+  "program:read":
+    Permission.PROJECT_READ | Permission.ITEM_READ | Permission.SPRINT_READ |
+    Permission.BOARD_READ | Permission.ANALYTICS_READ | Permission.COMPLIANCE_READ,
+  "program:write":
+    Permission.PROJECT_READ | Permission.PROJECT_UPDATE | Permission.ITEM_READ | Permission.ITEM_CREATE |
+    Permission.ITEM_UPDATE | Permission.COMMENT_CREATE | Permission.OKR_READ | Permission.OKR_UPDATE |
+    Permission.SPRINT_READ | Permission.SPRINT_CREATE |
+    Permission.BOARD_READ | Permission.BOARD_CREATE | Permission.BOARD_UPDATE |
+    Permission.ANALYTICS_READ | Permission.COMPLIANCE_READ | Permission.COMPLIANCE_MANAGE,
+};
+
 /** OR together the bit-masks for the given scope names; unknown scopes contribute
- *  nothing (0n) so an untrusted scope string can never widen the grant. */
-export function scopeMask(scopes: string[]): bigint {
-  return scopes.reduce((m, s) => m | (SCOPE_MASK[s as ApiKeyScope] ?? 0n), 0n);
+ *  nothing (0n) so an untrusted scope string can never widen the grant. `viaMcp`
+ *  only for a credential verified at the MCP endpoint. */
+export function scopeMask(scopes: string[], { viaMcp = false } = {}): bigint {
+  const masks: Partial<Record<string, bigint>> = viaMcp ? { ...SCOPE_MASK, ...MCP_MASK } : SCOPE_MASK;
+  return scopes.reduce((m, s) => m | (masks[s] ?? 0n), 0n);
 }
 
 /**
@@ -127,6 +163,8 @@ const IMPLIES: Partial<Record<ApiKeyScope, ApiKeyScope[]>> = {
   // Narrowing it is a future, announced change (API changelog), never silent.
   "documents:write": ["read", "items:write", "planning:write"],
   "time:write": ["time:read"],
+  // notes:write and program:write imply nothing: who was asked for the two
+  // separately may have said no to one (scope-pairs.ts).
 };
 
 /** A token's scopes plus everything they imply. Unknown strings drop out. */

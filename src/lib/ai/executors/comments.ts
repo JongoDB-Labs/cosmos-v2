@@ -115,6 +115,7 @@ export async function listComments(
       content: true,
       createdAt: true,
       updatedAt: true,
+      editedAt: true,
     },
   });
   return { count: comments.length, comments };

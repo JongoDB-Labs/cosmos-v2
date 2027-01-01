@@ -28,6 +28,7 @@ import { memberToolCtx } from "@/lib/testing/tool-auth";
 import { Permission, maskToDb } from "@/lib/rbac/permissions";
 import type { ToolContext } from "./_ctx";
 import { deleteNote, shareNote, updateNote } from "./notes";
+import { POST as noteCreateRoute } from "@/app/api/v1/orgs/[orgId]/notes/route";
 import { DELETE as noteDeleteRoute, PUT as noteRoute } from "@/app/api/v1/orgs/[orgId]/notes/[noteId]/route";
 
 const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -161,4 +162,20 @@ describe("an access rule over a note binds Cosmo as it binds the app", () => {
     expect(await deleteNote({ noteId: theirs }, control)).toMatchObject({ deleted: true, id: theirs });
     expect(await exists(theirs)).toBe(false);
   });
+});
+
+it("the app's own routes keep a private note's words out of the audit log: writing, editing and deleting it", async () => {
+  getAuthContext.mockResolvedValue(control.auth);
+  const secret = "zzprivate title";
+  const res = await noteCreateRoute(
+    new NextRequest("http://localhost/x", { method: "POST", body: JSON.stringify({ title: secret, content: secret, visibility: "PRIVATE" }), headers: { "Content-Type": "application/json" } }),
+    { params: Promise.resolve({ orgId }) } as never,
+  );
+  expect(res.status).toBe(201);
+  const { id } = await prisma.note.findFirstOrThrow({ where: { orgId, title: secret } });
+  expect((await routeStatus(control, id, { title: `${secret} two`, content: secret })).status).toBe(200);
+  expect((await routeDelete(control, id)).status).toBe(204);
+  const rows = await prisma.auditLog.findMany({ where: { orgId, entityId: id }, select: { action: true, metadata: true } });
+  expect(rows.map((r) => r.action).sort()).toEqual(["note.created", "note.deleted", "note.updated"]);
+  expect(JSON.stringify(rows)).not.toContain("zzprivate");
 });

@@ -1,6 +1,7 @@
 import { ZodError } from "zod";
 import { hasPermission, type PermissionKey } from "@/lib/rbac/permissions";
 import { requireProjectRead, requireProjectVisible } from "@/lib/rbac/require-project-read";
+import { keyMay } from "@/lib/rbac/key-role";
 import { requireProjectManage } from "@/lib/rbac/require-project-manage";
 import { ConflictError, ForbiddenError, NotFoundError, type AuthContext } from "@/lib/rbac/check";
 import { ProblemError } from "@/lib/openapi/problem";
@@ -40,6 +41,16 @@ export interface ToolContext {
    * only a link that appears here.
    */
   userTexts?: readonly string[];
+  /**
+   * Filled with the result before marked records lose their text. Only for what
+   * stays inside Cosmos (the asker's own screen, minting handles), never a model.
+   */
+  original?: { value?: unknown };
+  /**
+   * The caller is an app outside Cosmos: a tool must not reach another service
+   * (someone's Outlook or Teams) for it, and refuses what would.
+   */
+  insideCosmosOnly?: boolean;
   /**
    * What a confirmed preview bound for this call (an email's final text and
    * thread), set by the confirmation step from the stored preview, never from
@@ -108,6 +119,20 @@ export async function assertPermission(
     return { error: "Insufficient permissions" };
   }
   return null;
+}
+
+/**
+ * `assertPermission` where no scope carries the session's bit (ORG_READ): a
+ * person needs `sessionBit`; a key or connected app needs `keyBit` in its
+ * scopes, and its person `sessionBit`. The routes' own rule (`keyMay`).
+ */
+export async function assertKeyMay(
+  ctx: ToolContext,
+  keyBit: PermissionKey,
+  sessionBit: PermissionKey,
+): Promise<{ error: string } | null> {
+  const auth = callerAuth(ctx);
+  return auth && keyMay(auth, keyBit, sessionBit) ? null : { error: "Insufficient permissions" };
 }
 
 /**

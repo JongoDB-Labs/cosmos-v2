@@ -109,3 +109,29 @@ describe("a register comment is reached only through its subject's project", () 
     expect((await pmPatch(patch("changed"), pmAt(projectB, onB))).status).toBe(200);
   });
 });
+
+// People read comment times as evidence, so an edit has to leave its mark.
+describe("an edit is recorded as one, on either kind of comment", () => {
+  const kinds = {
+    "a work item's": async () => {
+      const ids = await commentOn(projectB);
+      return { id: ids.commentId, edit: (text: string) => PATCH(patch(text), at(projectB, ids)) };
+    },
+    "a register's": async () => {
+      const id = (await prisma.comment.create({ data: { orgId, subjectType: "project", subjectId: projectB, authorId: author, content: "original" } })).id;
+      return { id, edit: (text: string) => pmPatch(patch(text), { params: Promise.resolve({ orgId, projectId: projectB, commentId: id }) }) };
+    },
+  };
+  it.each(Object.keys(kinds) as (keyof typeof kinds)[])("%s", async (kind) => {
+    h.ctx = member(author);
+    const { id, edit } = await kinds[kind]();
+    const editedAt = async () => (await prisma.comment.findUniqueOrThrow({ where: { id } })).editedAt;
+    expect(await editedAt()).toBeNull();
+    // Saving the same words again is not an edit.
+    expect((await edit("original")).status).toBe(200);
+    expect(await editedAt()).toBeNull();
+    const before = Date.now();
+    expect((await edit("changed")).status).toBe(200);
+    expect((await editedAt())!.getTime()).toBeGreaterThanOrEqual(before - 1000);
+  });
+});

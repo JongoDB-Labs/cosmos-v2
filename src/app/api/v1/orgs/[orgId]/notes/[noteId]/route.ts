@@ -204,7 +204,8 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       action: "note.deleted",
       entity: "note",
       entityId: noteId,
-      metadata: { title: existing.title } as Record<string, string>,
+      // Not its title: people who read the log may not have been able to open it.
+      metadata: { visibility: existing.visibility } as Record<string, string>,
       ipAddress: getIpAddress(request),
     });
 

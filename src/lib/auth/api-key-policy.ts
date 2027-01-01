@@ -14,6 +14,7 @@
 import type { OrgRole } from "@prisma/client";
 import { Permission, hasPermission } from "@/lib/rbac/permissions";
 import { API_KEY_SCOPES, scopeMask, type ApiKeyScope } from "./api-key-scopes";
+import { missingSee } from "./scope-pairs";
 
 export const API_KEY_LIMITS = {
   /** Unexpired keys one person may hold in one org. */
@@ -200,8 +201,8 @@ export const MINT_REFUSAL_TEXT: Record<KeyInactiveReason, string> = {
  * TIME_READ), so a write scope's read bits say nothing about whether its owner
  * can write.
  */
-const READ_ONLY_SCOPES: readonly ApiKeyScope[] = ["read", "time:read"];
-const READ_ONLY_MASK = scopeMask([...READ_ONLY_SCOPES]);
+const READ_ONLY_SCOPES: readonly ApiKeyScope[] = ["read", "time:read", "notes:read", "program:read"];
+const READ_ONLY_MASK = scopeMask([...READ_ONLY_SCOPES], { viaMcp: true });
 
 /**
  * `members:read` adds no permission bits: it lets a key see the email addresses
@@ -231,6 +232,10 @@ export const SCOPE_PURPOSE: Record<ApiKeyScope, string> = {
   "audit:read": "read the audit log",
   "rules:run": "run checks",
   "projects:create": "create projects",
+  "notes:read": "read meetings, notes and documents",
+  "notes:write": "write meetings and notes",
+  "program:read": "see people, boards, risks and compliance",
+  "program:write": "change boards, risks or compliance",
   mcp: "be used by an AI app through MCP",
 };
 
@@ -247,10 +252,17 @@ export const SCOPE_PURPOSE: Record<ApiKeyScope, string> = {
  */
 export function scopeGrantable(permissions: bigint, scope: ApiKeyScope): boolean {
   if (scope === "members:read") return EVERY_SESSION_SEES_MEMBER_EMAILS;
+  // Useless without its other half (scope-pairs.ts), so not offered where that isn't.
+  const half = missingSee([scope]);
+  if (half && !scopeGrantable(permissions, half.see as ApiKeyScope)) return false;
   // Grants nothing by itself; the org's MCP switch decides whether it works.
   if (scope === "mcp") return true;
-  if (READ_ONLY_SCOPES.includes(scope)) return (permissions & scopeMask([scope])) !== 0n;
-  return (permissions & scopeMask([scope]) & ~READ_ONLY_MASK) !== 0n;
+  if (scope === "read") return (permissions & scopeMask(["read"])) !== 0n;
+  // What it adds to `read`: several carry the project bits their tools also need.
+  if (READ_ONLY_SCOPES.includes(scope)) return (permissions & scopeMask([scope], { viaMcp: true }) & ~scopeMask(["read"])) !== 0n;
+  // program:write carries the bits for filing items and comments too, which are not what it is named for.
+  const beside = scope === "program:write" ? scopeMask(["items:write"]) : 0n;
+  return (permissions & scopeMask([scope], { viaMcp: true }) & ~READ_ONLY_MASK & ~beside) !== 0n;
 }
 
 /** Null when the person may put `scope` on a key; otherwise a short reason, from their side. */

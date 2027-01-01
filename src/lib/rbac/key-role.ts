@@ -18,8 +18,8 @@ import type { ResourceAttributes } from "@/lib/abac/engine";
  * key's own scopes would grant `bit`. Pass the bit closest to what the role
  * would allow; where no scope grants it, a key never acts by role.
  */
-export function roleCountsFor(ctx: Pick<AuthContext, "isApiKey" | "scopes">, bit: bigint): boolean {
-  return !ctx.isApiKey || hasPermission(scopeMask(ctx.scopes ?? []), bit);
+export function roleCountsFor(ctx: Pick<AuthContext, "isApiKey" | "scopes" | "viaMcp">, bit: bigint): boolean {
+  return !ctx.isApiKey || hasPermission(scopeMask(ctx.scopes ?? [], { viaMcp: ctx.viaMcp }), bit);
 }
 
 /**

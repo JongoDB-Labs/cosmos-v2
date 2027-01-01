@@ -1,3 +1,4 @@
+import { signOffRefusal } from "./_sign-off";
 import { prisma } from "@/lib/db/client";
 import {
   RiskStatus,
@@ -211,6 +212,8 @@ export async function updateRisk(input: Record<string, unknown>, ctx: ToolContex
   // way, so a refusal never confirms the row is real.
   const outOfScope = await assertProjectManage(ctx, existing.projectId, Permission.PROJECT_UPDATE);
   if (outOfScope) return outOfScope;
+  const signOff = signOffRefusal(ctx, "risk", { from: existing.status, to: data.status });
+  if (signOff) return signOff;
 
   // Recompute score + level when either driver changes (matches the route).
   const likelihood = data.likelihood ?? existing.likelihood;
@@ -640,6 +643,8 @@ export async function createDeliverable(input: Record<string, unknown>, ctx: Too
 
   const outOfScope = await assertProjectManage(ctx, data.projectId, Permission.PROJECT_UPDATE);
   if (outOfScope) return outOfScope;
+  const signOff = signOffRefusal(ctx, "deliverable", { to: data.status });
+  if (signOff) return signOff;
 
   const created = await prisma.deliverable.create({
     data: {
@@ -708,6 +713,8 @@ export async function updateDeliverable(input: Record<string, unknown>, ctx: Too
   // way, so a refusal never confirms the row is real.
   const outOfScope = await assertProjectManage(ctx, existing.projectId, Permission.PROJECT_UPDATE);
   if (outOfScope) return outOfScope;
+  const signOff = signOffRefusal(ctx, "deliverable", { from: existing.status, to: data.status });
+  if (signOff) return signOff;
 
   const updated = await prisma.deliverable.update({
     where: { id: existing.id },
@@ -725,8 +732,14 @@ export async function updateDeliverable(input: Record<string, unknown>, ctx: Too
   });
   await logPmFieldChanges(
     { orgId: ctx.orgId, subjectType: "deliverable", subjectId: existing.id, userId: ctx.userId },
-    { title: existing.title, status: existing.status, clin: existing.clin, owner: existing.owner, escalate: existing.escalate },
-    { title: updated.title, status: updated.status, clin: updated.clin, owner: updated.owner, escalate: updated.escalate },
+    {
+      title: existing.title, status: existing.status, clin: existing.clin, owner: existing.owner, escalate: existing.escalate,
+      description: existing.description, baselineDue: existing.baselineDue, actualSubmission: existing.actualSubmission,
+    },
+    {
+      title: updated.title, status: updated.status, clin: updated.clin, owner: updated.owner, escalate: updated.escalate,
+      description: data.description !== undefined ? data.description : existing.description, baselineDue: updated.baselineDue, actualSubmission: updated.actualSubmission,
+    },
   );
   return { updated: true, id: updated.id, deliverable: updated };
 }
@@ -784,6 +797,8 @@ export async function createChangeRequest(input: Record<string, unknown>, ctx: T
 
   const outOfScope = await assertProjectManage(ctx, data.projectId, Permission.PROJECT_UPDATE);
   if (outOfScope) return outOfScope;
+  const signOff = signOffRefusal(ctx, "change_request", { to: data.status });
+  if (signOff) return signOff;
 
   const created = await prisma.changeRequest.create({
     data: {
@@ -856,6 +871,8 @@ export async function updateChangeRequest(input: Record<string, unknown>, ctx: T
   // way, so a refusal never confirms the row is real.
   const outOfScope = await assertProjectManage(ctx, existing.projectId, Permission.PROJECT_UPDATE);
   if (outOfScope) return outOfScope;
+  const signOff = signOffRefusal(ctx, "change_request", { from: existing.status, to: data.status });
+  if (signOff) return signOff;
 
   const updated = await prisma.changeRequest.update({
     where: { id: existing.id },

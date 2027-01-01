@@ -61,6 +61,7 @@ const TABLE_NAMED_IN: Record<string, string> = {
   "src/lib/rag/embed.ts": "the type of the table storeEmbedding UPDATEs; it sets only `embedding` on a row that exists",
   "src/lib/integrations/microsoft/teams-link.server.ts": "UPDATEs that record or forget a meeting's Teams link",
   "src/lib/ai/executors/rag.ts": "a SELECT for vector search over meetings",
+  "src/lib/ai/whole-record.server.ts": "a SELECT that says which kinds of record some ids are",
 };
 /** Where a `meeting`/`meetings` key is a write: under one of these keys, or in a call to one. */
 const WRITE_KEY = /^(?:data|create|createMany|createManyAndReturn|update|updateMany|upsert|connectOrCreate)$/;

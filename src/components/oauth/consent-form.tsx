@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { jsonFetch } from "@/lib/query/json-fetcher";
-import { SCOPE_LABEL, type GrantableScope } from "@/lib/auth/oauth/scopes";
+import { isReadScope, SCOPE_LABEL, type GrantableScope } from "@/lib/auth/oauth/scopes";
+import { withScope } from "@/lib/auth/scope-pairs";
 import type { ConsentDescription, ConsentOrg } from "@/lib/auth/oauth/consent.server";
 
 /** Replaced in tests: jsdom can't navigate. */
@@ -24,7 +25,9 @@ export function ConsentForm({
   navigate?: (url: string) => void;
 }) {
   const [orgId, setOrgId] = useState(orgs[0]?.id ?? "");
-  const [chosen, setChosen] = useState<ReadonlySet<GrantableScope>>(new Set<GrantableScope>(["read", ...request.requested]));
+  const [chosen, setChosen] = useState<ReadonlySet<GrantableScope>>(() =>
+    // An app that asks only to change something is shown asking to see it too.
+    request.requested.reduce<Set<GrantableScope>>((all, scope) => withScope(all, scope, true), new Set<GrantableScope>(["read"])));
   const [limited, setLimited] = useState(false);
   const [projectIds, setProjectIds] = useState<string[]>([]);
   const [offline, setOffline] = useState(true);
@@ -40,7 +43,7 @@ export function ConsentForm({
   });
 
   const destination = request.redirectsToApp
-    ? `${request.redirectsToApp} on this computer`
+    ? `the app that opens ${request.redirectsToApp} links on this computer`
     : request.redirectsToThisComputer ? "an app on this computer" : request.redirectHost;
 
 
@@ -71,9 +74,9 @@ export function ConsentForm({
   if (done) {
     return (
       <div role="status">
-        <h1 className="text-lg font-semibold">{done === "approve" ? `Connected to ${request.redirectsToApp}` : "Not connected"}</h1>
+        <h1 className="text-lg font-semibold">{done === "approve" ? `Approved. Finish in ${request.redirectsToApp}.` : "Not connected"}</h1>
         <p className="mt-2 text-sm text-[var(--text-muted)]">
-          {request.redirectsToApp} should have opened. Go back to it; you can close this page.
+          {done === "approve" ? `If it didn't open, start again from ${request.redirectsToApp}.` : `Nothing was shared with ${request.redirectsToApp}.`} You can close this page.
         </p>
       </div>
     );
@@ -119,30 +122,28 @@ export function ConsentForm({
             )}
           </div>
 
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-medium">It will be able to, as you:</legend>
-            {org.scopes.map(({ scope, refusal }) => {
-              const fixed = scope === "read";
-              return (
-                <label key={scope} className="flex items-start gap-3 text-sm">
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={refusal === null && chosen.has(scope)}
-                    disabled={fixed || refusal !== null || busy !== null}
-                    onChange={(e) => {
-                      const next = new Set(chosen);
-                      if (e.target.checked) next.add(scope); else next.delete(scope);
-                      setChosen(next);
-                    }}
-                  />
-                  <span>
-                    <span className="block font-medium">{SCOPE_LABEL[scope].title}</span>
-                    <span className="block text-[var(--text-muted)]">{refusal ?? SCOPE_LABEL[scope].detail}</span>
-                  </span>
-                </label>
-              );
-            })}
-          </fieldset>
+          {(["see", "change"] as const).map((group) => (
+            <fieldset key={group} className="space-y-3">
+              <legend className="text-sm font-medium">{group === "see" ? "It will be able to see, as you:" : "And to change, as you:"}</legend>
+              {org.scopes.filter(({ scope }) => isReadScope(scope) === (group === "see")).map(({ scope, refusal }) => {
+                const fixed = scope === "read";
+                return (
+                  <label key={scope} className="flex items-start gap-3 text-sm">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={refusal === null && chosen.has(scope)}
+                      disabled={fixed || refusal !== null || busy !== null}
+                      onChange={(e) => setChosen(withScope(chosen, scope, e.target.checked))}
+                    />
+                    <span>
+                      <span className="block font-medium">{SCOPE_LABEL[scope].title}</span>
+                      <span className="block text-[var(--text-muted)]">{refusal ?? SCOPE_LABEL[scope].detail}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          ))}
 
           <div className="space-y-2">
             <label className="flex items-start gap-3 text-sm">

@@ -15,7 +15,7 @@ export const commentTools: ToolDefinition[] = [
   },
   {
     name: "list_comments",
-    description: "List all comments on a work item, oldest first.",
+    description: "List all comments on a work item, oldest first. `editedAt` is when its words last changed, null if no edit is recorded. Edits made before Cosmos 2.599.0 were not recorded, so for an older comment compare `updatedAt` with `createdAt`.",
     input_schema: {
       type: "object",
       properties: {

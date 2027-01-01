@@ -55,7 +55,7 @@ const NATIVE_EXPOSABLE_FIELDS: Record<string, readonly string[]> = {
   note: ["id", "visibility", "authorId", "createdAt", "updatedAt"],
   // addComment/listComments return `id, workItemId?, authorId, createdAt, updatedAt`.
   // `content`/`contentPreview` are CUI → excluded.
-  comment: ["id", "workItemId", "authorId", "createdAt", "updatedAt"],
+  comment: ["id", "workItemId", "authorId", "createdAt", "updatedAt", "editedAt"],
   // listTimeEntries returns `billableType` (enum) + `status` (enum), NOT booleans
   // `billable`/`approved` (FIX C). `rate`/`client`/`description` are money/PII/content.
   time_entry: [
@@ -328,7 +328,7 @@ const NATIVE_TOOL_ENTITY: Record<string, string> = {
   // excluded by the same entry that already excludes it for its sibling.
   archive_work_item: "work_item",
   list_transitions: "work_item_transition", transition_item: "work_item",
-  list_notes: "note",
+  list_notes: "note", get_note: "note",
   create_note: "note", update_note: "note", share_note: "note", delete_note: "note",
   add_comment: "comment", list_comments: "comment", delete_comment: "comment",
   log_time: "time_entry", list_time_entries: "time_entry",
@@ -362,7 +362,7 @@ const NATIVE_TOOL_ENTITY: Record<string, string> = {
   // Feedback (title/description withheld for gov — see feedback exposable comment).
   list_feedback: "feedback", create_feedback: "feedback", set_feedback_status: "feedback",
   // Meetings.
-  list_meetings: "meeting", create_meeting: "meeting",
+  list_meetings: "meeting", get_meeting: "meeting", create_meeting: "meeting",
   update_meeting: "meeting", delete_meeting: "meeting",
   // Goals + KPIs.
   list_goals: "goal", create_goal: "goal", update_goal: "goal",
@@ -371,7 +371,7 @@ const NATIVE_TOOL_ENTITY: Record<string, string> = {
   list_item_links: "work_item_link", link_items: "work_item_link", unlink_items: "work_item_link",
   // Boards + documents (read).
   list_boards: "board", get_board: "board", create_board: "board",
-  update_board: "board", set_board_columns: "board", delete_board: "board", list_documents: "document",
+  update_board: "board", set_board_columns: "board", delete_board: "board", list_documents: "document", get_document: "document",
   // Saved views + sprint ceremonies. Promoting an action item answers with the
   // work item it filed.
   list_saved_views: "saved_view", create_saved_view: "saved_view", update_saved_view: "saved_view",
@@ -410,6 +410,9 @@ export function entityTypeForTool(toolName: string): string | undefined {
 
 const WITHHELD = { withheld: true as const, ref: "withheld:structural" };
 
+/** Fields whose "not set" says something: a comment with no edit time has no recorded edit. */
+const NULL_IS_AN_ANSWER = new Set(["editedAt"]);
+
 function projectOne(value: unknown, fields: readonly string[]): unknown {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return WITHHELD;
   const src = value as Record<string, unknown>;
@@ -419,7 +422,10 @@ function projectOne(value: unknown, fields: readonly string[]): unknown {
     // Only keep allowlisted SCALARS (string id/enum/iso-date, number, boolean).
     // Drop nested objects/arrays even if the key is allowlisted — they could
     // carry un-allowlisted CUI. (A scalar allowlisted field is safe by construction.)
+    if (v === null && NULL_IS_AN_ANSWER.has(f)) out[f] = null;
     if (v === null || v === undefined) continue;
+    // Executors return Prisma's Dates, not strings: the same date either way.
+    if (v instanceof Date) { out[f] = v.toISOString(); continue; }
     const t = typeof v;
     if (t === "string" || t === "number" || t === "boolean") out[f] = v;
   }

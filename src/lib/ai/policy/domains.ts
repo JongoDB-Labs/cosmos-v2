@@ -84,6 +84,7 @@ export const TOOL_DOMAIN: Record<string, AgentDomain> = {
 
   // ── notes ───────────────────────────────────────────────────────────────────
   list_notes: "notes",
+  get_note: "notes",
   create_note: "notes",
   update_note: "notes",
   share_note: "notes",
@@ -175,7 +176,9 @@ export const TOOL_DOMAIN: Record<string, AgentDomain> = {
   set_board_columns: "projects",
   delete_board: "projects",
   list_documents: "projects",
+  get_document: "projects",
   list_meetings: "projects",
+  get_meeting: "projects",
   create_meeting: "projects",
   update_meeting: "projects",
   delete_meeting: "projects",

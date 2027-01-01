@@ -357,6 +357,7 @@ export async function getCeremonyPayload(
   const alreadyPlanned = nextPlannedSprint(interval, siblings);
   const nextSprint = alreadyPlanned
     ? {
+        id: alreadyPlanned.id,
         name: alreadyPlanned.name,
         startDate: alreadyPlanned.startDate.toISOString(),
         endDate: alreadyPlanned.endDate.toISOString(),

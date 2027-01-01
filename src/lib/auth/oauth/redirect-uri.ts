@@ -15,7 +15,9 @@
  * other links do other things (Cursor's `anysphere.cursor-deeplink` installs
  * servers), and a scheme like `javascript:` runs something. Any app on a
  * computer can claim a scheme, so the answer may reach the wrong one; it is no
- * use there without the PKCE verifier. Add one only from its maker's own word.
+ * use to an app that didn't start the request, which has no PKCE verifier for
+ * it. PKCE protects only a flow the real app started: one that another app
+ * began is that app's to finish. Add one only from its maker's own word.
  */
 const APP_CALLBACKS: ReadonlyMap<string, string> = new Map([["cursor://anysphere.cursor-mcp/oauth/callback", "Cursor"]]);
 
