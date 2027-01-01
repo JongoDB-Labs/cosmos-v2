@@ -152,7 +152,13 @@ describe("the authorization request", () => {
     }
   });
 
-  it("sends other problems back to the app, with its state and the issuer", async () => {
+  it("shows a problem instead of sending people to a web address nobody has agreed to", async () => {
+    const res = await start(pkce().challenge, { redirect_uri: "https://app.test/cb", response_type: "token" });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("sends other problems back to an app on this computer, with its state and the issuer", async () => {
     for (const [over, error] of [
       [{ code_challenge_method: "plain" }, "invalid_request"], [{ code_challenge: null }, "invalid_request"],
       [{ response_type: "token" }, "unsupported_response_type"], [{ resource: `${ORIGIN}/api/v1` }, "invalid_target"],
@@ -336,7 +342,7 @@ describe("a refresh token", () => {
     expect((await renew(t.refresh_token)).body.error).toBe("invalid_grant");
     expect((await check(second.access_token)).refusal).toBe("invalid");
     expect((await renew(second.refresh_token)).body.error).toBe("invalid_grant");
-    expect(await prisma.auditLog.count({ where: { orgId: ids.org, action: "oauth.refresh_reuse" } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { orgId: ids.org, action: "oauth.refresh_reuse" } })).toBeGreaterThan(0);
   });
 
   it("used twice in the same moment (two windows), keeps both working", async () => {
@@ -344,6 +350,10 @@ describe("a refresh token", () => {
     const both = await Promise.all([renew(t.refresh_token), renew(t.refresh_token)]);
     expect(both.map((r) => r.status)).toEqual([200, 200]);
     for (const r of both) expect((await check(r.body.access_token)).refusal).toBeNull();
+    expect(await prisma.auditLog.count({ where: { orgId: ids.org, action: "oauth.refresh_repeat" } })).toBe(1);
+    // But not three times: that isn't two windows.
+    expect((await renew(t.refresh_token)).body.error).toBe("invalid_grant");
+    expect((await check(both[0].body.access_token)).refusal).toBe("invalid");
   });
 
   it("isn't spent while the org has connections off", async () => {

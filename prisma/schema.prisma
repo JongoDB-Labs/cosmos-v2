@@ -3580,8 +3580,10 @@ model OAuthToken {
   /// SHA-256 of its secret half.
   tokenHash String         @map("token_hash")
   expiresAt DateTime       @map("expires_at")
-  /// A refresh token is used once. Seen again after this, the grant is revoked.
-  usedAt    DateTime?      @map("used_at")
+  /// A refresh token is used once. One repeat within seconds is allowed
+  /// (repeatedAt); any other ends the grant.
+  usedAt     DateTime?     @map("used_at")
+  repeatedAt DateTime?     @map("repeated_at")
   createdAt DateTime       @default(now()) @map("created_at")
 
   grant OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)

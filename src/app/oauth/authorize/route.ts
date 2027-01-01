@@ -4,7 +4,7 @@ import { getPublicOrigin } from "@/lib/auth/public-url";
 import { resolveClient } from "@/lib/auth/oauth/clients.server";
 import { OAuthError } from "@/lib/auth/oauth/error";
 import { mcpResource, oauthRateLimited } from "@/lib/auth/oauth/http";
-import { redirectUriRegistered, withResponseParams } from "@/lib/auth/oauth/redirect-uri";
+import { isLoopbackRedirect, redirectUriRegistered, withResponseParams } from "@/lib/auth/oauth/redirect-uri";
 import { DEFAULT_SCOPES, parseScope } from "@/lib/auth/oauth/scopes";
 import { isS256Challenge, REQUEST_SECONDS } from "@/lib/auth/oauth/tokens";
 
@@ -15,9 +15,10 @@ const NO_STORE = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"
  * goes to the consent page, which asks them to sign in first if they need to.
  * Nothing is granted here, and no session is read.
  *
- * Until the client and its redirect address are known to be real, a problem is
- * shown here; sending it to an unchecked address would make this an open
- * redirect. After that, problems go back to the app (RFC 6749 §4.1.2.1).
+ * A problem goes back to the app only when the app is on this computer.
+ * Anyone can register a client with any https address, so redirecting there
+ * before a person has agreed to anything would let a link to Cosmos send
+ * people anywhere (RFC 9700 §4.11.2). Those problems are shown here instead.
  */
 export async function GET(request: NextRequest) {
   const limited = oauthRateLimited(request, "authorize");
@@ -64,7 +65,7 @@ export async function GET(request: NextRequest) {
   } catch (e) {
     const err = e instanceof OAuthError ? e : new OAuthError("server_error", "Something went wrong. Try again.");
     if (!(e instanceof OAuthError)) console.error("[oauth] authorize", e instanceof Error ? e.message : "unknown error");
-    if (back) {
+    if (back && isLoopbackRedirect(back.uri)) {
       return NextResponse.redirect(
         withResponseParams(back.uri, { error: err.code, error_description: err.message, state: back.state, iss: origin }),
         { status: 302, headers: NO_STORE },

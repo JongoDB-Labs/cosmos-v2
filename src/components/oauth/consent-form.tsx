@@ -38,7 +38,7 @@ export function ConsentForm({
     enabled: limited && orgId !== "",
   });
 
-  const source = request.clientHost ?? (request.redirectsToThisComputer ? "an app on this computer" : request.redirectHost);
+  const destination = request.redirectsToThisComputer ? "an app on this computer" : request.redirectHost;
 
   async function answer(decision: "approve" | "deny") {
     if (decision === "approve" && limited && projectIds.length === 0) {
@@ -67,7 +67,10 @@ export function ConsentForm({
       <div>
         <h1 className="text-lg font-semibold break-words">Connect {request.clientName} to Cosmos?</h1>
         <p className="mt-1 text-sm text-[var(--text-muted)]">
-          From <span className="font-medium text-[var(--text)] break-all">{source}</span>. Signed in as {signedInAs}.
+          Access goes to <span className="font-medium text-[var(--text)] break-all">{destination}</span>. Signed in as {signedInAs}.
+        </p>
+        <p className="mt-1 text-xs text-[var(--text-muted)] break-all">
+          {request.clientAddress ? `App details from ${request.clientAddress}` : "This app registered itself. Nobody has checked its name."}
         </p>
       </div>
 

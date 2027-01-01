@@ -90,6 +90,8 @@ export function describeRequest(request: ConsentRequest) {
     id: request.id,
     clientName: request.client.name,
     clientHost: clientHost(request.client),
+    /** The metadata document's full address: one host can serve many people's files. */
+    clientAddress: clientHost(request.client) ? request.client.clientId : null,
     redirectHost: redirectHost(request.redirectUri),
     redirectsToThisComputer: isLoopbackRedirect(request.redirectUri),
     requested: grantable(request.scopes),

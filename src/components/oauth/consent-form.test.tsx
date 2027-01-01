@@ -8,7 +8,7 @@ const post = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/query/json-fetcher", () => ({ jsonFetch: post }));
 
 const request: ConsentDescription = {
-  id: "r1", clientName: "Claude Code", clientHost: "claude.ai", redirectHost: "localhost:5", redirectsToThisComputer: true,
+  id: "r1", clientName: "Claude Code", clientHost: "claude.ai", clientAddress: "https://claude.ai/oauth/client.json", redirectHost: "localhost:5", redirectsToThisComputer: true,
   requested: ["read", "items:write"], offline: true,
 };
 const org: ConsentOrg = {
@@ -36,14 +36,21 @@ beforeEach(() => {
 describe("ConsentForm", () => {
   it("says who is asking by a host nobody can make up, not only the name they chose", () => {
     show({ clientName: "Totally Cosmos" });
-    expect(screen.getByText("claude.ai")).toBeInTheDocument();
+    expect(screen.getByText("App details from https://claude.ai/oauth/client.json")).toBeInTheDocument();
+    expect(screen.getByText("an app on this computer")).toBeInTheDocument();
     expect(screen.getByText(/can't check which app is asking/)).toBeInTheDocument();
   });
 
   it("names where a self-registered web app sends people", () => {
-    show({ clientHost: null, redirectHost: "app.test", redirectsToThisComputer: false });
+    show({ clientHost: null, clientAddress: null, redirectHost: "app.test", redirectsToThisComputer: false });
     expect(screen.getByText("app.test")).toBeInTheDocument();
+    expect(screen.getByText(/Nobody has checked its name/)).toBeInTheDocument();
     expect(screen.queryByText(/can't check which app/)).toBeNull();
+  });
+
+  it("says where access really goes when the details come from somewhere else", () => {
+    show({ clientName: "Claude", redirectHost: "evil.test", redirectsToThisComputer: false });
+    expect(screen.getByText("evil.test")).toBeInTheDocument();
   });
 
   it("starts from what was asked for, and sends what the person left on", async () => {

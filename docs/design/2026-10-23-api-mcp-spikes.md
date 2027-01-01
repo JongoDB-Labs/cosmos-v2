@@ -118,9 +118,11 @@ Date: 2027-01-01.
   a free one. Every other address is still matched exactly.
 - **Public clients only.** No client secret is issued (`client_secret_basic` is dropped): PKCE
   is required of everyone, and there is no secret to store.
-- **A refresh token repeated within 30 seconds is answered like the first use.** Two windows of
-  one app renew in the same moment, and a renewal whose answer is lost is retried. A later
-  repeat still ends the grant.
+- **A refresh token repeated once within 30 seconds is answered like the first use**, and
+  audited. Two windows of one app renew in the same moment, and a renewal whose answer is lost
+  is retried. A second repeat, or a later one, ends the grant.
+- **A bad authorization request is sent back only to an app on this computer.** Anyone can
+  register an https address, so those errors are shown in Cosmos instead (RFC 9700 §4.11.2).
 - **`items:write` is asked for by default**, since creating and updating tickets is what people
   connect an app for. The person sees it on the consent page and can turn it off. `items:delete`
   isn't offered until deletions need an approval in Cosmos (phase 5).

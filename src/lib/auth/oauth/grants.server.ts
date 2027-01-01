@@ -28,8 +28,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * A refresh token used twice means a copy is loose, and ends the grant. But one
  * app with two windows open renews twice in the same moment, and a renewal
- * whose answer was lost is tried again. So a repeat within this long of the
- * first use is answered like the first.
+ * whose answer was lost is tried again. So ONE repeat within this long of the
+ * first use is answered like the first, and written to the audit log. A second
+ * repeat, or a later one, ends the grant.
  */
 const REUSE_GRACE_MS = 30_000;
 /** Used refresh tokens are kept this long to recognise a repeat. */
@@ -189,8 +190,15 @@ export async function refresh(p: { refreshToken: string; clientId: string; resou
   const result = await prisma.$transaction(async (tx) => {
     const first = await tx.oAuthToken.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: now } });
     if (first.count === 0) {
-      const again = await tx.oAuthToken.findUnique({ where: { id: row.id }, select: { usedAt: true } });
-      if (!again?.usedAt || now.getTime() - again.usedAt.getTime() > REUSE_GRACE_MS) return null;
+      const repeat = await tx.oAuthToken.updateMany({
+        where: { id: row.id, repeatedAt: null, usedAt: { gte: new Date(now.getTime() - REUSE_GRACE_MS) } },
+        data: { repeatedAt: now },
+      });
+      if (repeat.count === 0) return null;
+      await logAudit({
+        orgId: row.grant.orgId, userId: row.grant.userId, action: "oauth.refresh_repeat",
+        entity: "oauth_grant", entityId: row.grantId, metadata: { withinSeconds: REUSE_GRACE_MS / 1000 },
+      }, tx);
     }
     return issue(tx, row.grant);
   });
