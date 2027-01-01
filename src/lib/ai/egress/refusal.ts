@@ -148,6 +148,7 @@ export const VERBATIM_REFUSALS: ReadonlySet<string> = new Set([
   "A row holds a character that can't be saved (a NUL or a broken Unicode character). Remove it and send the rows again. Nothing was saved.",
   "Too many draft calls in a minute. Wait a minute, then try again. Nothing was saved.",
   "You have 20 open drafts in this project. Ask the user to finish or discard one first. Nothing was saved.",
+  "Access here is limited to some projects, so it can't create one.",
 ]);
 
 /** What the model reads for a schema rejection on a withheld result. */

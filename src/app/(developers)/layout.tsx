@@ -19,6 +19,9 @@ export default function DevelopersLayout({ children }: { children: React.ReactNo
           <Link href="/developers/guides/errors" className="text-[var(--text-muted)] hover:text-[var(--text)]">
             Error codes
           </Link>
+          <Link href="/developers/guides/mcp" className="text-[var(--text-muted)] hover:text-[var(--text)]">
+            Connect an AI app
+          </Link>
         </nav>
         <main className="space-y-6 text-sm leading-6">{children}</main>
       </div>

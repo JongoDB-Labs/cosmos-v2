@@ -80,6 +80,8 @@ const SCOPE_LABELS: Record<ApiKeyScope, string> = {
   "webhooks:manage": "Manage webhooks",
   "audit:read": "Read the audit log",
   "rules:run": "Run checks",
+  "projects:create": "Create projects",
+  mcp: "Use with AI apps (MCP)",
 };
 
 interface ApiKeysManagerProps {

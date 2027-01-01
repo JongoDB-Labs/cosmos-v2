@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.598.0",
+    date: "2027-01-01",
+    title: "Work in Cosmos from Claude Code and other AI apps",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Connect Claude Code, or any AI app that supports MCP, to Cosmos. It signs you in through your browser, acts as you, and can search, read, create and update work items, with only the access you choose. It can't delete anything, and every change it makes is in the audit log.",
+      },
+      {
+        kind: "feature",
+        text: "Settings has a new Connected Apps page. See and disconnect the apps you connected, and follow the steps to add one. Security admins decide whether apps may connect at all (it starts off), whether they may make changes, and which apps are allowed.",
+      },
+      {
+        kind: "improvement",
+        text: "API keys have two new scopes: one to create projects, and one to let an AI app use the key where nobody can sign in through a browser. A key limited to some projects can't create new ones.",
+      },
+    ],
+  },
+  {
     version: "2.597.0",
     date: "2027-01-01",
     title: "Bring a Linear team into Cosmos",

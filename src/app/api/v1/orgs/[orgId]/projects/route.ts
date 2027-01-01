@@ -5,6 +5,7 @@ import { getVisibleProjectIds } from "@/lib/rbac/project-access";
 import { Permission } from "@/lib/rbac/permissions";
 import { handleApiError, getIpAddress } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { refuseProjectScopedKey } from "@/lib/auth/key-gate";
 import { revalidateOrgProjects } from "@/lib/cache/queries";
 import { getEntitlements, isSectorEnabled } from "@/lib/entitlements";
 import { isRetiredFeature } from "@/lib/project-features";
@@ -96,6 +97,8 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     const { ctx } = await orgContext((await params).orgId, createProject);
     const { params: { orgId }, body: data } = await parseRequest(createProject, request, params);
     requirePermission(ctx, Permission.PROJECT_CREATE);
+    // A new project is outside any list of projects a key was limited to.
+    refuseProjectScopedKey(ctx);
 
     const existing = await prisma.project.findUnique({
       where: { orgId_key: { orgId, key: data.key } },

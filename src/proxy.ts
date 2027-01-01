@@ -49,6 +49,8 @@ const CSRF_EXEMPT_PREFIXES = [
   "/api/oauth/token",
   "/api/oauth/revoke",
   "/api/oauth/register",
+  // AI apps (MCP): the bearer in the request is the only credential it takes.
+  "/api/mcp",
 ];
 // NOTE: "/api/v1/orgs/" was previously exempted wholesale ("sub-routes do their
 // own auth") — but auth is not CSRF defense, and that silently disabled the
@@ -108,6 +110,9 @@ const PUBLIC_PAGES = new Set([
   "/oauth/authorize",
   // What an app reads to find the addresses above it needs (RFC 8414).
   "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-protected-resource/api/mcp",
+  "/.well-known/oauth-protected-resource/api/mcp/readonly",
 ]);
 
 // Static asset extensions served from /public — bypass auth so Next.js's

@@ -230,6 +230,8 @@ export const SCOPE_PURPOSE: Record<ApiKeyScope, string> = {
   "webhooks:manage": "manage webhooks",
   "audit:read": "read the audit log",
   "rules:run": "run checks",
+  "projects:create": "create projects",
+  mcp: "be used by an AI app through MCP",
 };
 
 /**
@@ -245,6 +247,8 @@ export const SCOPE_PURPOSE: Record<ApiKeyScope, string> = {
  */
 export function scopeGrantable(permissions: bigint, scope: ApiKeyScope): boolean {
   if (scope === "members:read") return EVERY_SESSION_SEES_MEMBER_EMAILS;
+  // Grants nothing by itself; the org's MCP switch decides whether it works.
+  if (scope === "mcp") return true;
   if (READ_ONLY_SCOPES.includes(scope)) return (permissions & scopeMask([scope])) !== 0n;
   return (permissions & scopeMask([scope]) & ~READ_ONLY_MASK) !== 0n;
 }

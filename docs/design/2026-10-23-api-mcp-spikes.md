@@ -134,3 +134,26 @@ Date: 2027-01-01.
   refresh token is issued.
 - `OrgApiAccessSettings` has only the fields something reads today. Personal-token limits,
   confirmation mode, allowed origins and rate-limit overrides arrive with what uses them.
+
+## 4. Phases 4 and 5 (MCP server): where the build departs from the design
+
+Date: 2027-01-01. Checked with Claude Code 2.1.358 against a running app: discovery, consent,
+create, label, move, comment and search.
+
+- **Reads and ordinary writes ship together; deletions don't.** Nothing that deletes, shares or
+  changes access is offered until the browser approval of §4.6 exists.
+- **Fewer tools than §4.3 lists.** Every candidate was run with each scope. Boards, meetings,
+  notes, the risk, blocker, deliverable and change lists, semantic search, compliance and the org
+  member list check permissions no scope carries, so a token could never use them. A test holds
+  every offered tool to working with the scope it asks for.
+- **A new scope, `projects:create`.** No scope carried `PROJECT_CREATE`, and widening an existing
+  one would reach every key already minted. A credential limited to some projects can't create one.
+- **A write tool needs its own scope by name.** The REST rule that `items:write` stands in for
+  `planning:write` is for old keys; here a person was shown the two separately.
+- **The egress gate is the assistant's own**, not a per-row variant: if any project in the org is
+  marked, results carry ids, statuses and dates only. Stricter than §4.5, and one rule to keep.
+- **No handles in "keep text private" mode**, and no 403 step-up: tools a token can't use aren't
+  listed, and `whoami` says how to get more.
+- **Settings use `SECURITY_MANAGE`**, as the API key policy does, rather than a new permission.
+- **The migration freeze is checked in the pipeline**: the proxy reads the org from the URL, and
+  this URL has none.

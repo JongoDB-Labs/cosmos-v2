@@ -129,6 +129,10 @@ const NEW_SESSION_ONLY = new Set([
   // USMCPO-59: the Members "Add" row's allocation preview. New, browser-only
   // (empty scopes); its gate is the roster gate, which reads no bit here.
   "getAllocationPreview",
+  // Connected apps: a person sees and ends their own in the browser, or everyone's
+  // with SECURITY_MANAGE (visibleGrants). Each handler refuses a key outright.
+  "listConnectedApps",
+  "disconnectApp",
 ]);
 /**
  * Not an exception, a gap in what this test reads: these handlers gate a key

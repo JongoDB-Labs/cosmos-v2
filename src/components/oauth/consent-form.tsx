@@ -83,7 +83,7 @@ export function ConsentForm({
 
       {!org ? (
         <p role="status" className="text-sm">
-          None of your organizations lets you connect this app. An organization admin can turn on connected apps in
+          None of your organizations lets you connect this app. An organization admin can turn on Connected Apps in
           Settings, and your sign-in may need to meet your organization&apos;s rules.
         </p>
       ) : (
@@ -156,7 +156,7 @@ export function ConsentForm({
           </label>
 
           <p className="text-xs text-[var(--text-muted)]">
-            What it reads goes to that app and the AI model it uses. Disconnect it any time in your profile settings.
+            What it reads goes to that app and the AI model it uses. Disconnect it any time in Settings, under Connected Apps.
           </p>
         </>
       )}

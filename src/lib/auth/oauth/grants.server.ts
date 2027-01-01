@@ -19,6 +19,7 @@ import type { AuthContext } from "@/lib/rbac/check";
 import { loadEffectivePermissions } from "@/lib/rbac/effective-permissions";
 import { clientAllowed } from "./clients.server";
 import { OAuthError } from "./error";
+import { isReadScope } from "./scopes";
 import { loadApiAccess, type OrgAccess } from "./settings.server";
 import {
   ACCESS_TOKEN_SECONDS, CODE_SECONDS, mintToken, newCode, splitToken, safeEqual, sha256, verifierMatches,
@@ -36,9 +37,6 @@ const REUSE_GRACE_MS = 30_000;
 /** Used refresh tokens are kept this long to recognise a repeat. */
 const KEEP_USED_MS = 7 * DAY_MS;
 const LAST_USED_THROTTLE_MS = 60_000;
-
-/** The scopes that only read: what is left of a grant where the org has turned writes off. */
-const READ_SCOPES = new Set(["mcp", "read", "time:read", "members:read", "offline_access"]);
 
 type GrantWithClient = OAuthGrant & { client: OAuthClient };
 
@@ -58,7 +56,7 @@ async function standing(grant: GrantWithClient): Promise<
   const eff = await loadEffectivePermissions(grant.orgId, grant.userId, { forApiKey: true });
   if (!eff) return { refusal: "not_member" };
   if (!madeThroughRequiredIdp(await requiredIdpConnectionId(grant.orgId), grant.idpConnId)) return { refusal: "sso" };
-  const scopes = access.mcpWritesEnabled ? grant.scopes : grant.scopes.filter((s) => READ_SCOPES.has(s));
+  const scopes = access.mcpWritesEnabled ? grant.scopes : grant.scopes.filter(isReadScope);
   return { refusal: null, access, ctx: delegatedContext(grant.orgId, grant.userId, eff, { scopes, projectIds: grant.projectIds }) };
 }
 

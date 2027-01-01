@@ -56,6 +56,12 @@ export const PUBLIC_HANDLERS: Readonly<Record<string, string>> = {
   "POST v1/unsubscribe/filter/[token]": "Unsubscribe link opened from an email; the signed token in the path is the credential.",
   "GET v1/unsubscribe/notifications/[token]": "Unsubscribe link opened from a notification email; the signed token in the path is the credential.",
   "POST v1/unsubscribe/notifications/[token]": "Unsubscribe link opened from a notification email; the signed token in the path is the credential.",
+  "POST mcp": "AI apps; an access token or API key with the mcp scope is the credential. Reads no cookie.",
+  "POST mcp/readonly": "As POST mcp, with the tools that only read.",
+  "GET mcp": "Answers 405 to everyone: the endpoint has no event stream.",
+  "GET mcp/readonly": "Answers 405 to everyone: the endpoint has no event stream.",
+  "DELETE mcp": "Answers 405 to everyone: the endpoint has no sessions.",
+  "DELETE mcp/readonly": "Answers 405 to everyone: the endpoint has no sessions.",
   "POST oauth/token": "An app exchanges a code or refresh token; that (with PKCE) is the credential. Reads no cookie.",
   "POST oauth/revoke": "An app disconnects itself; the token in the body is the credential. Reads no cookie.",
   "POST oauth/register":
