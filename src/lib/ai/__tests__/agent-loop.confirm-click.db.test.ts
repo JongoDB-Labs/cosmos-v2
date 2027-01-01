@@ -561,7 +561,7 @@ describe("state endpoint and history", () => {
     // Someone else's private note: id only.
     const theirs = await note("Secret title", memberId);
     const q = await preview(conv, { name: "delete_note", input: { noteId: theirs } });
-    expect((await states(conv, [q.id])).body[0].targets).toEqual([{ id: theirs, label: null }]);
+    expect((await states(conv, [q.id])).body[0].targets).toEqual([{ id: theirs, label: null, project: "none" }]);
   });
 
   it("a button's message is shown to the model as a click, and is never what a preview waits after", async () => {

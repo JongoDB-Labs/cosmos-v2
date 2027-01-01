@@ -375,18 +375,53 @@ describe("sharing, membership and deletes", () => {
 });
 
 describe("the page tells people and things apart", () => {
-  it("names a person by address, and says when a name isn't theirs alone", async () => {
-    const real = await w.person("MEMBER"), twin = await w.person("MEMBER");
-    await prisma.user.update({ where: { id: real.id }, data: { displayName: "Dana Reed" } });
-    await prisma.user.update({ where: { id: twin.id }, data: { displayName: "dana reed " } });
+  it("gives a person's real address apart from the name, whatever the name says, and says when it isn't theirs alone", async () => {
+    const real = await w.person("MEMBER"), fake = await w.person("MEMBER"), alone = await w.person("MEMBER");
+    const call = (id: string, displayName: string) => prisma.user.update({ where: { id }, data: { displayName } });
+    await call(real.id, "Dana Reed");
+    await call(alone.id, "Only One");
     const a = await app(owner.id);
-    const action = await a.ask("add_project_member", { projectId: open.id, userId: twin.id });
-    const bulk = await a.ask("bulk_update_work_items", { ids: [await item("For Dana")], assigneeId: real.id });
+    // Someone else's address in the name; a character nobody sees; the same turned around.
+    for (const typed of [`Dana Reed (${real.email})`, "Dana\u200B Reed", "dana reed ", "\u202EDana Reed", `${real.email} Dana Reed`, `Dana Reed (${real.email.replace("@", " @ ")})`]) {
+      await call(fake.id, typed);
+      const action = await a.ask("add_project_member", { projectId: open.id, userId: fake.id });
+      signIn(owner.id);
+      const shown = (await approvalView(owner, action))!.targets.find((t) => t.id === fake.id)!;
+      expect(shown.label!.toLowerCase(), typed).toBe("dana reed");
+      expect(shown.person, typed).toEqual({ email: fake.email, sameName: true, mixedAlphabets: false });
+      await respond(owner.id, action, "deny");
+    }
+    const bulk = await a.ask("bulk_update_work_items", { ids: [await item("For Dana")], assigneeId: fake.id });
     signIn(owner.id);
-    const person = (await approvalView(owner, action))!.targets.find((t) => t.id === twin.id)!.label!;
-    expect(person).toContain(twin.email);
-    expect(person).toContain("same name");
-    expect((await approvalView(owner, bulk))!.names.assigneeId).toContain(real.email);
+    const v = (await approvalView(owner, bulk))!;
+    expect(v.names.assigneeId).toBe("Dana Reed");
+    expect(v.facts.assignee).toEqual({ email: fake.email, sameName: true, mixedAlphabets: false });
+    // A new address or name after the page was drawn is a change like any other.
+    await call(fake.id, "Dana Reeds");
+    expect((await respond(owner.id, bulk, "approve", v.seen)).body).toEqual({ outcome: "changed" });
+    const other1 = await a.ask("add_project_member", { projectId: open.id, userId: alone.id });
+    signIn(owner.id);
+    expect((await approvalView(owner, other1))!.targets.find((t) => t.id === alone.id)!.person).toEqual({ email: alone.email, sameName: false, mixedAlphabets: false });
+  });
+
+  it("names a project by its key too, and a team with its project", async () => {
+    const team = await prisma.team.create({ data: { orgId: w.org.id, projectId: open.id, name: "Crew" } });
+    const view = await prisma.savedView.create({ data: { orgId: w.org.id, ownerId: owner.id, name: "To share" } });
+    const a = await app(owner.id);
+    const names = async (args: object) => {
+      const action = await a.ask("share_saved_view", { viewId: view.id, ...args });
+      signIn(owner.id);
+      return (await approvalView(owner, action))!.names;
+    };
+    expect(await names({ visibility: "PROJECT", projectId: open.id })).toEqual({ projectId: "Project APO", projectKey: "APO" });
+    expect(await names({ visibility: "TEAM", teamId: team.id })).toEqual({ teamId: "Crew", teamProject: "Project APO", teamProjectKey: "APO" });
+    // Names that try to be more than names: nothing unseen, and the real key where it always is.
+    await prisma.team.update({ where: { id: team.id }, data: { name: "Crew\u202E, in Other\u200B (OTH)" } });
+    expect(await names({ visibility: "TEAM", teamId: team.id })).toEqual({ teamId: "Crew, in Other (OTH)", teamProject: "Project APO", teamProjectKey: "APO" });
+    const board = await prisma.board.create({ data: { orgId: w.org.id, projectId: open.id, name: "Bo\u2066ard", type: "KANBAN" } });
+    const action = await a.ask("delete_board", { projectId: open.id, boardId: board.id });
+    signIn(owner.id);
+    expect((await approvalView(owner, action))!.targets).toEqual([{ id: board.id, label: "Board", project: { name: "Project APO", key: "APO" } }]);
   });
 
   it("binds the whole of a note, past what it shows, and a person's role as it was", async () => {
@@ -411,6 +446,53 @@ describe("the page tells people and things apart", () => {
     await prisma.projectMember.update({ where: { id: pm.id }, data: { role: "MANAGER" } });
     expect((await respond(owner.id, role, "approve", before.seen)).body).toEqual({ outcome: "changed" });
     await prisma.projectMember.delete({ where: { id: pm.id } });
+  });
+
+  it("says when a thing has no name anyone could see, still says where it is, and can't be approved", async () => {
+    const BLANK = "\u200B\u2060", NONE = "(no visible name)";
+    const blank = await prisma.project.create({ data: { orgId: w.org.id, name: BLANK, key: "BLK" } });
+    const team = await prisma.team.create({ data: { orgId: w.org.id, projectId: blank.id, name: BLANK } });
+    const inNamed = await prisma.team.create({ data: { orgId: w.org.id, projectId: open.id, name: BLANK } });
+    const board = await prisma.board.create({ data: { orgId: w.org.id, projectId: open.id, name: BLANK, type: "KANBAN" } });
+    const inBlank = await prisma.board.create({ data: { orgId: w.org.id, projectId: blank.id, name: "Seen", type: "KANBAN" } });
+    const filter = await prisma.savedView.create({ data: { orgId: w.org.id, ownerId: owner.id, name: "Filter" } });
+    const sprint = await prisma.interval.create({ data: { orgId: w.org.id, projectId: open.id, number: 77, name: BLANK, startDate: new Date("2027-01-01"), endDate: new Date("2027-01-15") } });
+    const a = await app(owner.id);
+    const look = async (tool: string, args: Record<string, unknown>) => {
+      const action = await a.ask(tool, args);
+      signIn(owner.id);
+      const v = (await approvalView(owner, action))!;
+      expect(v.problem, tool).toContain("no visible name");
+      // Whatever the click says: the server refuses it too, and nothing has run.
+      expect((await respond(owner.id, action, "approve", v.seen)).body, tool).toMatchObject({ outcome: "failed", reason: expect.stringContaining("no visible name") });
+      expect((await a.call("get_pending_action", { actionId: action })).json().status).toBe("PENDING");
+      await respond(owner.id, action, "deny");
+      return v;
+    };
+    // What a request names: the key and the team's project are given all the same.
+    expect((await look("share_saved_view", { viewId: filter.id, visibility: "PROJECT", projectId: blank.id })).names).toEqual({ projectId: NONE, projectKey: "BLK" });
+    expect((await look("share_saved_view", { viewId: filter.id, visibility: "TEAM", teamId: inNamed.id })).names).toEqual({ teamId: NONE, teamProject: "Project APO", teamProjectKey: "APO" });
+    expect((await look("share_saved_view", { viewId: filter.id, visibility: "TEAM", teamId: team.id })).names).toEqual({ teamId: NONE, teamProject: NONE, teamProjectKey: "BLK" });
+    expect((await look("bulk_update_work_items", { ids: [await item("Named")], intervalId: sprint.id })).names).toEqual({ intervalId: NONE });
+    // What it acts on, and where that is.
+    expect((await look("delete_board", { projectId: open.id, boardId: board.id })).targets).toEqual([{ id: board.id, label: NONE, project: { name: "Project APO", key: "APO" } }]);
+    expect((await look("delete_board", { projectId: blank.id, boardId: inBlank.id })).targets).toEqual([{ id: inBlank.id, label: "Seen", project: { name: NONE, key: "BLK" } }]);
+    expect((await look("add_project_member", { projectId: blank.id, userId: other.id })).targets[0]).toEqual({ id: blank.id, label: NONE, key: "BLK" });
+    expect(await prisma.board.count({ where: { id: { in: [board.id, inBlank.id] } } })).toBe(2);
+    // A ticket's key is there to read, and its title is still missing; nor can what's unseen push a title off the end.
+    const ticket = await item(BLANK);
+    expect((await look("delete_work_item", { itemId: ticket })).targets[0].label).toMatch(/^APO-\d+ \(no visible name\)$/);
+    const padded = await a.ask("delete_work_item", { itemId: await item(`${"\u200B".repeat(120)}Payroll`) });
+    signIn(owner.id);
+    expect((await approvalView(owner, padded))!.targets[0].label).toMatch(/^APO-\d+ Payroll$/);
+    // A person without a visible name still has the address they sign in with, which is what tells them apart.
+    const ghost = await w.person("MEMBER");
+    await prisma.user.update({ where: { id: ghost.id }, data: { displayName: BLANK } });
+    const fine = await a.ask("add_project_member", { projectId: open.id, userId: ghost.id });
+    signIn(owner.id);
+    const v = (await approvalView(owner, fine))!;
+    expect(v.problem).toBeNull();
+    expect(v.targets[1]).toMatchObject({ label: "No name", person: { email: ghost.email } });
   });
 
   it("tells the app nothing of who is in a project it can't open", async () => {

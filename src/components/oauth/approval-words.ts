@@ -3,15 +3,19 @@
  * nobody approves something they haven't understood. PURE.
  */
 import type { Facts } from "@/lib/mcp/approval-facts.server";
+import { personRows } from "@/lib/mcp/person-name";
 
 type Args = Record<string, unknown>;
 const text = (v: unknown) => (typeof v === "string" ? v : Array.isArray(v) ? v.join(", ") : JSON.stringify(v));
 
 const WHO_SEES: Record<string, string> = {
-  PRIVATE: "only you", TEAM: "the team", PROJECT: "everyone who can open the project", ORG: "everyone in the organization",
+  PRIVATE: "its owner and co-editors", TEAM: "the team", PROJECT: "everyone who can open the project", ORG: "everyone in the organization",
 };
-/** A note marked for a project belongs to none, so the whole organization reads it (lib/notes/access.ts). */
-const WHO_SEES_NOTE: Record<string, string> = { ...WHO_SEES, PROJECT: "everyone in the organization" };
+/**
+ * A note has no co-editors. One marked for a project belongs to none, so the
+ * whole organization reads it (lib/notes/access.ts).
+ */
+const WHO_SEES_NOTE: Record<string, string> = { ...WHO_SEES, PRIVATE: "only you", PROJECT: "everyone in the organization" };
 
 /** Project roles, most able first. */
 const RANK = ["MANAGER", "LEAD", "MEMBER", "VIEWER"];
@@ -38,7 +42,7 @@ export function approvalWords(tool: string, args: Args, count: number, names: Re
     case "delete_work_item": return gone("Delete this work item?", `Its comments, history and links go too. Its sub-items stay. ${FOREVER}`);
     case "delete_comment": return gone("Delete this comment?", `Its earlier versions, reactions and attachments go too. Replies stay. ${FOREVER}`);
     case "delete_objective": return gone("Delete this objective?", `Its key results, their check-ins, and its links to work and other objectives go too. ${FOREVER}`);
-    case "delete_milestone": return gone("Delete this milestone?", `Its phases and links go too. Its deliverables stay. ${FOREVER}`);
+    case "delete_milestone": return gone("Delete this milestone?", `Its link to a phase and to work items go too. Its deliverables stay. ${FOREVER}`);
     case "delete_board": return gone("Delete this board?", `Its columns and dashboard widgets go too, and ${facts.ceremonies === 1 ? "the ceremony" : facts.ceremonies ? `all ${facts.ceremonies} ceremonies` : "any ceremony"} held on it, with the notes and actions. Its work items stay. ${FOREVER}`);
     case "delete_saved_view": return gone("Delete this saved filter?", `Anyone it was shared with loses it, and subscriptions to it stop. ${FOREVER}`);
     case "delete_meeting": return gone("Delete this meeting?", `Its notes, transcript and everyone's updates go too. ${FOREVER}`);
@@ -50,6 +54,7 @@ export function approvalWords(tool: string, args: Args, count: number, names: Re
       const changes = [
         args.status !== undefined && `Status becomes ${names.status ?? UNSEEN}`,
         args.assigneeId !== undefined && (args.assigneeId === null ? "Nobody is assigned" : `Assigned to ${names.assigneeId ?? UNSEEN}`),
+        ...(facts.assignee ? personRows(facts.assignee).map((r) => `${r.label}: ${r.value}`) : []),
         args.priority !== undefined && `Priority becomes ${text(args.priority).toLowerCase()}`,
         args.intervalId !== undefined && (args.intervalId === null ? "Taken out of their sprint" : `Moved to ${names.intervalId ?? UNSEEN}`),
         args.addLabels !== undefined && `Labels added: ${quoted(args.addLabels)}`,
@@ -85,7 +90,10 @@ const share = (what: string, who: Record<string, string>, args: Args, names: Rec
     `It will be visible to ${who[String(args.visibility)] ?? text(args.visibility)}`,
     facts.visibility !== undefined && `Until now: ${who[facts.visibility] ?? facts.visibility}`,
     args.projectId !== undefined && `Project: ${names.projectId ?? UNSEEN}`,
+    names.projectKey && `Project key: ${names.projectKey}`,
     args.teamId !== undefined && `Team: ${names.teamId ?? UNSEEN}`,
+    names.teamProject && `The team's project: ${names.teamProject}`,
+    names.teamProjectKey && `The team's project key: ${names.teamProjectKey}`,
   ].filter((c): c is string => typeof c === "string"),
   destructive: false,
 });

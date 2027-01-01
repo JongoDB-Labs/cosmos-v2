@@ -49,6 +49,25 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.600.1",
+    date: "2027-01-01",
+    title: "Clearer approval requests",
+    highlights: [
+      {
+        kind: "improvement",
+        text: "When an app asks you to approve a change, a person's sign-in address now has its own line, so a misleading display name can't pass for someone else. Projects show their key, teams show their project, and Approve waits a moment again whenever the request changes.",
+      },
+      {
+        kind: "improvement",
+        text: "Cosmo's own confirmations about people now show the same: their sign-in address apart from their name, and a warning when someone else has the same name or it mixes alphabets. They also say which project a team or milestone is in. Where Cosmo offers a Confirm button, something it can't name to you can't be confirmed, by the button or by replying yes.",
+      },
+      {
+        kind: "improvement",
+        text: "Cosmo and connected apps no longer delete a private note for anyone but its author, administrators included, nor a comment that was hidden or is marked above what your organization may read. They now say why, and who to ask.",
+      },
+    ],
+  },
+  {
     version: "2.600.0",
     date: "2027-01-01",
     title: "AI apps can ask, and you decide",

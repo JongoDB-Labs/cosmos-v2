@@ -6,7 +6,9 @@ import { logAudit } from "@/lib/audit";
 import { bulkTargetIds } from "./executors/bulk";
 import { bindEmail, isBoundEmail } from "./executors/google";
 import type { ToolContext } from "./executors/_ctx";
-import { CONFIRMATION_TOKEN_ARG, isClickConfirmable } from "./confirm-class";
+import { CLICK_CONFIRM_TOOLS, CONFIRMATION_TOKEN_ARG, isClickConfirmable } from "./confirm-class";
+import { plainIds } from "./plain-ids";
+import { unnamedReason } from "@/lib/assistant/unnamed-reason";
 import { canonical, sha256 } from "./confirmation-hash";
 import { containsHandle } from "./egress/handles";
 import type { ToolDefinition } from "./tools";
@@ -298,8 +300,9 @@ export type GateDecision =
 
 export async function confirmationGate(g: GateInput): Promise<GateDecision> {
   const token = g.args[CONFIRMATION_TOKEN_ARG];
-  const args = withoutToken(g.args);
-  const execArgs = withoutToken(g.execInput);
+  // In one form from here on: what is stored and hashed, shown, and run.
+  const args = plainIds(withoutToken(g.args));
+  const execArgs = plainIds(withoutToken(g.execInput));
   // A run a Confirm click started makes exactly that one call: any other
   // call, token or not, is refused.
   if (g.channel.forcedConfirmationId) {
@@ -541,6 +544,11 @@ async function commit(g: GateInput, row: ConfirmationRow, execArgs: Record<strin
         `The selection has changed since the user was shown it: it now matches ${targets.ids.length} item${targets.ids.length === 1 ? "" : "s"}, not ${row.targetCount}. ` +
         "Nothing was changed. Call the tool again without a token for a fresh preview, and ask the user again.",
     });
+  }
+  // Nobody says yes to what they can't be shown, by a button or by a reply.
+  if (CLICK_CONFIRM_TOOLS.has(g.toolName)) {
+    const { shownTargets, hasUnnamed } = await import("./confirmation-view");
+    if (hasUnnamed(await shownTargets(g.toolName, execArgs, g.ctx))) return notice({ error: `${unnamedReason(g.toolName, "confirmed in chat")} Nothing was changed.` });
   }
   const refused = await claim(row, g.toolName, mode);
   if (refused) return notice(refused);

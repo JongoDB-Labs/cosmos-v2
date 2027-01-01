@@ -31,6 +31,7 @@ let me: { id: string }, pal: { id: string; displayName: string; email: string },
 let palMember: string, ceremony: string;
 const org = () => ({ orgId: w.org.id });
 const up = (id: string) => id.toUpperCase();
+const mixed = (id: string) => [...id].map((c, i) => (i % 2 ? c.toUpperCase() : c)).join("");
 const LABELS = ["keep", "old"];
 
 const item = async () => {
@@ -40,7 +41,7 @@ const item = async () => {
 };
 const personName = async (id: string) => {
   const u = await prisma.user.findUniqueOrThrow({ where: { id } });
-  return `${u.displayName} (${u.email})`;
+  return [u.displayName, u.email] as const;
 };
 
 /** Runs after approval; the words the page must have used. */
@@ -60,19 +61,23 @@ const gone = (count: () => Promise<number>, name: string) => async () => {
   expect(await count()).toBe(0);
   return [name, ...(["Jotting", "Filter"].includes(name) ? ["Not in a project"] : ["Project WRD (WRD)"])];
 };
-const both = (id: string) => [id, up(id)];
+const both = (id: string) => [id, up(id), mixed(id)];
 /** A fresh thing per spelling of its id. */
 const each = async (arg: string, make: () => Promise<string>, rest: object, truth: (id: string) => () => Promise<string[]>): Promise<Case[]> =>
-  Promise.all([(x: string) => x, up].map(async (spell) => {
+  Promise.all([(x: string) => x, up, mixed].map(async (spell) => {
     const id = await make();
-    return { as: `${arg} ${spell === up ? "in capitals" : "as it is"}`, args: { ...rest, [arg]: spell(id) }, truth: truth(id) };
+    return { as: `${arg} ${spell === up ? "in capitals" : spell === mixed ? "in both" : "as it is"}`, args: { ...rest, [arg]: spell(id) }, truth: truth(id) };
   }));
 
 const CASES: Record<string, Make> = {
   bulk_update_work_items: async () => [
-    ...(await bulk("assigneeId", [pal.id, up(pal.id), "me", "@me", " Self ", "MYSELF", "none", "None", " none ", ""], async (i) =>
-      [i.assigneeId ? `Assigned to ${await personName(i.assigneeId)}` : "Nobody is assigned"])),
-    ...(await bulk("intervalId", [sprint.id, up(sprint.id), "none", "NONE", ""], async (i) => [i.interval ? `Moved to ${i.interval.name}` : "Taken out of their sprint"])),
+    ...(await bulk("assigneeId", [pal.id, up(pal.id), mixed(pal.id), "me", "@me", " Self ", "MYSELF", "none", "None", " none ", ""], async (i) =>
+      {
+      if (!i.assigneeId) return ["Nobody is assigned"];
+      const [name, email] = await personName(i.assigneeId);
+      return [`Assigned to ${name}`, `Signs in as: ${email}`];
+    })),
+    ...(await bulk("intervalId", [sprint.id, up(sprint.id), mixed(sprint.id), "none", "NONE", ""], async (i) => [i.interval ? `Moved to ${i.interval.name}` : "Taken out of their sprint"])),
     ...(await bulk("status", ["in-progress", "In Progress", "IN PROGRESS", " in progress "], async (i) => {
       expect(i.columnKey).not.toBe("todo");
       const s = await prisma.workflowStatus.findFirstOrThrow({ where: { projectId: p.id, key: i.columnKey } });
@@ -137,8 +142,8 @@ const CASES: Record<string, Make> = {
       as: JSON.stringify(args), args: { viewId: id, ...args },
       truth: async () => {
         const v = await prisma.savedView.findUniqueOrThrow({ where: { id }, include: { project: true, team: true } });
-        const who = { PRIVATE: "only you", ORG: "everyone in the organization", PROJECT: "everyone who can open the project", TEAM: "the team" }[v.visibility as string]!;
-        return [`visible to ${who}`, ...(v.project ? [`Project: ${v.project.name}`] : ["!Project:"]), ...(v.team ? [`Team: ${v.team.name}`] : ["!Team:"])];
+        const who = { PRIVATE: "its owner and co-editors", ORG: "everyone in the organization", PROJECT: "everyone who can open the project", TEAM: "the team" }[v.visibility as string]!;
+        return [`visible to ${who}`, ...(v.project ? [`Project: ${v.project.name}`, `Project key: ${v.project.key}`] : ["!\nProject:"]), ...(v.team ? [`Team: ${v.team.name}`, "The team's project: Project WRD", "The team's project key: WRD"] : ["!Team:"])];
       },
     };
   })),
@@ -150,7 +155,7 @@ const CASES: Record<string, Make> = {
       if (was) await prisma.projectMember.create({ data: { projectId: p.id, orgMemberId: palMember, role: was as "MANAGER" } });
     },
     truth: async () => [
-      `${pal.displayName} (${pal.email})`, "Project WRD (WRD)",
+      pal.displayName, pal.email, "Project WRD (WRD)",
       `Role: ${(await prisma.projectMember.findFirstOrThrow({ where: { projectId: p.id, orgMemberId: palMember } })).role.toLowerCase()}`,
       ...(was ? [`(now ${was.toLowerCase()})`, "Change this person's role"] : ["Put this person on", "!(now"]),
     ],
@@ -160,16 +165,16 @@ const CASES: Record<string, Make> = {
     truth: async () => {
       const on = await prisma.teamMember.findFirstOrThrow({ where: { teamId: team.id } });
       await prisma.teamMember.delete({ where: { id: on.id } });
-      return [`${pal.displayName} (${pal.email})`, "Project WRD (WRD)", "Crew", on.isLead ? "As its lead" : "Not as its lead"];
+      return [pal.displayName, pal.email, "Project WRD (WRD)", "Crew", on.isLead ? "As its lead" : "Not as its lead"];
     },
   })),
   remove_team_member: async () => both(pal.id).map((userId) => ({
     as: "either case", args: { projectId: p.id, teamId: team.id, userId },
-    truth: gone(() => prisma.teamMember.count({ where: { teamId: team.id } }), `${pal.displayName} (${pal.email})`),
+    truth: gone(() => prisma.teamMember.count({ where: { teamId: team.id } }), pal.displayName),
   })),
   remove_project_member: async () => both(pal.id).map((userId) => ({
     as: "either case", args: { projectId: p.id, userId },
-    truth: gone(() => prisma.projectMember.count({ where: { projectId: p.id, orgMemberId: palMember } }), `${pal.displayName} (${pal.email})`),
+    truth: gone(() => prisma.projectMember.count({ where: { projectId: p.id, orgMemberId: palMember } }), pal.displayName),
   })),
 };
 const onProject = () => prisma.projectMember.upsert({
@@ -218,7 +223,7 @@ it.each(Object.keys(CASES))("%s: the page says what happens", async (name) => {
     const v = (await approvalView(me, actionId))!;
     expect(v.problem, c.as).toBeNull();
     const words = approvalWords(v.tool, v.args, v.targetCount, v.names, v.facts);
-    const page = [words.title, words.detail, ...words.changes, ...v.targets.flatMap((t) => [t.label, t.project])].join("\n");
+    const page = [words.title, words.detail, ...words.changes, ...v.targets.flatMap((t) => [t.label, t.key && `${t.label} (${t.key})`, t.project === "none" ? "Not in a project" : t.project && `${t.project.name} (${t.project.key})`, t.person?.email])].join("\n");
     expect(await answer(me, actionId, "approve", v.seen), c.as).toMatchObject({ outcome: "done" });
     for (const t of await c.truth()) {
       if (t.startsWith("!")) expect(page, c.as).not.toContain(t.slice(1));

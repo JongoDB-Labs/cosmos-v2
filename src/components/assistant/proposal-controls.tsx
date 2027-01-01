@@ -4,11 +4,13 @@ import { createContext, useContext } from "react";
 import { Button } from "@/components/ui/button";
 import {
   canAnswer,
+  canConfirm,
   confirmationDetails,
   confirmationStateLabel,
   type ConfirmationViewDto,
   type ToolCallProposal,
 } from "@/lib/assistant/tool-status";
+import { unnamedReason } from "@/lib/assistant/unnamed-reason";
 
 /** What the panel gives every proposal chip: each preview's state, and the two buttons' actions. */
 export interface ProposalActions {
@@ -56,7 +58,7 @@ export function ProposalControls({ proposal, toolName }: { proposal: ToolCallPro
   return (
     <span data-testid="proposal-controls" data-state={view.state} className="basis-full flex flex-col gap-1 text-foreground">
       {details.length > 0 && (
-        <span data-testid="proposal-details" className="flex flex-col break-all text-muted-foreground">
+        <span data-testid="proposal-details" className="flex flex-col text-muted-foreground [overflow-wrap:anywhere]">
           {details.map((d, i) =>
             d.long ? (
               <details key={i} open>
@@ -64,7 +66,7 @@ export function ProposalControls({ proposal, toolName }: { proposal: ToolCallPro
                 <span className="block whitespace-pre-wrap">{d.value}</span>
               </details>
             ) : (
-              <span key={i} className="block">
+              <span key={i} className={d.label === "Careful" ? "block font-medium text-foreground" : "block"}>
                 {d.label}: {d.value}
               </span>
             ),
@@ -82,16 +84,23 @@ export function ProposalControls({ proposal, toolName }: { proposal: ToolCallPro
           {n}
         </span>
       ))}
+      {answerable && view.unnamed && (
+        <span role="alert" className="block text-danger">
+          {unnamedReason(toolName, "confirmed here")}
+        </span>
+      )}
       {answerable ? (
         <span className="flex gap-1.5">
-          <Button
-            size="xs"
-            disabled={actions.disabled}
-            aria-label={`Confirm ${phrase(toolName)}`}
-            onClick={() => actions.onConfirm(proposal.confirmationId, toolName)}
-          >
-            Confirm
-          </Button>
+          {canConfirm(view) && (
+            <Button
+              size="xs"
+              disabled={actions.disabled}
+              aria-label={`Confirm ${phrase(toolName)}`}
+              onClick={() => actions.onConfirm(proposal.confirmationId, toolName)}
+            >
+              Confirm
+            </Button>
+          )}
           <Button
             size="xs"
             variant="outline"

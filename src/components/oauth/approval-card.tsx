@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { jsonFetch } from "@/lib/query/json-fetcher";
 import type { Answer, ApprovalView } from "@/lib/mcp/approvals.server";
+import { personRows } from "@/lib/mcp/person-name";
 import { approvalWords } from "./approval-words";
 
 const SETTLED: Record<Exclude<ApprovalView["status"], "PENDING">, { title: string; detail: string }> = {
@@ -20,7 +21,7 @@ export function ApprovalCard({ view }: { view: ApprovalView }) {
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [result, setResult] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const armed = useArmed();
+  const armed = useArmed(view.seen);
   const words = approvalWords(view.tool, view.args, view.targetCount, view.names, view.facts);
 
   async function send(decision: "approve" | "deny") {
@@ -55,7 +56,8 @@ export function ApprovalCard({ view }: { view: ApprovalView }) {
         <p className="text-sm text-[var(--text-muted)] break-words">
           <span className="font-medium text-[var(--text)]">{view.clientName}</span> is asking, in {view.orgName}:
         </p>
-        <h1 className="mt-1 text-lg font-semibold">{words.title}</h1>
+        <p className="text-xs text-[var(--text-muted)]">That is the name this app gave itself. Cosmos hasn&apos;t checked it.</p>
+        <h1 className="mt-3 text-lg font-semibold">{words.title}</h1>
         {words.detail && <p className="mt-1 text-sm">{words.detail}</p>}
       </div>
 
@@ -63,7 +65,14 @@ export function ApprovalCard({ view }: { view: ApprovalView }) {
         {view.targets.map((t) => (
           <li key={t.id} className="px-3 py-2 break-words">
             {t.label ?? <span className="text-[var(--text-muted)]">Something that&apos;s gone, or that you can&apos;t open</span>}
-            {t.project && <span className="block text-xs text-[var(--text-muted)]">{t.project}</span>}
+            {t.person && personRows(t.person).map((r) => (
+              <span key={r.value} className={`block text-xs ${r.label === "Careful" ? "font-medium" : "text-[var(--text-muted)]"}`}>{r.label}: {r.value}</span>
+            ))}
+            {t.project === "none" && <span className="block text-xs text-[var(--text-muted)]">Not in a project</span>}
+            {t.project && t.project !== "none" && <span className="block text-xs text-[var(--text-muted)]">Project: {t.project.name}</span>}
+            {(t.key ?? (t.project && t.project !== "none" && t.project.key)) && (
+              <span className="block text-xs text-[var(--text-muted)]">Project key: {t.key ?? (t.project as { key: string }).key}</span>
+            )}
           </li>
         ))}
         {view.targetCount > shown && shown > 1 && (
@@ -112,17 +121,19 @@ function doneWith(counts: { changed: number; skipped: number } | null): { title:
 }
 
 /**
- * False for the first half second the page is in front of someone: a click or
- * Enter meant for whatever was there before must not land on Approve.
+ * False for the first half second `showing` is in front of someone, and again
+ * whenever it changes or they come back to it: a click or Enter meant for what
+ * was there before must not land on Approve.
  */
-function useArmed(ms = 500): boolean {
-  const [armed, setArmed] = useState(false);
+function useArmed(showing: string, ms = 500): boolean {
+  // What it is armed for, not whether: a change is unarmed from its first drawing.
+  const [armedFor, setArmedFor] = useState<string | null>(null);
   useEffect(() => {
-    let timer = setTimeout(() => setArmed(true), ms);
+    let timer = setTimeout(() => setArmedFor(showing), ms);
     const again = () => {
       clearTimeout(timer);
-      setArmed(false);
-      timer = setTimeout(() => setArmed(true), ms);
+      setArmedFor(null);
+      timer = setTimeout(() => setArmedFor(showing), ms);
     };
     window.addEventListener("focus", again);
     document.addEventListener("visibilitychange", again);
@@ -131,8 +142,8 @@ function useArmed(ms = 500): boolean {
       window.removeEventListener("focus", again);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [ms]);
-  return armed;
+  }, [showing, ms]);
+  return armedFor === showing;
 }
 
 function settledBy(r: Answer): { title: string; detail: string } {
