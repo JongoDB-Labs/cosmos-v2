@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { NO_STORE, OAuthError, oauthErrorResponse } from "@/lib/auth/oauth/error";
+import { NO_STORE, OAuthError, errorResponse } from "@/lib/auth/oauth/error";
 import { exchangeCode, refresh } from "@/lib/auth/oauth/grants.server";
-import { oauthRateLimited, readForm, required } from "@/lib/auth/oauth/http";
+import { tooManyRequests, readForm, required } from "@/lib/auth/oauth/http";
 
 /** RFC 6749 §3.2: a code, or a refresh token, for tokens. Reads no cookie. */
 export async function POST(request: Request) {
-  const limited = oauthRateLimited(request, "token");
+  const limited = tooManyRequests(request, "token");
   if (limited) return limited;
   try {
     const param = await readForm(request);
@@ -27,6 +27,6 @@ export async function POST(request: Request) {
     }
     throw new OAuthError("unsupported_grant_type", "Use authorization_code or refresh_token.");
   } catch (e) {
-    return oauthErrorResponse(e);
+    return errorResponse(e);
   }
 }

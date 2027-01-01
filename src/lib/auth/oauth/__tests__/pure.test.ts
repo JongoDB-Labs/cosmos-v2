@@ -4,7 +4,7 @@ import { classifyBearer } from "@/lib/auth/bearer";
 import { clientAllowed, isMetadataClientId } from "../clients.server";
 import { isAllowedRedirectUri, redirectUriRegistered, withResponseParams } from "../redirect-uri";
 import { GRANTABLE_SCOPES, OAUTH_SCOPES, parseScope } from "../scopes";
-import { isS256Challenge, parseOAuthToken, verifierMatches } from "../tokens";
+import { isS256Challenge, splitToken, verifierMatches } from "../tokens";
 
 describe("redirect addresses", () => {
   it("allows https and this computer, and nothing else", () => {
@@ -55,9 +55,9 @@ describe("PKCE", () => {
 describe("token shapes", () => {
   it("are the ones classifyBearer tells apart", () => {
     expect(classifyBearer("Bearer cosmos_oat_0a_s_e")).toBe("oauth_access");
-    expect(parseOAuthToken("cosmos_oat_0a_s_e")).toEqual({ kind: "ACCESS", prefix: "0a", secret: "s_e" });
-    expect(parseOAuthToken("cosmos_ort_0a_s")?.kind).toBe("REFRESH");
-    expect(parseOAuthToken("cosmos_0a_oat_s")).toBeNull();
+    expect(splitToken("cosmos_oat_0a_s_e")).toEqual({ kind: "ACCESS", prefix: "0a", secret: "s_e" });
+    expect(splitToken("cosmos_ort_0a_s")?.kind).toBe("REFRESH");
+    expect(splitToken("cosmos_0a_oat_s")).toBeNull();
   });
 });
 

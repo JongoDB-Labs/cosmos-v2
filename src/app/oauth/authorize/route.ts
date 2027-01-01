@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db/client";
 import { getPublicOrigin } from "@/lib/auth/public-url";
 import { resolveClient } from "@/lib/auth/oauth/clients.server";
 import { OAuthError } from "@/lib/auth/oauth/error";
-import { mcpResource, oauthRateLimited } from "@/lib/auth/oauth/http";
+import { mcpResource, tooManyRequests } from "@/lib/auth/oauth/http";
 import { isLoopbackRedirect, redirectUriRegistered, withResponseParams } from "@/lib/auth/oauth/redirect-uri";
 import { DEFAULT_SCOPES, parseScope } from "@/lib/auth/oauth/scopes";
 import { isS256Challenge, REQUEST_SECONDS } from "@/lib/auth/oauth/tokens";
@@ -21,7 +21,7 @@ const NO_STORE = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"
  * people anywhere (RFC 9700 §4.11.2). Those problems are shown here instead.
  */
 export async function GET(request: NextRequest) {
-  const limited = oauthRateLimited(request, "authorize");
+  const limited = tooManyRequests(request, "authorize");
   if (limited) return limited;
   const q = request.nextUrl.searchParams;
   const one = (name: string) => {
@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${origin}/oauth/consent/${row.id}`, { status: 302, headers: NO_STORE });
   } catch (e) {
     const err = e instanceof OAuthError ? e : new OAuthError("server_error", "Something went wrong. Try again.");
-    if (!(e instanceof OAuthError)) console.error("[oauth] authorize", e instanceof Error ? e.message : "unknown error");
+    if (!(e instanceof OAuthError)) console.error("[oauth] authorize failed:", e instanceof Error ? e.name : "unknown error");
     if (back && isLoopbackRedirect(back.uri)) {
       return NextResponse.redirect(
         withResponseParams(back.uri, { error: err.code, error_description: err.message, state: back.state, iss: origin }),

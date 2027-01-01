@@ -21,7 +21,7 @@ import { clientAllowed } from "./clients.server";
 import { OAuthError } from "./error";
 import { loadApiAccess, type OrgAccess } from "./settings.server";
 import {
-  ACCESS_TOKEN_SECONDS, CODE_SECONDS, mintToken, newCode, parseOAuthToken, safeEqual, sha256, verifierMatches,
+  ACCESS_TOKEN_SECONDS, CODE_SECONDS, mintToken, newCode, splitToken, safeEqual, sha256, verifierMatches,
 } from "./tokens";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -211,7 +211,7 @@ export async function refresh(p: { refreshToken: string; clientId: string; resou
 
 /** The unexpired token this string is, with its grant, when its secret matches. */
 async function matchToken(token: string, kind: "ACCESS" | "REFRESH") {
-  const parsed = parseOAuthToken(token);
+  const parsed = splitToken(token);
   if (!parsed || parsed.kind !== kind) return null;
   const row = await prisma.oAuthToken.findUnique({
     where: { prefix: parsed.prefix }, include: { grant: { include: { client: true } } },

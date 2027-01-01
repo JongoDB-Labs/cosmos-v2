@@ -13,7 +13,7 @@ const LIMITS = {
 } as const;
 
 /** One bucket per client address and endpoint. A 429 when it is empty, else null. */
-export function oauthRateLimited(request: Request, endpoint: keyof typeof LIMITS): NextResponse | null {
+export function tooManyRequests(request: Request, endpoint: keyof typeof LIMITS): NextResponse | null {
   const r = rateLimit(`oauth:${endpoint}|ip:${clientIpForRecords(request.headers) ?? "anon"}`, LIMITS[endpoint]);
   if (r.allowed) return null;
   return NextResponse.json(

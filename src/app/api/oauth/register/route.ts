@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { registerClient } from "@/lib/auth/oauth/clients.server";
-import { NO_STORE, OAuthError, oauthErrorResponse } from "@/lib/auth/oauth/error";
-import { oauthRateLimited } from "@/lib/auth/oauth/http";
+import { NO_STORE, OAuthError, errorResponse } from "@/lib/auth/oauth/error";
+import { tooManyRequests } from "@/lib/auth/oauth/http";
 
 /**
  * RFC 7591, for apps that can't use a metadata document as their client_id
  * yet. It hands out an id and nothing else: access needs a person's approval.
  */
 export async function POST(request: Request) {
-  const limited = oauthRateLimited(request, "register");
+  const limited = tooManyRequests(request, "register");
   if (limited) return limited;
   try {
     const text = await request.text();
@@ -21,6 +21,6 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(await registerClient(body), { status: 201, headers: NO_STORE });
   } catch (e) {
-    return oauthErrorResponse(e);
+    return errorResponse(e);
   }
 }

@@ -18,11 +18,12 @@ export class OAuthError extends Error {
 /** Token responses, errors included, are never cached (RFC 6749 §5.1). */
 export const NO_STORE = { "Cache-Control": "no-store", Pragma: "no-cache" };
 
-export function oauthErrorResponse(e: unknown): NextResponse {
+export function errorResponse(e: unknown): NextResponse {
   if (e instanceof OAuthError) {
     return NextResponse.json({ error: e.code, error_description: e.message }, { status: e.status, headers: NO_STORE });
   }
-  // Say nothing about what broke; the server log has it.
-  console.error("[oauth]", e instanceof Error ? e.message : "unknown error");
+  // Say nothing about what broke. The log gets only the kind of error: its
+  // message can quote what the app sent.
+  console.error("[oauth] failed:", e instanceof Error ? e.name : "unknown error");
   return NextResponse.json({ error: "server_error" }, { status: 500, headers: NO_STORE });
 }

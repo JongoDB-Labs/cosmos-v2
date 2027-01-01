@@ -11,6 +11,7 @@ export const CODE_SECONDS = 60;
 /** How long the consent screen waits for an answer. */
 export const REQUEST_SECONDS = 15 * 60;
 
+/** For random secrets with 256 bits of their own, as API keys are kept: there is no password to slow a guesser down on. */
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 export function safeEqual(a: string, b: string): boolean {
@@ -22,7 +23,7 @@ export function safeEqual(a: string, b: string): boolean {
 const TAG: Record<OAuthTokenKind, "oat" | "ort"> = { ACCESS: "oat", REFRESH: "ort" };
 const TOKEN = /^cosmos_(oat|ort)_([0-9a-f]+)_(\S+)$/;
 
-export function parseOAuthToken(token: string): { kind: OAuthTokenKind; prefix: string; secret: string } | null {
+export function splitToken(token: string): { kind: OAuthTokenKind; prefix: string; secret: string } | null {
   const m = TOKEN.exec(token);
   return m ? { kind: m[1] === "oat" ? "ACCESS" : "REFRESH", prefix: m[2], secret: m[3] } : null;
 }
