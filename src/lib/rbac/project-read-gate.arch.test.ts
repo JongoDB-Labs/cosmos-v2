@@ -206,6 +206,7 @@ const NOT_A_PROJECT_WRITE: Record<string, string> = {
   "DELETE /v1/orgs/[orgId]/chat/channels/[channelId]/route.ts": "org owners and admins only, who see every project",
   "POST /v1/orgs/[orgId]/projects/route.ts": "creates the project; its creator is its first member",
   "DELETE /v1/orgs/[orgId]/api-keys/[keyId]/route.ts": "revokes a key; its projects are only written to the audit entry",
+  "POST /oauth/requests/[requestId]/route.ts": "approves an app; allProjectsVisible refuses to limit it to a project the person can't see",
   "POST /v1/orgs/[orgId]/contracts/route.ts": "an org-level contract: the body can't name a project",
   "POST /v1/orgs/[orgId]/documents/route.ts": "files the document under no project",
   "POST /v1/orgs/[orgId]/chat/dms/route.ts": "a direct message belongs to no project",

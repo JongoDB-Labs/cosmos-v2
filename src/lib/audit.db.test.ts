@@ -78,10 +78,14 @@ describe("a session user can't forge the attribution", () => {
     ["someone's real key prefix with a wrong secret", `Bearer cosmos_${PREFIX}_guessed`],
     ["an expired key, right secret", `Bearer cosmos_${EXPIRED_PREFIX}_${SECRET}`],
     ["a prefix this org doesn't have", "Bearer cosmos_ffffffffffff_secret"],
-    ["an OAuth-shaped token (none authenticate yet)", "Bearer cosmos_oat_abc123_secret"],
   ])("%s → session, no key", async (_name, authorization) => {
     h.headers = new Headers({ authorization, cookie: "session=abc" });
     expect(await logged()).toEqual({ authMethod: "session" });
+  });
+
+  it("an app's token → oauth, whatever cookie comes with it: no session authenticates beside one", async () => {
+    h.headers = new Headers({ authorization: "Bearer cosmos_oat_abc123_secret", cookie: "session=abc" });
+    expect(await logged()).toEqual({ authMethod: "oauth" });
   });
 
   it("made-up headers claiming a method or a key are ignored", async () => {
