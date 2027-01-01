@@ -84,6 +84,7 @@ const SEALED_COLUMNS = [
   { table: "webhooks", pk: "id", column: "secret", allowLegacyPlaintext: true },
   { table: "mcp_servers", pk: "id", column: "env_enc" },
   { table: "mcp_servers", pk: "id", column: "headers_enc" },
+  { table: "mcp_pending_actions", pk: "id", column: "args_enc" },
   { table: "update_settings", pk: "id", column: "registry_password_enc" },
 ];
 

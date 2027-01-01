@@ -164,6 +164,13 @@ describe("what an app is refused, and the assistant in Cosmos is not", () => {
     expect(await prisma.changeRequest.count({ where: { ...at(), title: "born" } }) + await prisma.deliverable.count({ where: { ...at(), title: "born" } })).toBe(0);
   });
 
+  it("taking a risk back from mitigated is the app's to do, and is logged from what to what", async () => {
+    const { id } = await KINDS.risk.make("MITIGATED");
+    expect((await run("app", "update_risk", { projectId: p.id, riskId: id, status: "MONITORING" })).error).toBeUndefined();
+    const logged = await prisma.activity.findMany({ where: { orgId: w.org.id, subjectId: id }, select: { field: true, oldValue: true, newValue: true } });
+    expect(logged).toEqual([{ field: "status", oldValue: "MITIGATED", newValue: "MONITORING" }]);
+  });
+
   it("every change to a deliverable is in its activity log, its dates and description too", async () => {
     const { id } = await KINDS.deliverable.make("IN_PROGRESS");
     expect((await run("app", "update_deliverable", { projectId: p.id, deliverableId: id, description: "now this", baselineDue: "2027-03-01T00:00:00Z", actualSubmission: "2027-02-01T00:00:00Z" })).error).toBeUndefined();

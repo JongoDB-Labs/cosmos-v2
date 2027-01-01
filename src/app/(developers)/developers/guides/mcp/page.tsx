@@ -68,7 +68,7 @@ export default function McpGuidePage() {
           <li>It can search and read projects, work items and comments and, if you allow it, create and update work items.</li>
           <li>You can also let it see or change plans, meetings, notes and documents, people, boards, risks and deliverables, compliance controls, and time. Each is a separate choice.</li>
           <li>A note it writes is private to you. A meeting it creates invites nobody, and it can&apos;t change one that is in people&apos;s calendars.</li>
-          <li>It can&apos;t delete anything, share anything, or change who has access.</li>
+          <li>It can only ask to delete something, change many items at once, share something, or change who is on a project. It gives you a link; nothing happens until you approve it in Cosmos, and a request lapses after 15 minutes.</li>
           <li>Everything it changes is in the audit log, with the app&apos;s name.</li>
         </ul>
         <p>What it reads goes to the app and the AI model behind it. Don&apos;t connect an app you wouldn&apos;t show that work to.</p>

@@ -178,7 +178,7 @@ export const SINGLE_ACTION_TARGET = "single-action";
  * `refusal` is the executor's own answer for an input it would refuse.
  */
 
-async function resolveTargets(
+export async function resolveTargets(
   toolName: string,
   execArgs: Record<string, unknown>,
   ctx: ToolContext,

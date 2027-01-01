@@ -24,11 +24,11 @@ const updateNoteSchema = z.object({
   visibility: z.nativeEnum(Visibility).optional(),
 });
 
-const deleteNoteSchema = z.object({
+export const deleteNoteSchema = z.object({
   noteId: z.string().uuid(),
 });
 
-const shareNoteSchema = z.object({
+export const shareNoteSchema = z.object({
   noteId: z.string().uuid(),
   visibility: z.nativeEnum(Visibility),
 });

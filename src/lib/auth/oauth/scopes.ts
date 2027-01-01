@@ -6,10 +6,11 @@
  * each can do, plus two that carry no permission: `mcp` says the token is for
  * the MCP endpoint, and `offline_access` says it may be renewed.
  *
- * Left out on purpose: `items:delete` (an app can't delete until each deletion
- * needs the person's approval in Cosmos), and the scopes no MCP tool uses.
+ * Left out on purpose: `items:delete`, which deletes outright. An app gets
+ * `destructive:ask` instead, and each deletion waits for the person's approval
+ * in Cosmos.
  */
-import type { ApiKeyScope } from "@/lib/auth/api-key-scopes";
+import type { ApiKeyScope, ApprovalScope } from "@/lib/auth/api-key-scopes";
 
 export const GRANTABLE_SCOPES = [
   "read",
@@ -23,7 +24,9 @@ export const GRANTABLE_SCOPES = [
   "notes:write",
   "program:write",
   "time:write",
-] as const satisfies readonly ApiKeyScope[];
+  "destructive:ask",
+  "access:ask",
+] as const satisfies readonly (ApiKeyScope | ApprovalScope)[];
 export type GrantableScope = (typeof GRANTABLE_SCOPES)[number];
 
 export const MCP_SCOPE = "mcp";
@@ -41,7 +44,7 @@ export const DEFAULT_SCOPES: readonly string[] = [MCP_SCOPE, "read", "items:writ
 /** The consent screen's words. */
 export const SCOPE_LABEL: Record<GrantableScope, { title: string; detail: string }> = {
   read: { title: "Read projects and work items", detail: "Includes comments, sprints, milestones and goals you can see." },
-  "items:write": { title: "Create and edit work items", detail: "Includes comments, links and feedback. It can't delete anything." },
+  "items:write": { title: "Create and edit work items", detail: "Includes comments, links and feedback." },
   "projects:create": { title: "Create projects", detail: "New projects are visible to your whole organization." },
   "planning:write": { title: "Change plans", detail: "Project details, sprints, milestones, objectives, goals and KPIs." },
   "notes:read": { title: "Read meetings, notes and documents", detail: "Includes your private notes, transcripts of meetings you can see, and searching them all by meaning." },
@@ -50,6 +53,8 @@ export const SCOPE_LABEL: Record<GrantableScope, { title: string; detail: string
   "program:write": { title: "Change boards, risks and compliance", detail: "Also saved filters, ceremonies, blockers, deliverables and change requests." },
   "time:read": { title: "See time entries", detail: "The time entries you can see in Cosmos." },
   "time:write": { title: "Log time", detail: "Adds time entries as you." },
+  "destructive:ask": { title: "Ask to delete things or change many at once", detail: "You approve each request in Cosmos before anything happens." },
+  "access:ask": { title: "Ask to share things or change who's on a project", detail: "You approve each request in Cosmos before anything happens." },
   "members:read": { title: "See members' email addresses", detail: "Names are always visible." },
 };
 

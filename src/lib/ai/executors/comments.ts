@@ -19,7 +19,7 @@ const listCommentsSchema = z.object({
   workItemId: z.string().uuid(),
 });
 
-const deleteCommentSchema = z.object({
+export const deleteCommentSchema = z.object({
   commentId: z.string().uuid(),
 });
 

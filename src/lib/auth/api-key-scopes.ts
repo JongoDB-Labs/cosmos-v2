@@ -40,6 +40,14 @@ export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
 
 /** The scopes that mean something only at the MCP endpoint (MCP_MASK). */
 type McpOnlyScope = "notes:read" | "notes:write" | "program:read" | "program:write";
+/**
+ * Scopes only a connected app can have, never an API key: each thing they allow
+ * waits for the person who connected the app to approve it in Cosmos, and a
+ * key on a server has nobody to ask. They give nothing on the REST API, which
+ * has no approval step.
+ */
+export const APPROVAL_SCOPES = ["destructive:ask", "access:ask"] as const;
+export type ApprovalScope = (typeof APPROVAL_SCOPES)[number];
 
 const SCOPE_MASK: Record<Exclude<ApiKeyScope, McpOnlyScope>, bigint> = {
   // COMMENT_READ belongs in `read` for the same reason the others do: a
@@ -113,7 +121,18 @@ const SCOPE_MASK: Record<Exclude<ApiKeyScope, McpOnlyScope>, bigint> = {
  * MEETING_READ would let a key send Outlook invites, BOARD_UPDATE delete a
  * status. So a key carrying one of these gets nothing for it there.
  */
-const MCP_MASK: Record<McpOnlyScope, bigint> = {
+const MCP_MASK: Record<McpOnlyScope | ApprovalScope, bigint> = {
+  // What the approved action itself needs, and only it runs with them: every
+  // tool runs with its own scope alone (lib/mcp/invoke.server.ts actorFor).
+  "destructive:ask":
+    Permission.PROJECT_READ | Permission.PROJECT_UPDATE | Permission.ITEM_READ | Permission.ITEM_UPDATE |
+    Permission.ITEM_DELETE | Permission.ITEM_BULK_EDIT | Permission.COMMENT_READ | Permission.COMMENT_CREATE |
+    Permission.OKR_READ | Permission.OKR_DELETE | Permission.SPRINT_READ | Permission.SPRINT_CREATE |
+    Permission.BOARD_READ | Permission.BOARD_DELETE | Permission.MEETING_READ | Permission.MEETING_DELETE |
+    Permission.NOTE_READ | Permission.NOTE_DELETE,
+  "access:ask":
+    Permission.PROJECT_READ | Permission.PROJECT_MANAGE | Permission.ITEM_READ | Permission.ITEM_UPDATE |
+    Permission.FILTER_SHARE_ORG | Permission.NOTE_READ | Permission.NOTE_UPDATE,
   // Meetings, notes and documents: what people wrote down, a person's own
   // private notes included. Apart from `read`, so an app that works tickets needn't see them.
   "notes:read": Permission.PROJECT_READ | Permission.ITEM_READ | Permission.MEETING_READ | Permission.NOTE_READ,

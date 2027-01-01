@@ -16,6 +16,7 @@ const RESERVED_SLUGS = new Set([
   "admin",
   "developers",
   "oauth",
+  "approve",
   "static",
   "assets",
   "public",

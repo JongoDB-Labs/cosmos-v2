@@ -49,6 +49,21 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.600.0",
+    date: "2027-01-01",
+    title: "AI apps can ask, and you decide",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Apps you connect can now ask to delete things, change many work items at once, share notes and filters, and add or remove people on a project. They can only ask: you get a link to a page in Cosmos that shows exactly what would change, and nothing happens until you approve it there. To allow it, connect the app again and tick the new choices.",
+      },
+      {
+        kind: "improvement",
+        text: "An API key or connected app allowed to log time, but not to see time entries, no longer lists them for AI apps. To get the list back, connect again and allow \"See time entries\", or add time:read to a new key.",
+      },
+    ],
+  },
+  {
     version: "2.599.0",
     date: "2027-01-01",
     title: "AI apps can work with meetings, notes, documents and boards",

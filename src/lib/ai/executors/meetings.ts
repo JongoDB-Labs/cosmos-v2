@@ -229,7 +229,7 @@ export async function updateMeeting(input: Record<string, unknown>, ctx: ToolCon
 }
 
 // ── delete_meeting ─────────────────────────────────────────────────────────
-const deleteSchema = z.object({ meetingId: z.string().uuid() });
+export const deleteSchema = z.object({ meetingId: z.string().uuid() });
 
 export async function deleteMeeting(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.MEETING_DELETE);

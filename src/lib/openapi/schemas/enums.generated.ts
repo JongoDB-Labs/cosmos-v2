@@ -61,6 +61,7 @@ export const ScimResourceType = ["USER","GROUP"] as const;
 export const McpContentMode = ["FULL","STRUCTURAL"] as const;
 export const OAuthRegistrationType = ["DCR","CIMD"] as const;
 export const OAuthTokenKind = ["ACCESS","REFRESH"] as const;
+export const McpActionStatus = ["PENDING","RUNNING","DONE","FAILED","DENIED","EXPIRED"] as const;
 export const AssistantMessageRole = ["USER","ASSISTANT","SYSTEM","TOOL"] as const;
 export const ChatChannelKind = ["CHANNEL","DM","GROUP_DM"] as const;
 export const ChatChannelMemberRole = ["ADMIN","MEMBER"] as const;

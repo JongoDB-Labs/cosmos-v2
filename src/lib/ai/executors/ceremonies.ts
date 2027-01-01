@@ -250,7 +250,7 @@ export async function updateCeremonyNoteTool(input: Record<string, unknown>, ctx
   }
 }
 
-const deleteNoteSchema = z.object({ ...scopeFields, noteId: z.string().uuid() });
+export const deleteNoteSchema = z.object({ ...scopeFields, noteId: z.string().uuid() });
 
 export async function deleteCeremonyNoteTool(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.SPRINT_READ);
@@ -343,7 +343,7 @@ export async function updateCeremonyActionTool(input: Record<string, unknown>, c
   }
 }
 
-const actionRefSchema = z.object({ ...scopeFields, actionId: z.string().uuid() });
+export const actionRefSchema = z.object({ ...scopeFields, actionId: z.string().uuid() });
 
 export async function deleteCeremonyActionTool(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.SPRINT_READ);

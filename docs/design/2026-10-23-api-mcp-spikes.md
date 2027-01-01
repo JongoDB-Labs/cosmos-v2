@@ -140,8 +140,8 @@ Date: 2027-01-01.
 Date: 2027-01-01. Checked with Claude Code 2.1.358 against a running app: discovery, consent,
 create, label, move, comment and search.
 
-- **Reads and ordinary writes ship together; deletions don't.** Nothing that deletes, shares or
-  changes access is offered until the browser approval of §4.6 exists.
+- **Reads and ordinary writes ship together; deletions came after**, with the browser approval of
+  §4.6 (see §7).
 - **Every offered tool is tested with the scope it asks for.** The first release left out tools
   whose permissions no scope carried; §6 adds them.
 - **A new scope, `projects:create`.** No scope carried `PROJECT_CREATE`, and widening an existing
@@ -219,3 +219,32 @@ Date: 2027-01-01. Signed in, and tools listed, against a running app: Codex 0.15
   the assistant as well: people who read the log can't all open those.
 - **Edits to work-item and register comments are recorded from 2.599.0** (`editedAt`). Earlier ones were not.
 - Opening and closing a ceremony stay in Cosmos: they are the facilitator's, in the room.
+
+## 7. What an app can only ask for (§4.6, BROWSER mode)
+
+- **Two scopes, `destructive:ask` and `access:ask`, that no API key can hold**: a key on a server
+  has nobody to ask, and the REST API has no approval step. They replace `items:delete` here.
+- **Bulk edits always ask**, whatever their size, rather than only past 25 items. One rule.
+- **What is approved is ids.** A bulk change's query is resolved when the app asks; if it finds
+  other items when the person approves, it is refused, and what runs is the ids, not the query.
+- **A request is read once, by the executor's own parser** (`approval-args.ts`), and that reading is
+  what is stored, shown, hashed and run. The executor takes "me", "None" and an id in capitals; a
+  page that read them its own way would have people approve words that aren't what happens. What
+  the page can't name, it can't approve. A table test works the words out from the database.
+- **The page hashes what it shows**, and the answer carries the hash, so a title edited while the
+  person was reading sends them back to read again.
+- **Targets are resolved as the app and named as the person.** What they can't open is listed as
+  something they can't open.
+- **A person is shown with their address**, and a shared name is said to be: a display name is
+  whatever its owner typed. A role change shows the role as it is, and a smaller one reads as a loss.
+- **Each thing says where it is**, a note shows how it starts (all of it is hashed), and a delete says
+  what goes with it. A test reads the cascades from the schema.
+- **"Done" means something changed.** None changed is a failure; some skipped is "Partly done".
+- **Approve wakes half a second after the page appears or regains focus**, so a click or Enter meant
+  for something else can't land on it.
+- **Any app's call sweeps everyone's old requests**; there is no scheduler to hang it on.
+- **BROWSER mode only.** No ELICIT or NONE, so no setting for it.
+- **At most 10 requests wait at once and 20 an hour**, because a flood is how a bad one gets
+  waved through. Requests are kept 7 days, sealed.
+- **The app is told counts and ids, never text**: what it may read can change after an action runs.
+- A meeting in someone's calendar can't be deleted this way either (§6).

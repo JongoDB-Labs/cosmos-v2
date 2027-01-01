@@ -243,7 +243,7 @@ export async function updateObjective(input: Record<string, unknown>, ctx: ToolC
 }
 
 // ── delete_objective ─────────────────────────────────────────────────────────
-const deleteObjectiveSchema = z.object({ objectiveId: z.string().uuid() });
+export const deleteObjectiveSchema = z.object({ objectiveId: z.string().uuid() });
 
 export async function deleteObjective(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.OKR_DELETE);

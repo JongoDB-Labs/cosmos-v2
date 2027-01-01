@@ -165,7 +165,7 @@ export async function updateSavedView(input: Record<string, unknown>, ctx: ToolC
 }
 
 // ── share_saved_view ────────────────────────────────────────────────────────
-const shareSchema = z.object({
+export const shareSchema = z.object({
   viewId: z.string().uuid(),
   visibility,
   projectId: z.string().uuid().optional(),
@@ -196,7 +196,7 @@ export async function shareSavedView(input: Record<string, unknown>, ctx: ToolCo
 }
 
 // ── delete_saved_view ───────────────────────────────────────────────────────
-const deleteSchema = z.object({ viewId: z.string().uuid() });
+export const deleteSchema = z.object({ viewId: z.string().uuid() });
 
 export async function deleteSavedView(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.ITEM_READ);
