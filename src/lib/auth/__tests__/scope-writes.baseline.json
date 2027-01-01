@@ -60,6 +60,7 @@
     "POST v1/orgs/[orgId]/cql/validate",
     "POST v1/orgs/[orgId]/dashboards/preview-panel",
     "POST v1/orgs/[orgId]/feedback/remediate",
+    "POST v1/orgs/[orgId]/import/linear",
     "POST v1/orgs/[orgId]/labels",
     "POST v1/orgs/[orgId]/projects/[projectId]/blockers",
     "POST v1/orgs/[orgId]/projects/[projectId]/changes",

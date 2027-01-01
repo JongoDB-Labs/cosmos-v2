@@ -284,6 +284,10 @@
     "isManagerOf",
     "roleCountsFor"
   ],
+  "POST v1/orgs/[orgId]/import/linear": [
+    "isOrgAdministrator",
+    "roleCountsFor"
+  ],
   "POST v1/orgs/[orgId]/projects/[projectId]/blockers": [
     "requireProjectManage"
   ],

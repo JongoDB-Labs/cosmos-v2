@@ -158,6 +158,7 @@ export function readersIn(source: string, file: string): Reader[] {
  */
 const SYSTEM_READERS: Record<string, string> = {
   "src/lib/files/access.ts#readableDocument": "the rule itself",
+  "src/lib/import/linear/run.server.ts#importDocuments": "asks which of its own file names are already filed, restricted ones too, so none is filed twice; returns a count",
   "src/lib/files/ingest.ts#ingestDocument": "reads back the blocks it has just written, inside the upload",
 };
 /**
