@@ -104,3 +104,33 @@ Size: `@scalar/*` is ~166 MB in `node_modules` and ~5.5 MB minified JS / 275 KB 
 when bundled. The design already loads it only on `/developers/reference`, so it
 must stay behind a dynamic import (`next/dynamic`, `ssr: false`) and never reach the
 dashboard bundle.
+
+## 3. Phase 3 (OAuth server): where the build departs from the design
+
+Date: 2027-01-01.
+
+- **The authorization request is stored, and the consent page has a short address**
+  (`/oauth/consent/<id>`). The sign-in redirect drops `state` and `code` from a return
+  address on purpose (`pageReturnTo`), so a request carried in the consent URL would lose
+  `state` for anyone who has to sign in first.
+- **A loopback redirect matches on any port** (RFC 8252 §7.3). §4.2 says "exact", but Claude
+  Code's own client document registers `http://localhost/callback` with no port and listens on
+  a free one. Every other address is still matched exactly.
+- **Public clients only.** No client secret is issued (`client_secret_basic` is dropped): PKCE
+  is required of everyone, and there is no secret to store.
+- **A refresh token repeated once within 30 seconds is answered like the first use**, and
+  audited. Two windows of one app renew in the same moment, and a renewal whose answer is lost
+  is retried. A second repeat, or a later one, ends the grant.
+- **A bad authorization request is sent back only to an app on this computer.** Anyone can
+  register an https address, so those errors are shown in Cosmos instead (RFC 9700 §4.11.2).
+- **`items:write` is asked for by default**, since creating and updating tickets is what people
+  connect an app for. The person sees it on the consent page and can turn it off. `items:delete`
+  isn't offered until deletions need an approval in Cosmos (phase 5).
+- **Naming a client keeps nothing.** A metadata document is stored only with a request that has
+  passed every check, unapproved clients are dropped after a day (30 for registered ones), and
+  new ones are refused past 5,000, so a stranger can't fill the database.
+- **Turning on Require MFA ends every connection**, as it does calendar links.
+- **"Stay connected" is the person's choice** on the consent page, and is what decides whether a
+  refresh token is issued.
+- `OrgApiAccessSettings` has only the fields something reads today. Personal-token limits,
+  confirmation mode, allowed origins and rate-limit overrides arrive with what uses them.

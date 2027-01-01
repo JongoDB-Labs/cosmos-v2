@@ -56,6 +56,10 @@ export const PUBLIC_HANDLERS: Readonly<Record<string, string>> = {
   "POST v1/unsubscribe/filter/[token]": "Unsubscribe link opened from an email; the signed token in the path is the credential.",
   "GET v1/unsubscribe/notifications/[token]": "Unsubscribe link opened from a notification email; the signed token in the path is the credential.",
   "POST v1/unsubscribe/notifications/[token]": "Unsubscribe link opened from a notification email; the signed token in the path is the credential.",
+  "POST oauth/token": "An app exchanges a code or refresh token; that (with PKCE) is the credential. Reads no cookie.",
+  "POST oauth/revoke": "An app disconnects itself; the token in the body is the credential. Reads no cookie.",
+  "POST oauth/register":
+    "An app introduces itself (RFC 7591) before anyone has approved it: it gets an id and no access. Rate-limited per address. Reads no cookie.",
   "POST teams/bot": "The Bot Framework calls it; its signed token is the credential.",
   "POST teams/tab/session": "A Teams tab signs in; the Teams sign-in token in the body is the credential.",
   "POST testenv/sign-in": "End-to-end tests only: off unless E2E_TEST_AUTH=1, and 404 in production regardless.",

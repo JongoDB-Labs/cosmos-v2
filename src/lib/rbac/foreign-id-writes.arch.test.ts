@@ -186,6 +186,10 @@ const INLINE: Record<string, Record<string, string>> = {
   [`${API}projects/[projectId]/work-item-batches/[batchId]/route.ts`]: BATCH_ROW_FIELDS,
   // draft_work_item_batch: the same draft rows, saved through createBatch and appendBatchRows.
   "src/lib/ai/executors/work-item-batches.ts": BATCH_ROW_FIELDS,
+  "src/app/api/oauth/requests/[requestId]/route.ts": {
+    orgId: "inline: consentOrg answers only for an org this session is a member of and may connect apps to, else 403 and nothing is written",
+    projectIds: "inline: each must be a project of that org the person can see (allProjectsVisible), else 400 and nothing is written",
+  },
   "src/app/api/admin/auth-providers/route.ts": { clientId: "an OAuth app's client id at the identity provider, not a row" },
   [`${API}projects/[projectId]/boards/[boardId]/standup/route.ts`]: {
     ids: "a read: intersected with this project's non-archived items (loadStandupSummary); nothing is stored",

@@ -1,10 +1,12 @@
 import type { Prisma } from "@prisma/client";
 import { deleteMemberKeysIn } from "@/lib/auth/api-key-manage.server";
+import { revokeMemberGrantsIn } from "@/lib/auth/oauth/grants.server";
 import { revokeMemberCalendarFeedsIn } from "@/lib/calendar/feed-revoke.server";
 
 /**
  * End every credential a member holds in an org that works without them
- * signing in: their API keys (deleted) and their calendar links (revoked).
+ * signing in: their API keys (deleted), their calendar links (revoked) and the
+ * apps they connected (revoked).
  * Each is audited on their membership, inside `tx`, so the membership change
  * and the credentials it ends commit together.
  *
@@ -20,12 +22,13 @@ import { revokeMemberCalendarFeedsIn } from "@/lib/calendar/feed-revoke.server";
  * email sender's last check relies on.
  */
 export async function endMemberCredentialsIn(
-  tx: Pick<Prisma.TransactionClient, "apiKey" | "calendarFeed" | "auditLog" | "emailNotifyPrefs" | "emailNotifyOutbox">,
+  tx: Prisma.TransactionClient,
   p: Parameters<typeof deleteMemberKeysIn>[1],
-): Promise<{ apiKeys: number; calendarFeeds: number }> {
+): Promise<{ apiKeys: number; calendarFeeds: number; connectedApps: number }> {
   const apiKeys = await deleteMemberKeysIn(tx, p);
   const calendarFeeds = await revokeMemberCalendarFeedsIn(tx, p);
+  const connectedApps = await revokeMemberGrantsIn(tx, p);
   await tx.emailNotifyPrefs.deleteMany({ where: { orgId: p.orgId, userId: p.userId } });
   await tx.emailNotifyOutbox.deleteMany({ where: { orgId: p.orgId, userId: p.userId } });
-  return { apiKeys, calendarFeeds };
+  return { apiKeys, calendarFeeds, connectedApps };
 }

@@ -114,12 +114,15 @@ export function loginUrl(origin: string, opts: { error?: string; returnTo?: unkn
 
 /**
  * Where an org's SSO sign-in lands. That session opens this org and no other,
- * so it returns only to a page in this org; anything else goes to the org's home.
+ * so it returns only to a page in this org, or to the consent page of an app
+ * waiting to connect (it offers only orgs this session opens); anything else
+ * goes to the org's home.
  */
 export function ssoReturnTo(returnTo: unknown, orgSlug: string): string {
   const home = `/${encodeURIComponent(orgSlug)}`;
   const back = safeReturnTo(returnTo);
-  return isUnder(new URL(back, PLACEHOLDER).pathname, home) ? back : home;
+  const { pathname } = new URL(back, PLACEHOLDER);
+  return isUnder(pathname, home) || pathname.startsWith("/oauth/consent/") ? back : home;
 }
 
 /**

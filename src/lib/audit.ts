@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db/client";
 import type { Prisma } from "@prisma/client";
 import { SESSION_COOKIE } from "@/lib/auth/client";
 import { verifiedApiKeyId } from "@/lib/auth/api-key";
+import { classifyBearer } from "@/lib/auth/bearer";
 import { asOrmWriteError } from "@/lib/db/raw-write-errors";
 
 export interface AuditEntry {
@@ -16,7 +17,7 @@ export interface AuditEntry {
 }
 
 /** How the request behind an audited action authenticated. */
-export type AuthMethod = "session" | "api_key";
+export type AuthMethod = "session" | "api_key" | "oauth";
 
 /**
  * How the current request authenticated, and with which key. A key acts as the
@@ -29,8 +30,9 @@ export type AuthMethod = "session" | "api_key";
  * itself makes), so a signed-in user who adds someone's key prefix to a
  * request can't pin their write on that key. A bearer that doesn't verify
  * authenticated nothing, so the cookie decides. Outside a request (a job, a
- * script) there is nothing to record. OAuth tokens authenticate nothing yet;
- * they get a method of their own when they do.
+ * script) there is nothing to record. A connected app's access token is never
+ * read past to a cookie sent with it: authentication doesn't, and the row would
+ * blame the person's browser for what the app did.
  */
 async function requestAuth(orgId: string): Promise<{ authMethod?: AuthMethod; apiKeyId?: string }> {
   let h: Headers;
@@ -41,6 +43,7 @@ async function requestAuth(orgId: string): Promise<{ authMethod?: AuthMethod; ap
   }
   const keyId = await verifiedApiKeyId(h.get("authorization"), orgId);
   if (keyId) return { authMethod: "api_key", apiKeyId: keyId };
+  if (classifyBearer(h.get("authorization")) === "oauth_access") return { authMethod: "oauth" };
   const cookie = h.get("cookie") ?? "";
   return new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=`).test(cookie) ? { authMethod: "session" } : {};
 }

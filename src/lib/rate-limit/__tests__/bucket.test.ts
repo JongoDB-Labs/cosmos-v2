@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { rateLimit } from "../bucket";
+import { describe, it, expect, vi } from "vitest";
+import { bucketCount, rateLimit } from "../bucket";
 
 describe("rateLimit", () => {
   it("allows requests up to the bucket capacity", () => {
@@ -31,4 +31,21 @@ describe("rateLimit", () => {
       expect(res.retryAfter).toBeGreaterThanOrEqual(1);
     }
   });
+});
+
+it("forgets idle keys once they would have refilled, and not before", () => {
+  vi.useFakeTimers();
+  try {
+    const opts = { capacity: 10, refillPerSecond: 1 / 60 };
+    const held = `held-${Math.random()}`;
+    for (let i = 0; i < 100; i++) rateLimit(`idle-${i}-${Math.random()}`, opts);
+    for (let i = 0; i < 10; i++) rateLimit(held, opts);
+    const before = bucketCount();
+    vi.advanceTimersByTime(6 * 60_000);
+    // Six tokens are back, not ten: this one was remembered.
+    expect(Array.from({ length: 7 }, () => rateLimit(held, opts).allowed)).toEqual([true, true, true, true, true, true, false]);
+    expect(bucketCount()).toBeLessThanOrEqual(before - 100);
+  } finally {
+    vi.useRealTimers();
+  }
 });
