@@ -65,6 +65,10 @@ const RELEASES: Release[] = [
         kind: "improvement",
         text: "API keys have two new scopes: one to create projects, and one to let an AI app use the key where nobody can sign in through a browser. A key limited to some projects can't create new ones.",
       },
+      {
+        kind: "fix",
+        text: "The check that keeps marked text away from AI models missed a banner, such as CUI or FOUO, when it stood at the start of a line inside an item, note or comment. It now catches it there too.",
+      },
     ],
   },
   {
