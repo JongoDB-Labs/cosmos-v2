@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.596.0",
+    date: "2027-01-01",
+    title: "Groundwork for connecting AI apps",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Cosmos can now approve outside apps with a proper sign-in page: you see who is asking, pick the organization, choose what the app may do and which projects it may use. Nothing can connect yet: it's off for every organization until the next release adds the switch in Settings.",
+      },
+    ],
+  },
+  {
     version: "2.595.5",
     date: "2026-12-30",
     title: "Easier-to-read charts, rows and inputs",

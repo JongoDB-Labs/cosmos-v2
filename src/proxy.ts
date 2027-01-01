@@ -42,6 +42,13 @@ const CSRF_EXEMPT_PREFIXES = [
   // Cosmos for Teams bot (COSMOS-202 T1): the Bot Connector POSTs with its own
   // signed bearer JWT, which the route verifies; no browser, no cookie.
   "/api/teams/bot",
+  // OAuth, called by the connecting app itself rather than a page here: the
+  // code, token or PKCE verifier in the body is the credential, and none of
+  // them reads a cookie, so there is no signed-in browser to ride on. The
+  // consent answer (/api/oauth/requests/…) does read one, and is not here.
+  "/api/oauth/token",
+  "/api/oauth/revoke",
+  "/api/oauth/register",
 ];
 // NOTE: "/api/v1/orgs/" was previously exempted wholesale ("sub-routes do their
 // own auth") — but auth is not CSRF defense, and that silently disabled the
@@ -96,6 +103,11 @@ const PUBLIC_PAGES = new Set([
   // page is only a form; the emailed token is the credential, and the API it
   // posts to checks it (signed-out-api.ts).
   RESET_PASSWORD_PATH,
+  // An app sends people here to connect. It checks and stores the request,
+  // then goes to the consent page, which needs a session.
+  "/oauth/authorize",
+  // What an app reads to find the addresses above it needs (RFC 8414).
+  "/.well-known/oauth-authorization-server",
 ]);
 
 // Static asset extensions served from /public — bypass auth so Next.js's

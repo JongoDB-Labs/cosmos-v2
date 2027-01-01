@@ -28,6 +28,8 @@ const { getAuthContext, prisma, logAudit, publishToOrg } = vi.hoisted(() => {
     apiKey: { findMany: vi.fn(async () => [] as { id: string; prefix: string }[]), deleteMany: vi.fn() },
     // ...and revokes their calendar links in it (lifecycle.db.test.ts drives that for real).
     calendarFeed: { findMany: vi.fn(async () => [] as { id: string }[]), updateMany: vi.fn() },
+    // ...and ends the apps they connected (oauth/__tests__/flow.db.test.ts drives that for real).
+    oAuthGrant: { findMany: vi.fn(async () => [] as { id: string }[]) },
     // ...and ends their invitations to the org (consume-invitations.db.test.ts drives that for real).
     invitation: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     // ...and deletes their email-notification choices and waiting emails there.

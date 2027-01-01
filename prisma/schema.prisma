@@ -247,6 +247,8 @@ model Organization {
   scimTokens             ScimToken[]
   securitySettings       OrgSecuritySettings?
   runtimeConfig          OrgRuntimeConfig?
+  apiAccessSettings      OrgApiAccessSettings?
+  oauthGrants            OAuthGrant[]
   entitlements           OrgEntitlements?
   pluginStates           OrgPluginState[]
   // @plugin-backrel:Organization
@@ -468,6 +470,7 @@ model User {
   chatThreadFollows           ChatThreadFollower[]
   chatAlertKeywords           ChatAlertKeyword[]
   apiKeys                     ApiKey[]             @relation("ApiKeyCreatedBy")
+  oauthGrants                 OAuthGrant[]
   accountDecisions            AccountRequest[]     @relation("AccountRequestDecider")
   ownedDeliverables           Deliverable[]        @relation("DeliverableOwner")
   workItemAssignments         WorkItemAssignee[]
@@ -3428,6 +3431,163 @@ model OrgSecuritySettings {
   org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
 
   @@map("org_security_settings")
+}
+
+/// How text leaves through the MCP server for an org: whole rows, or ids,
+/// statuses and dates only (no titles, descriptions or comments).
+enum McpContentMode {
+  FULL
+  STRUCTURAL
+}
+
+/// Who may connect an outside app (an MCP client such as Claude Code) to an
+/// org, and what it may do there. No row means the defaults below: off.
+/// Separate from OrgRuntimeConfig.mcpEnabled, which is about Cosmos CALLING
+/// other MCP servers.
+model OrgApiAccessSettings {
+  id    String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId String @unique @map("org_id") @db.Uuid
+
+  /// The switch. Read on every request an app makes, so turning it off stops
+  /// every connected app at once; turning it on again lets them back in. A
+  /// GOV-class org is refused whatever this says.
+  mcpServerEnabled    Boolean        @default(false) @map("mcp_server_enabled")
+  /// Off: apps can read but not change anything, whatever they were granted.
+  mcpWritesEnabled    Boolean        @default(true) @map("mcp_writes_enabled")
+  mcpContentMode      McpContentMode @default(FULL) @map("mcp_content_mode")
+  /// How long one connection lasts before the person has to approve it again.
+  oauthGrantMaxDays   Int            @default(90) @map("oauth_grant_max_days")
+  /// On: only the clients listed may connect. A listed client is a client_id,
+  /// or the host of one that is an https URL (e.g. "claude.ai").
+  clientAllowlistOnly Boolean        @default(false) @map("client_allowlist_only")
+  allowedClients      String[]       @default([]) @map("allowed_clients")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@map("org_api_access_settings")
+}
+
+enum OAuthRegistrationType {
+  /// Registered itself at /api/oauth/register (RFC 7591).
+  DCR
+  /// client_id is an https URL serving the client's metadata document.
+  CIMD
+}
+
+enum OAuthTokenKind {
+  ACCESS
+  REFRESH
+}
+
+/// An app that can ask to connect. Instance-wide: a client belongs to no org.
+/// Always a public client (PKCE, no secret).
+model OAuthClient {
+  id                String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId          String                @unique @map("client_id")
+  registrationType  OAuthRegistrationType @map("registration_type")
+  /// What the client calls itself. Unverified: shown next to where it sends people.
+  name              String
+  redirectUris      String[]              @map("redirect_uris")
+  metadataFetchedAt DateTime?             @map("metadata_fetched_at")
+  disabledAt        DateTime?             @map("disabled_at")
+  createdAt         DateTime              @default(now()) @map("created_at")
+
+  requests OAuthAuthorizationRequest[]
+  grants   OAuthGrant[]
+
+  @@map("oauth_clients")
+}
+
+/// One visit to /oauth/authorize, checked and waiting for the person's answer.
+/// Kept here rather than in the consent page's URL, so signing in on the way
+/// can't lose part of it and nothing in it can be edited.
+model OAuthAuthorizationRequest {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String   @map("client_id") @db.Uuid
+  redirectUri   String   @map("redirect_uri")
+  scopes        String[]
+  state         String?
+  codeChallenge String   @map("code_challenge")
+  resource      String
+  expiresAt     DateTime @map("expires_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  client OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("oauth_authorization_requests")
+}
+
+/// A connected app: one person, one org, one client, at most the scopes and
+/// projects they chose. It acts as that person, never as more than they are.
+model OAuthGrant {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orgId       String    @map("org_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  clientId    String    @map("client_id") @db.Uuid
+  scopes      String[]
+  /// Empty: every project the person can reach. Same meaning as ApiKey.projectIds.
+  projectIds  String[]  @default([]) @map("project_ids")
+  /// The one address its tokens work at (RFC 8707), e.g. https://host/api/mcp.
+  resource    String
+  /// Whether refresh tokens are issued.
+  offline     Boolean   @default(false)
+  /// The IdP the approving session came through. Same rule as ApiKey.idpConnId.
+  idpConnId   String?   @map("idp_conn_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  lastUsedAt  DateTime? @map("last_used_at")
+  expiresAt   DateTime  @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  revokedById String?   @map("revoked_by_id") @db.Uuid
+
+  org    Organization             @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  client OAuthClient              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  codes  OAuthAuthorizationCode[]
+  tokens OAuthToken[]
+
+  @@index([orgId, userId])
+  @@index([userId])
+  @@index([clientId])
+  @@map("oauth_grants")
+}
+
+model OAuthAuthorizationCode {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// SHA-256 of the code; the code itself is never stored.
+  codeHash      String    @unique @map("code_hash")
+  grantId       String    @map("grant_id") @db.Uuid
+  codeChallenge String    @map("code_challenge")
+  redirectUri   String    @map("redirect_uri")
+  expiresAt     DateTime  @map("expires_at")
+  consumedAt    DateTime? @map("consumed_at")
+
+  grant OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@map("oauth_codes")
+}
+
+model OAuthToken {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grantId   String         @map("grant_id") @db.Uuid
+  kind      OAuthTokenKind
+  /// The token's public half, to look it up by.
+  prefix    String         @unique
+  /// SHA-256 of its secret half.
+  tokenHash String         @map("token_hash")
+  expiresAt DateTime       @map("expires_at")
+  /// A refresh token is used once. Seen again after this, the grant is revoked.
+  usedAt    DateTime?      @map("used_at")
+  createdAt DateTime       @default(now()) @map("created_at")
+
+  grant OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId, kind])
+  @@map("oauth_tokens")
 }
 
 /// Per-org RUNTIME CONFIG (design §8) — the GUI/API-tunable connector + agent surface,

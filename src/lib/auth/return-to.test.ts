@@ -128,6 +128,11 @@ describe("ssoReturnTo", () => {
     expect(ssoReturnTo("/acme", "acme")).toBe("/acme");
   });
 
+  it("returns to an app waiting to be connected", () => {
+    expect(ssoReturnTo("/oauth/consent/abc", "acme")).toBe("/oauth/consent/abc");
+    expect(ssoReturnTo("/oauth/consentx", "acme")).toBe("/acme");
+  });
+
   it("lands on the org's home for anything else", () => {
     for (const raw of ["/other/issues", "/acme-other/issues", "/acme/../other", "/", "//elsewhere.example", undefined]) {
       expect(ssoReturnTo(raw, "acme")).toBe("/acme");

@@ -200,9 +200,24 @@ export async function apiKeyAuthContext(
     requiredIdpConnId: managesAllApiKeys(eff.permissions) ? null : await requiredIdpConnectionId(orgId),
   }, key, new Date());
   if (refusal) return null;
-  const mask = scopeMask(key.scopes);
+  return delegatedContext(orgId, key.createdById, eff, key);
+}
+
+/**
+ * The context of a credential that acts for a person (an API key, or an OAuth
+ * grant: oauth/grants.server.ts): their permissions as a key sees them
+ * (`forApiKey`), narrowed to its scopes and projects. The one place that
+ * narrowing is written, so the two kinds can't come to mean different things.
+ */
+export function delegatedContext(
+  orgId: string,
+  userId: string,
+  eff: NonNullable<Awaited<ReturnType<typeof loadEffectivePermissions>>>,
+  credential: { scopes: string[]; projectIds: string[] | null },
+): AuthContext {
+  const mask = scopeMask(credential.scopes);
   return {
-    userId: key.createdById, orgId, orgRole: eff.orgRole,
+    userId, orgId, orgRole: eff.orgRole,
     permissions: eff.permissions & mask, basePermissions: eff.basePermissions & mask,
     unrestrictedBasePermissions: eff.unrestrictedBasePermissions & mask,
     // The creator's own bits, unmasked (as a key sees them: no break-glass):
@@ -213,12 +228,12 @@ export async function apiKeyAuthContext(
     // evaluateAccess. Without it the mask two lines above is computed and then
     // ignored for any key an owner minted.
     isApiKey: true,
-    scopes: key.scopes,
+    scopes: credential.scopes,
     abacRules: eff.abacRules,
     // Empty means org-wide, so it must stay UNDEFINED rather than become an
     // empty allowlist — `[]` as a ceiling would deny everything, turning every
     // pre-existing key into a key that can reach nothing.
-    projectScope: key.projectIds?.length ? key.projectIds : undefined,
+    projectScope: credential.projectIds?.length ? credential.projectIds : undefined,
   };
 }
 

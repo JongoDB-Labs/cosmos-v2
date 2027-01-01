@@ -15,6 +15,7 @@ const RESERVED_SLUGS = new Set([
   "settings",
   "admin",
   "developers",
+  "oauth",
   "static",
   "assets",
   "public",
@@ -25,6 +26,7 @@ const RESERVED_SLUGS = new Set([
   "robots.txt",
   "sitemap.xml",
   "well-known",
+  ".well-known",
 ]);
 
 export function isReservedSlug(slug: string): boolean {

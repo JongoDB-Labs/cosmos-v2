@@ -19,7 +19,8 @@ export function useOrgSlug(): string | null {
     seg === "onboarding" ||
     seg === "admin" ||
     seg === "internal" ||
-    seg === "login"
+    seg === "login" ||
+    seg === "oauth"
   ) {
     return null;
   }

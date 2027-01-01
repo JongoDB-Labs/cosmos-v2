@@ -722,6 +722,7 @@ export const BARE_USER_REF_COLUMNS: ReadonlyMap<string, readonly string[]> = new
   // has to outlive both the person it was granted to and the person who granted
   // it, or a departure becomes un-processable.
   ["document_shares", ["user_id", "granted_by_id"]],
+  ["oauth_grants", ["revoked_by_id"]],
 ]);
 
 /** Resolve a model's physical table + single PK column (helper for closure edge building). */
