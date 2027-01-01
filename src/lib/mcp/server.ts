@@ -71,7 +71,9 @@ async function build(session: McpSession, readonlyEndpoint: boolean): Promise<Mc
       title: tool.title, description: t.description, inputSchema: t.input,
       annotations: {
         readOnlyHint: !tool.write, openWorldHint: false,
-        ...(tool.write && { destructiveHint: false, idempotentHint: tool.idempotent === true }),
+        // False means "only adds", which an app may read as safe to run unasked.
+        // Replacing text, moving and archiving aren't that.
+        ...(tool.write && { destructiveHint: /^(update|archive|transition)_/.test(tool.name), idempotentHint: tool.idempotent === true }),
       },
     }, async (args) => toResult(await callTool(session, tool, args)));
   }

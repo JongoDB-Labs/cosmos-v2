@@ -119,6 +119,16 @@ describe("what is offered", () => {
     expect(names.filter((n) => /^(delete|remove|share|unlink|bulk|fetch|log_rev|log_exp|slack|send|jira|github|query_crm)|member$|finance/.test(n))).toEqual([]);
   });
 
+  it("tells the app which tools only add, and which replace something", async () => {
+    const c = await connect(POST, (await w.token(owner.id)).token);
+    const hint = new Map((await c.listTools()).tools.map((t) => [t.name, t.annotations]));
+    expect(hint.get("add_comment")).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    for (const n of ["update_work_item", "update_project", "archive_work_item", "transition_item"]) {
+      expect(hint.get(n), n).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    }
+    expect(hint.get("list_projects")).toMatchObject({ readOnlyHint: true });
+  });
+
   it("leaves out every write at the read-only address, and project creation for a project-limited grant", async () => {
     expect(await (await as(owner.id, ALL, [], READONLY)).names()).not.toContain("create_work_item");
     expect(await (await as(owner.id, ALL, [open.id])).names()).not.toContain("create_project");
