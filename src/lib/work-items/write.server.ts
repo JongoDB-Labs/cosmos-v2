@@ -419,7 +419,7 @@ async function assertUpdateRefs(
 
 /**
  * `updateWorkItems` without the status-field check. Callers are limited by the
- * architecture test to the change service and the import engine.
+ * architecture test to the change service and the imports.
  */
 export async function updateWorkItemsUnchecked(
   db: WorkItemDb,

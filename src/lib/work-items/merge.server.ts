@@ -38,7 +38,7 @@ const isEmpty = (v: unknown) => v === null || v === undefined || v === "";
 const MAX_DEPTH = 50;
 
 /** `id` and its ancestors in the org, nearest first, up to MAX_DEPTH. */
-async function lineage(tx: Tx, orgId: string, id: string | null): Promise<string[]> {
+export async function lineage(tx: Tx, orgId: string, id: string | null): Promise<string[]> {
   const out: string[] = [];
   for (let cur = id; cur && out.length < MAX_DEPTH && !out.includes(cur); ) {
     out.push(cur);

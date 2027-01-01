@@ -44,6 +44,8 @@ const APPLIES_TEAM_GATE = /\b(narrowBoards|isBoardVisible|requireBoardRead|visib
  * counts toward a rollup.
  */
 const ALLOWED: Record<string, string> = {
+  "lib/import/linear/run.server.ts":
+    "finds the board of a project the import itself made, to add a column for a new Linear state; only the id and column count are read, and nothing of the board is returned",
   "lib/ai/page-context.ts":
     "reads only a board's projectId by id to call readableBoard (executors/boards.ts), which runs getBoard and so the team gate; nothing from the unchecked read is used or returned",
   "lib/templates/slugify.ts":

@@ -49,6 +49,17 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.597.0",
+    date: "2027-01-01",
+    title: "Bring a Linear team into Cosmos",
+    highlights: [
+      {
+        kind: "feature",
+        text: "Organization owners and admins can now import a Linear team into a project of its own. Issues keep their numbers, dates, authors, comments, sub-issues and links, and a private team becomes a members-only project. Run it again to bring over what changed since; anything edited in Cosmos is left alone, and no one is notified. The scripts and steps are in the repository under tools/linear-import.",
+      },
+    ],
+  },
+  {
     version: "2.596.0",
     date: "2027-01-01",
     title: "Groundwork for connecting AI apps",

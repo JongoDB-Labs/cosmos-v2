@@ -56,6 +56,7 @@ const ALLOWED = new Set([
 const UNCHECKED_CALLERS = new Set([
   "src/lib/work-items/apply-change.server.ts",
   "src/lib/import/import-engine.ts",
+  "src/lib/import/linear/run.server.ts",
 ]);
 
 function sourceFiles(dir: string, acc: string[] = []): string[] {
