@@ -12,23 +12,27 @@ import { clientIpForRecords } from "@/lib/auth/client-ip";
 type Bucket = {
   tokens: number;
   lastRefill: number;
+  /** When it will have refilled: from then on it says nothing a new bucket wouldn't. */
+  fullAt: number;
 };
 
 const BUCKETS: Map<string, Bucket> = new Map();
 
-// Periodically prune buckets that have been full for a while to bound memory.
+// Periodically drop buckets that have refilled, to bound memory. Judged by when
+// they will be full, not by `tokens`, which only changes when a key is used.
 const PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 let lastPrune = Date.now();
 
-function prune(now: number, capacity: number) {
+function prune(now: number) {
   if (now - lastPrune < PRUNE_INTERVAL_MS) return;
   lastPrune = now;
   for (const [k, b] of BUCKETS) {
-    if (b.tokens >= capacity && now - b.lastRefill > PRUNE_INTERVAL_MS) {
-      BUCKETS.delete(k);
-    }
+    if (now >= b.fullAt) BUCKETS.delete(k);
   }
 }
+
+/** How many keys are held: for the test that they don't pile up. */
+export const bucketCount = () => BUCKETS.size;
 
 export type RateLimitOptions = {
   /** Maximum bursts allowed in a window. */
@@ -46,12 +50,13 @@ export function rateLimit(
   opts: RateLimitOptions,
 ): RateLimitResult {
   const now = Date.now();
-  prune(now, opts.capacity);
+  prune(now);
 
   const existing = BUCKETS.get(key);
   const bucket: Bucket = existing ?? {
     tokens: opts.capacity,
     lastRefill: now,
+    fullAt: now,
   };
 
   // Refill based on elapsed time, capped at capacity.
@@ -62,7 +67,9 @@ export function rateLimit(
   );
   bucket.lastRefill = now;
 
+  const fullAt = () => now + ((opts.capacity - bucket.tokens) / opts.refillPerSecond) * 1000;
   if (bucket.tokens < 1) {
+    bucket.fullAt = fullAt();
     BUCKETS.set(key, bucket);
     // Seconds until we accrue one full token.
     const retryAfter = Math.ceil((1 - bucket.tokens) / opts.refillPerSecond);
@@ -70,6 +77,7 @@ export function rateLimit(
   }
 
   bucket.tokens -= 1;
+  bucket.fullAt = fullAt();
   BUCKETS.set(key, bucket);
   return { allowed: true, remaining: Math.floor(bucket.tokens) };
 }

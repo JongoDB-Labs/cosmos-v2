@@ -17,7 +17,7 @@ vi.mock("@/lib/security/outbound-post.server", async (orig) => {
     },
   };
 });
-import { registerClient, resolveClient } from "../clients.server";
+import { makeRoomForClient, registerClient, resolveClient } from "../clients.server";
 
 const stamp = Math.random().toString(36).slice(2, 8);
 const ID = `https://app-${stamp}.test/client.json`;
@@ -42,7 +42,11 @@ afterAll(() => prisma.oAuthClient.deleteMany({ where: { name: { contains: stamp 
 
 describe("a client_id that is a metadata document", () => {
   it("is read once, then kept for an hour", async () => {
-    expect(await resolveClient(ID, local)).toMatchObject({ name: "Test App", registrationType: "CIMD" });
+    const first = await resolveClient(ID, local);
+    expect(first).toMatchObject({ name: "Test App", registrationType: "CIMD" });
+    // Naming a document leaves nothing behind; only a good request does.
+    expect(await prisma.oAuthClient.count({ where: { clientId: ID } })).toBe(0);
+    await first.save();
     await resolveClient(ID, local);
     expect(hits).toBe(1);
     await prisma.oAuthClient.update({ where: { clientId: ID }, data: { metadataFetchedAt: new Date(Date.now() - 2 * 3600_000) } });
@@ -75,7 +79,7 @@ describe("a client_id that is a metadata document", () => {
   });
 
   it("is refused once turned off, without asking again", async () => {
-    await resolveClient(ID, local);
+    await (await resolveClient(ID, local)).save();
     await prisma.oAuthClient.update({ where: { clientId: ID }, data: { disabledAt: new Date() } });
     await expect(resolveClient(ID, local)).rejects.toMatchObject({ code: "invalid_client" });
   });
@@ -91,4 +95,14 @@ describe("registration", () => {
     await expect(registerClient({ client_name: stamp, redirect_uris: ["http://evil.test/cb"] })).rejects.toMatchObject({ code: "invalid_redirect_uri" });
     await expect(registerClient({ client_name: stamp })).rejects.toMatchObject({ code: "invalid_client_metadata" });
   });
+});
+
+it("drops apps nobody approved within a day, and stops keeping new ones past a limit", async () => {
+  await (await resolveClient(ID, local)).save();
+  await makeRoomForClient();
+  expect(await prisma.oAuthClient.count({ where: { clientId: ID } })).toBe(1);
+  await expect(makeRoomForClient(1)).rejects.toMatchObject({ status: 503 });
+  await prisma.oAuthClient.update({ where: { clientId: ID }, data: { metadataFetchedAt: new Date(Date.now() - 25 * 3600_000) } });
+  await makeRoomForClient();
+  expect(await prisma.oAuthClient.count({ where: { clientId: ID } })).toBe(0);
 });

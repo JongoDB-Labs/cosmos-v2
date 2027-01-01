@@ -12,9 +12,20 @@ const LIMITS = {
   register: { capacity: 10, refillPerSecond: 10 / 3600 },
 } as const;
 
+/** The address a limit counts by. One IPv6 customer holds a whole /64, so that is one caller. */
+export function limitKey(ip: string | null | undefined): string {
+  if (!ip) return "anon";
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
+}
+
 /** One bucket per client address and endpoint. A 429 when it is empty, else null. */
 export function tooManyRequests(request: Request, endpoint: keyof typeof LIMITS): NextResponse | null {
-  const r = rateLimit(`oauth:${endpoint}|ip:${clientIpForRecords(request.headers) ?? "anon"}`, LIMITS[endpoint]);
+  const r = rateLimit(`oauth:${endpoint}|ip:${limitKey(clientIpForRecords(request.headers))}`, LIMITS[endpoint]);
   if (r.allowed) return null;
   return NextResponse.json(
     { error: "temporarily_unavailable", error_description: "Too many requests. Try again shortly." },

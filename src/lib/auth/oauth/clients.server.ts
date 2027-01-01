@@ -20,11 +20,13 @@ import { isAllowedRedirectUri } from "./redirect-uri";
 
 const REFRESH_METADATA_MS = 60 * 60 * 1000;
 const MAX_METADATA_CHARS = 20_000;
-/** A self-registered client nobody ever approved is dropped after this. */
+/** A client nobody ever approved is dropped after this: a document can be read again, a registration can't. */
+const UNUSED_METADATA_MS = 24 * 60 * 60 * 1000;
 const UNUSED_CLIENT_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_UNUSED_CLIENTS = 5_000;
 
 const RedirectUris = z
-  .array(z.string())
+  .array(z.string().max(500))
   .min(1)
   .max(20)
   .refine((uris) => uris.every(isAllowedRedirectUri), "redirect_uris must be https, or http on localhost");
@@ -56,28 +58,65 @@ export function isMetadataClientId(clientId: string): boolean {
 /** Fetch options a test may replace (no DNS, a local address). */
 type Dial = Pick<RequestOptions, "resolve" | "allowAddress">;
 
+/** A client as an authorization request sees it, and how to keep it once that request has proved good. */
+export interface ResolvedClient {
+  name: string;
+  registrationType: OAuthClient["registrationType"];
+  redirectUris: string[];
+  save(): Promise<OAuthClient>;
+}
+
 /**
  * The client behind `client_id`, its metadata fetched when it is a document
  * (at most once an hour). The fetch goes through the pinned outbound sender, so
  * an address inside the network, however it is spelled or resolved, and a
  * redirect, are refused. Throws invalid_client.
+ *
+ * Nothing is written until `save()`: anyone can serve any number of valid
+ * documents, so merely naming one must not leave a row behind.
  */
-export async function resolveClient(clientId: string, dial: Dial = {}): Promise<OAuthClient> {
+export async function resolveClient(clientId: string, dial: Dial = {}): Promise<ResolvedClient> {
   const known = await prisma.oAuthClient.findUnique({ where: { clientId } });
   if (known?.disabledAt) throw new OAuthError("invalid_client", "This app has been turned off on this Cosmos instance.");
-  if (!isMetadataClientId(clientId)) {
-    if (!known) throw new OAuthError("invalid_client", "Cosmos doesn't know this app. Remove the connection in the app and add it again.");
-    return known;
+  const fresh = known?.metadataFetchedAt && Date.now() - known.metadataFetchedAt.getTime() < REFRESH_METADATA_MS;
+  if (known && (fresh || !isMetadataClientId(clientId))) {
+    return { name: known.name, registrationType: known.registrationType, redirectUris: known.redirectUris, save: async () => known };
   }
-  if (known?.metadataFetchedAt && Date.now() - known.metadataFetchedAt.getTime() < REFRESH_METADATA_MS) return known;
-
+  if (!isMetadataClientId(clientId)) {
+    throw new OAuthError("invalid_client", "Cosmos doesn't know this app. Remove the connection in the app and add it again.");
+  }
   const meta = await fetchMetadata(clientId, dial);
   const data = { name: meta.client_name, redirectUris: meta.redirect_uris, metadataFetchedAt: new Date() };
-  return prisma.oAuthClient.upsert({
-    where: { clientId },
-    create: { clientId, registrationType: "CIMD", ...data },
-    update: data,
+  return {
+    name: data.name, registrationType: "CIMD", redirectUris: data.redirectUris,
+    save: async () => {
+      if (!known) await makeRoomForClient();
+      return prisma.oAuthClient.upsert({
+        where: { clientId }, create: { clientId, registrationType: "CIMD", ...data }, update: data,
+      });
+    },
+  };
+}
+
+/**
+ * Before a new client is kept: drop the ones nobody approved, then refuse if
+ * there are still too many. Apps someone has connected are never touched, so a
+ * flood can at worst delay a brand-new app, not fill the disk.
+ */
+export async function makeRoomForClient(limit = MAX_UNUSED_CLIENTS): Promise<void> {
+  const unused = { disabledAt: null, grants: { none: {} }, requests: { none: { expiresAt: { gt: new Date() } } } };
+  await prisma.oAuthClient.deleteMany({
+    where: {
+      ...unused,
+      OR: [
+        { registrationType: "CIMD", metadataFetchedAt: { lt: new Date(Date.now() - UNUSED_METADATA_MS) } },
+        { registrationType: "DCR", createdAt: { lt: new Date(Date.now() - UNUSED_CLIENT_MS) } },
+      ],
+    },
   });
+  if ((await prisma.oAuthClient.count({ where: { grants: { none: {} } } })) >= limit) {
+    throw new OAuthError("server_error", "Too many new apps are connecting right now. Try again later.", 503);
+  }
 }
 
 async function fetchMetadata(clientId: string, dial: Dial) {
@@ -121,9 +160,7 @@ export async function registerClient(input: unknown) {
   const uris = RedirectUris.safeParse(parsed.data.redirect_uris);
   if (!uris.success) throw new OAuthError("invalid_redirect_uri", "redirect_uris must be https, or http on localhost");
 
-  await prisma.oAuthClient.deleteMany({
-    where: { registrationType: "DCR", createdAt: { lt: new Date(Date.now() - UNUSED_CLIENT_MS) }, grants: { none: {} } },
-  });
+  await makeRoomForClient();
   const client = await prisma.oAuthClient.create({
     data: {
       clientId: randomUUID(),

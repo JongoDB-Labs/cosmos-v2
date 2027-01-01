@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { classifyBearer } from "@/lib/auth/bearer";
 import { clientAllowed, isMetadataClientId } from "../clients.server";
+import { limitKey } from "../http";
 import { isAllowedRedirectUri, redirectUriRegistered, withResponseParams } from "../redirect-uri";
 import { GRANTABLE_SCOPES, OAUTH_SCOPES, parseScope } from "../scopes";
 import { isS256Challenge, splitToken, verifierMatches } from "../tokens";
@@ -86,4 +87,12 @@ describe("clients", () => {
     expect(clientAllowed({ clientId: "abc", registrationType: "DCR" }, { ...only, allowedClients: ["abc"] })).toBe(true);
     expect(clientAllowed({ clientId: "abc", registrationType: "DCR" }, { ...only, clientAllowlistOnly: false })).toBe(true);
   });
+});
+
+it("counts one IPv6 network as one caller", () => {
+  expect(limitKey("203.0.113.9")).toBe("203.0.113.9");
+  expect(limitKey("2001:db8:1:2:3:4:5:6")).toBe("2001:db8:1:2::/64");
+  expect(limitKey("2001:db8:1:2::9")).toBe(limitKey("2001:0db8:1:2:ffff::1"));
+  expect(limitKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+  expect(limitKey(null)).toBe("anon");
 });

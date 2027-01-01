@@ -53,10 +53,11 @@ export async function GET(request: NextRequest) {
     const scope = one("scope");
     const scopes = scope === null ? [...DEFAULT_SCOPES] : parseScope(scope);
 
+    const kept = await client.save();
     await prisma.oAuthAuthorizationRequest.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     const row = await prisma.oAuthAuthorizationRequest.create({
       data: {
-        clientId: client.id, redirectUri, scopes, state, codeChallenge: challenge, resource,
+        clientId: kept.id, redirectUri, scopes, state, codeChallenge: challenge, resource,
         expiresAt: new Date(Date.now() + REQUEST_SECONDS * 1000),
       },
       select: { id: true },

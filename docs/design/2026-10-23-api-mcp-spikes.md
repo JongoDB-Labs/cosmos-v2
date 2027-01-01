@@ -126,6 +126,10 @@ Date: 2027-01-01.
 - **`items:write` is asked for by default**, since creating and updating tickets is what people
   connect an app for. The person sees it on the consent page and can turn it off. `items:delete`
   isn't offered until deletions need an approval in Cosmos (phase 5).
+- **Naming a client keeps nothing.** A metadata document is stored only with a request that has
+  passed every check, unapproved clients are dropped after a day (30 for registered ones), and
+  new ones are refused past 5,000, so a stranger can't fill the database.
+- **Turning on Require MFA ends every connection**, as it does calendar links.
 - **"Stay connected" is the person's choice** on the consent page, and is what decides whether a
   refresh token is issued.
 - `OrgApiAccessSettings` has only the fields something reads today. Personal-token limits,

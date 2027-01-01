@@ -250,7 +250,7 @@ export function SecuritySettingsPanel({
     qc.invalidateQueries({ queryKey: orgQueryKey(orgSlug, "security", "scim-tokens") });
   }
 
-  const saveSettings = useOrgMutation<{ apiKeysRevoked?: number; calendarFeedsRevoked?: number }, Error, void>({
+  const saveSettings = useOrgMutation<{ apiKeysRevoked?: number; calendarFeedsRevoked?: number; connectedAppsRevoked?: number }, Error, void>({
     mutationFn: () =>
       jsonFetch(`/api/v1/orgs/${orgId}/security/settings`, {
         method: "PUT",

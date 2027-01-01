@@ -6,6 +6,7 @@ import { Permission } from "@/lib/rbac/permissions";
 import { success, handleApiError, getIpAddress, readJsonBody } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { deleteApiKeysIn, keyHoldersWithoutManage } from "@/lib/auth/api-key-manage.server";
+import { revokeOrgGrantsIn } from "@/lib/auth/oauth/grants.server";
 import { revokeCalendarFeedsIn } from "@/lib/calendar/feed-revoke.server";
 import { z } from "zod";
 import { AccountRequestMode, type Prisma } from "@prisma/client";
@@ -199,7 +200,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     // Who can't manage keys is read first, outside the transaction: it loads
     // each key maker's permissions, and only matters if MFA is being turned on.
     const holders = data.mfaRequired === true ? await keyHoldersWithoutManage(orgId) : [];
-    const { settings, tightenedSso, tightenedMfa, apiKeysRevoked, calendarFeedsRevoked } = await prisma.$transaction(async (tx) => {
+    const { settings, tightenedSso, tightenedMfa, apiKeysRevoked, calendarFeedsRevoked, connectedAppsRevoked } = await prisma.$transaction(async (tx) => {
       const before = await tx.orgSecuritySettings.findUnique({
         where: { orgId },
         select: { ssoEnforced: true, mfaRequired: true },
@@ -258,7 +259,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       // The rising edge (false to true), from the row as this transaction read it.
       const tightenedSso = data.ssoEnforced === true && before?.ssoEnforced !== true;
       const tightenedMfa = data.mfaRequired === true && before?.mfaRequired !== true;
-      if (!tightenedMfa) return { settings, tightenedSso, tightenedMfa, apiKeysRevoked: 0, calendarFeedsRevoked: 0 };
+      if (!tightenedMfa) return { settings, tightenedSso, tightenedMfa, apiKeysRevoked: 0, calendarFeedsRevoked: 0, connectedAppsRevoked: 0 };
       const prefixes = holders.length > 0
         ? await deleteApiKeysIn(tx, { orgId, createdById: { in: holders } })
         : [];
@@ -289,7 +290,24 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
           ipAddress: getIpAddress(request),
         }, tx);
       }
-      return { settings, tightenedSso, tightenedMfa, apiKeysRevoked: prefixes.length, calendarFeedsRevoked: feedIds.length };
+      // Everyone's, admins' included: which sign-in approved an app isn't known,
+      // and approving it again takes a click.
+      const grantIds = await revokeOrgGrantsIn(tx, orgId);
+      if (grantIds.length > 0) {
+        await logAudit({
+          orgId,
+          userId: ctx.userId,
+          action: "security_settings.connected_apps_revoked",
+          entity: "org_security_settings",
+          entityId: settings.id,
+          metadata: { reason: "mfa_required", revokedCount: grantIds.length, grantIds },
+          ipAddress: getIpAddress(request),
+        }, tx);
+      }
+      return {
+        settings, tightenedSso, tightenedMfa,
+        apiKeysRevoked: prefixes.length, calendarFeedsRevoked: feedIds.length, connectedAppsRevoked: grantIds.length,
+      };
     });
 
     // When a GOV org TIGHTENS its auth posture (SSO enforced or MFA required,
@@ -312,7 +330,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       });
     }
 
-    return success({ ...settings, apiKeysRevoked, calendarFeedsRevoked });
+    return success({ ...settings, apiKeysRevoked, calendarFeedsRevoked, connectedAppsRevoked });
   } catch (error) {
     return handleApiError(error);
   }

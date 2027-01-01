@@ -24,6 +24,8 @@ import { GET as authorize } from "@/app/oauth/authorize/route";
 import { POST as answerRoute } from "@/app/api/oauth/requests/[requestId]/route";
 import { POST as tokenRoute } from "@/app/api/oauth/token/route";
 import { POST as revokeRoute } from "@/app/api/oauth/revoke/route";
+import { PUT as putSecurity } from "@/app/api/v1/orgs/[orgId]/security/settings/route";
+import { logAudit } from "@/lib/audit";
 import { endMemberCredentialsIn } from "@/lib/members/credentials.server";
 import { Permission } from "@/lib/rbac/permissions";
 import { consentOrgs, loadRequest } from "../consent.server";
@@ -384,6 +386,27 @@ describe("ending a connection", () => {
     expect((await form(revokeRoute, { token: t.refresh_token, client_id: ids.client })).status).toBe(200);
     expect((await check(t.access_token)).refusal).toBe("invalid");
     expect((await form(revokeRoute, { token: "cosmos_ort_00_nope" })).status).toBe(200);
+  });
+
+  it("requiring MFA does it for everyone, and says how many", async () => {
+    const t = await connect();
+    const admin = await prisma.user.create({ data: { email: `admin-${stamp}@oauth.test`, displayName: "admin" } });
+    await prisma.orgMember.create({ data: { orgId: ids.org, userId: admin.id, role: "OWNER" } });
+    sessions.admin = await createTestSession({ userId: admin.id, authMethod: "google" });
+    signIn("admin");
+    const live = await prisma.oAuthGrant.count({ where: { orgId: ids.org, revokedAt: null } });
+    const res = await putSecurity(new NextRequest("http://localhost/x", { method: "PUT", body: JSON.stringify({ mfaRequired: true }), headers: h.headers }), { params: Promise.resolve({ orgId: ids.org }) });
+    expect(await res.json()).toMatchObject({ mfaRequired: true, connectedAppsRevoked: live });
+    expect((await check(t.access_token)).refusal).toBe("invalid");
+    expect((await renew(t.refresh_token)).body.error).toBe("invalid_grant");
+    await prisma.orgSecuritySettings.delete({ where: { orgId: ids.org } });
+  });
+
+  it("an app's own request is never recorded as the person's browser", async () => {
+    h.headers = new Headers({ authorization: "Bearer cosmos_oat_0a_secret", cookie: "session=made-up" });
+    await logAudit({ orgId: ids.org, userId: ids.member, action: "test.attribution", entity: "test" });
+    const row = await prisma.auditLog.findFirstOrThrow({ where: { orgId: ids.org, action: "test.attribution" } });
+    expect(row.metadata).toMatchObject({ authMethod: "oauth" });
   });
 
   it("removing the member does it, and adding them back doesn't undo it", async () => {

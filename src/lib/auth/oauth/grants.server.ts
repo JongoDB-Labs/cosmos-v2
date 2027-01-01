@@ -197,7 +197,7 @@ export async function refresh(p: { refreshToken: string; clientId: string; resou
       if (repeat.count === 0) return null;
       await logAudit({
         orgId: row.grant.orgId, userId: row.grant.userId, action: "oauth.refresh_repeat",
-        entity: "oauth_grant", entityId: row.grantId, metadata: { withinSeconds: REUSE_GRACE_MS / 1000 },
+        entity: "oauth_grant", entityId: row.grantId, metadata: { authMethod: "oauth", withinSeconds: REUSE_GRACE_MS / 1000 },
       }, tx);
     }
     return issue(tx, row.grant);
@@ -268,7 +268,7 @@ export async function revokeGrant(
     if (ended.count === 0) return false;
     await logAudit({
       orgId: grant.orgId, userId: p.actorUserId ?? grant.userId, action: p.action ?? "oauth.grant.revoked",
-      entity: "oauth_grant", entityId: grant.id, metadata: { reason: p.reason, grantUserId: grant.userId },
+      entity: "oauth_grant", entityId: grant.id, metadata: { reason: p.reason, grantUserId: grant.userId, ...(!p.actorUserId && { authMethod: "oauth" }) },
       ipAddress: p.ipAddress,
     }, tx);
     return true;
@@ -296,4 +296,15 @@ export async function revokeMemberGrantsIn(
     await revokeGrant(g, { reason: p.reason, actorUserId: p.actorUserId ?? undefined, ipAddress: p.ipAddress }, tx);
   }
   return grants.length;
+}
+
+/**
+ * Every connection in an org, for when it raises its sign-in requirements: one
+ * approved under the old rules must not outlive them. Returns their ids.
+ */
+export async function revokeOrgGrantsIn(tx: Prisma.TransactionClient, orgId: string): Promise<string[]> {
+  const ids = (await tx.oAuthGrant.findMany({ where: { orgId, revokedAt: null }, select: { id: true } })).map((g) => g.id);
+  await tx.oAuthGrant.updateMany({ where: { id: { in: ids } }, data: { revokedAt: new Date() } });
+  await tx.oAuthToken.deleteMany({ where: { grantId: { in: ids } } });
+  return ids;
 }
