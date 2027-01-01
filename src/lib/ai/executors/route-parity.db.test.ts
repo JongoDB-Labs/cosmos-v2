@@ -185,11 +185,11 @@ describe("Cosmo's tools follow the app's routes for the same actor", () => {
 
     it("a Cosmo limited to some projects can't change a meeting with no project, as a project-limited key can't", async () => {
       // Intended: a project allowlist acts like an API key's project scope, and
-      // the meeting routes refuse such a key a meeting outside its projects.
+      // a meeting outside those projects is missing to such a key.
       const limited: ToolContext = { ...control, auth: narrowAuthToPolicyProjects(control.auth, [p1]) };
       const m = await meetingBy(control.userId, null);
-      expect(await updateMeeting({ meetingId: m, title: "by Cosmo" }, limited)).toEqual({ error: "Access denied by policy" });
-      expect(await deleteMeeting({ meetingId: m }, limited)).toEqual({ error: "Access denied by policy" });
+      expect(await updateMeeting({ meetingId: m, title: "by Cosmo" }, limited)).toEqual({ error: "Meeting not found" });
+      expect(await deleteMeeting({ meetingId: m }, limited)).toEqual({ error: "Meeting not found" });
       expect(await meetingTitle(m)).toBe("Original");
       // The same caller without the limit may.
       expect(await updateMeeting({ meetingId: m, title: "by Cosmo" }, control)).toMatchObject({ updated: true });

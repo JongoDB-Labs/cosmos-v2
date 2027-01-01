@@ -35,6 +35,9 @@ export interface MeetingReadScope {
  * person who owns the org is never locked out by a policy; a key they minted is.
  */
 function orgLevelMeetingRead(ctx: AuthContext): boolean {
+  // Limited to some projects (a key, a connected app, the agent policy): a
+  // meeting under none of them is outside that.
+  if (ctx.projectScope) return false;
   return evaluateAccess({
     effectivePermissions: ctx.permissions,
     action: "MEETING_READ",

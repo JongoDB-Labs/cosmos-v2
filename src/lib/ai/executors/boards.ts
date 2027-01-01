@@ -1,3 +1,4 @@
+import { NAMES_RECORDS } from "@/lib/ai/whole-record.server";
 import { prisma } from "@/lib/db/client";
 import { z } from "zod";
 import { BoardType, ColumnCategory } from "@prisma/client";
@@ -175,6 +176,9 @@ export async function readableBoard(
   }
 }
 
+const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const idsNamedIn = (query: unknown) => [...new Set(JSON.stringify(query).match(UUIDS) ?? [])];
+
 export async function getBoardTool(input: Record<string, unknown>, ctx: ToolContext) {
   const denied = await assertPermission(ctx, Permission.BOARD_READ);
   if (denied) return denied;
@@ -207,7 +211,9 @@ export async function getBoardTool(input: Record<string, unknown>, ctx: ToolCont
         ownedByMe: board.ownedByMe,
       },
       ...(await boardLink(ctx.orgId, projectId, board)),
-      baseline: baseline ? { cql: baseline.cql, partiallyRestricted: baseline.partiallyRestricted, ...(baseline.broken ? { broken: baseline.broken } : {}) } : null,
+      // What the query names, so that its text is judged with theirs. Never
+      // returned: the stored query can name what this viewer may not see.
+      baseline: baseline ? { [NAMES_RECORDS]: idsNamedIn(query), cql: baseline.cql, partiallyRestricted: baseline.partiallyRestricted, ...(baseline.broken ? { broken: baseline.broken } : {}) } : null,
       columns: columnsForModel(board.columns),
     };
   } catch (e) {

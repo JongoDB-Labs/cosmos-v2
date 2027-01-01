@@ -3,6 +3,7 @@ import { Permission } from "@/lib/rbac/permissions";
 import { storeEmbedding } from "@/lib/rag/embed";
 import { Visibility } from "@prisma/client";
 import { z } from "zod";
+import { canReadNote } from "@/lib/notes/access";
 import { assertPermission, loadAuthContext, serviceRefusal, type ToolContext } from "./_ctx";
 import { requireAccess } from "@/lib/abac/require-access";
 import { roleCountsFor } from "@/lib/rbac/key-role";
@@ -76,9 +77,8 @@ const listNotesSchema = z.object({
  *
  * `content` is deliberately NOT returned. A note body is free text, excluded
  * from `EXPOSABLE_FIELDS` and therefore dropped on a withheld tenant anyway;
- * returning it here would be a bulk dump of prose into a list answer. A future
- * `get_note` can return one body at a time, which is the pattern
- * `get_work_item` settled on for the same reason.
+ * returning it here would be a bulk dump of prose into a list answer.
+ * `get_note` returns one body at a time, as `get_work_item` does.
  */
 export async function listNotes(
   input: Record<string, unknown>,
@@ -120,6 +120,23 @@ export async function listNotes(
   });
 
   return { count: notes.length, notes };
+}
+
+const getNoteSchema = z.object({ noteId: z.string().uuid() });
+
+/** One note with its body, under GET /notes/[noteId]'s own rule: someone else's private note is a missing one. */
+export async function getNote(input: Record<string, unknown>, ctx: ToolContext) {
+  const denied = await assertPermission(ctx, Permission.NOTE_READ);
+  if (denied) return denied;
+  const parsed = getNoteSchema.safeParse(input);
+  if (!parsed.success) return { error: `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ")}` };
+  const auth = await loadAuthContext(ctx);
+  const note = await prisma.note.findFirst({
+    where: { id: parsed.data.noteId, orgId: ctx.orgId },
+    select: { id: true, title: true, content: true, visibility: true, authorId: true, createdAt: true, updatedAt: true },
+  });
+  if (!note || !auth || !canReadNote(auth, note)) return { error: "Note not found" };
+  return { note };
 }
 
 export async function createNote(

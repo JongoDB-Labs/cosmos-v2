@@ -65,7 +65,9 @@ export default function McpGuidePage() {
         <h2 id="can-do" className="text-lg font-semibold">What an app can do</h2>
         <ul className="list-disc space-y-1 pl-5">
           <li>It acts as you, in one organization. It never sees or changes more than you can, or more than you allowed.</li>
-          <li>It can search and read projects, work items and comments and, if you allow it, create and update them.</li>
+          <li>It can search and read projects, work items and comments and, if you allow it, create and update work items.</li>
+          <li>You can also let it see or change plans, meetings, notes and documents, people, boards, risks and deliverables, compliance controls, and time. Each is a separate choice.</li>
+          <li>A note it writes is private to you. A meeting it creates invites nobody, and it can&apos;t change one that is in people&apos;s calendars.</li>
           <li>It can&apos;t delete anything, share anything, or change who has access.</li>
           <li>Everything it changes is in the audit log, with the app&apos;s name.</li>
         </ul>

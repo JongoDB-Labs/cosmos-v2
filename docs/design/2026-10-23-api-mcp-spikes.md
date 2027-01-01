@@ -142,10 +142,8 @@ create, label, move, comment and search.
 
 - **Reads and ordinary writes ship together; deletions don't.** Nothing that deletes, shares or
   changes access is offered until the browser approval of §4.6 exists.
-- **Fewer tools than §4.3 lists.** Every candidate was run with each scope. Boards, meetings,
-  notes, the risk, blocker, deliverable and change lists, semantic search, compliance and the org
-  member list check permissions no scope carries, so a token could never use them. A test holds
-  every offered tool to working with the scope it asks for.
+- **Every offered tool is tested with the scope it asks for.** The first release left out tools
+  whose permissions no scope carried; §6 adds them.
 - **A new scope, `projects:create`.** No scope carried `PROJECT_CREATE`, and widening an existing
   one would reach every key already minted. A credential limited to some projects can't create one.
 - **A write tool needs its own scope by name.** The REST rule that `items:write` stands in for
@@ -168,7 +166,8 @@ Date: 2027-01-01. Signed in, and tools listed, against a running app: Codex 0.15
   loopback only. Cursor lists it when it registers itself and uses it in some versions. Allowed by
   its whole address (`cursor://anysphere.cursor-mcp/oauth/callback`), not by scheme: Cursor's
   other links do other things, such as install a server. Another app on
-  the computer could claim the scheme; the code is no use to it without the PKCE verifier.
+  the computer could claim the scheme; the code is no use to an app that didn't start the request,
+  for want of the PKCE verifier. PKCE protects only a flow the real app started.
 - **A registration keeps the addresses Cosmos supports** and leaves the rest out (RFC 7591 §3.2.1),
   rather than being refused for one of them.
 - Every client tested sends `resource` exactly as the metadata gives it, so audience matching stays
@@ -178,3 +177,45 @@ Date: 2027-01-01. Signed in, and tools listed, against a running app: Codex 0.15
   once the server saw one renewal per round and no repeat: Claude Code starting (3 rounds), Claude
   Code already running and reconnecting (4), Codex starting (3). Not tried: a token expiring in
   the middle of a tool call.
+
+## 6. Everyday work: meetings, notes, documents, people, boards and registers
+
+- **Everything here is behind four new scopes**: `notes:read` (meetings, notes, documents and
+  searching them by meaning), `notes:write`, `program:read` (people, boards, ceremonies, registers,
+  compliance) and `program:write`. Nothing was added to a scope someone may already have granted.
+- **They count only at `/api/mcp`.** On the REST API most routes check a permission alone, and the
+  ones these need open more than their names say (`MEETING_READ` sends Outlook invites;
+  `BOARD_UPDATE` deletes a status). An API key may carry them and gets nothing for them on
+  `/api/v1` (`MCP_MASK` in `api-key-scopes.ts`).
+- **What was left unticked is not granted.** A change scope carries no reading: it needs its see scope
+  beside it, the forms tick the two together where the person can see it, and the server refuses one
+  without the other (`scope-pairs.ts`). A tool is offered only for its own scope by name.
+- **A tool runs with its own scope only**, not everything the app holds (`actorFor`).
+- **Three new tools, for MCP only**: `get_note`, `get_meeting` and `get_document`. The lists never
+  returned a body, so a title was all an app could read. Each asks its REST route's own rule. They
+  are not in `cosmosTools`, which would have handed them to Cosmo and to channel bots too.
+- **Every record in a result is judged whole** (`lib/ai/whole-record.server.ts`), inside `executeTool`, so
+  for the assistant and bots too. A title, a snippet or one page says nothing about a banner in the part left behind. A
+  marked record keeps its ids, numbers and dates; the rest of a list is unaffected (§4.5 step 3).
+- **Within some projects, there is nothing that belongs to none**: no notes, compliance controls,
+  org-wide documents, or meetings under no project, whether the app or the agent policy sets the
+  limit. The meeting rule is in `meeting-reader.ts`, so it now holds project-limited API keys and
+  Cosmo under a project allowlist too.
+- **An app never writes to anyone's Outlook or Teams.** `create_meeting` has no attendees or Teams
+  option, and a meeting that is in someone's calendar can't be moved, renamed or cancelled.
+  Cosmos's own notices (a ticket assigned, a comment) go out as for any edit.
+- **Searching by meaning follows the agent policy domain by domain.**
+- **An app doesn't sign anything off** (`_sign-off.ts`). Scope and role would let it, as it acts for
+  someone who could, but others read those statuses as a person's judgement. Refused: a change
+  request approved, rejected or implemented; a deliverable accepted, rejected or sent back; a risk
+  mitigated or closed; any compliance status, which is stored with an assessor's name. A change
+  request or deliverable once decided, or a closed risk, can't be edited by an app at all. Left
+  alone, as progress or plain facts: tickets, sprints, milestones, objectives, key results and their
+  check-ins, goals, KPIs, blockers (resolved can be reopened by anyone), meetings, and draft time.
+  Not offered at all: completing a sprint, closing a ceremony, feedback status, submitting or
+  approving time. `sign-off.db.test.ts` lists every write tool with its reason, and a new one fails
+  until it has one.
+- **The audit log keeps how long a note's, meeting's or ceremony's words were, not the words**, for
+  the assistant as well: people who read the log can't all open those.
+- **Edits to work-item and register comments are recorded from 2.599.0** (`editedAt`). Earlier ones were not.
+- Opening and closing a ceremony stay in Cosmos: they are the facilitator's, in the room.

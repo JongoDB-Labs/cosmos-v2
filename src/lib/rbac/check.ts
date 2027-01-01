@@ -35,6 +35,8 @@ export interface AuthContext {
   isApiKey?: boolean;
   /** A token's scopes, as minted. Absent for a browser session. */
   scopes?: string[];
+  /** Verified at the MCP endpoint, where a few scopes carry more (api-key-scopes.ts MCP_MASK). */
+  viaMcp?: boolean;
   /**
    * An API key's creator's own effective permissions, without the scope mask:
    * what that person's browser session would be gated on. Set only on a key's

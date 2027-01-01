@@ -57,7 +57,7 @@ async function standing(grant: GrantWithClient): Promise<
   if (!eff) return { refusal: "not_member" };
   if (!madeThroughRequiredIdp(await requiredIdpConnectionId(grant.orgId), grant.idpConnId)) return { refusal: "sso" };
   const scopes = access.mcpWritesEnabled ? grant.scopes : grant.scopes.filter(isReadScope);
-  return { refusal: null, access, ctx: delegatedContext(grant.orgId, grant.userId, eff, { scopes, projectIds: grant.projectIds }) };
+  return { refusal: null, access, ctx: delegatedContext(grant.orgId, grant.userId, eff, { scopes, projectIds: grant.projectIds, viaMcp: true }) };
 }
 
 // ─── Approving ───────────────────────────────────────────────────────────────

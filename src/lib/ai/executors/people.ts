@@ -14,7 +14,7 @@ import {
   requireRosterManage,
   setProjectMember,
 } from "@/lib/projects/membership.server";
-import { assertPermission, assertProjectRead, loadAuthContext, serviceRefusal, type ToolContext } from "./_ctx";
+import { assertKeyMay, assertPermission, assertProjectRead, loadAuthContext, serviceRefusal, type ToolContext } from "./_ctx";
 
 /**
  * People: who someone is in this org, what they work on, and who is on which
@@ -100,7 +100,7 @@ const personSchema = z.object({
 });
 
 export async function getPerson(input: Record<string, unknown>, ctx: ToolContext) {
-  const denied = await assertPermission(ctx, Permission.ORG_READ);
+  const denied = await assertKeyMay(ctx, "PROJECT_READ", "ORG_READ");
   if (denied) return denied;
   const parsed = personSchema.safeParse(input);
   if (!parsed.success) return invalid(parsed.error);

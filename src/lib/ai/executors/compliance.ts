@@ -1,9 +1,10 @@
+import { signOffRefusal } from "./_sign-off";
 import { prisma } from "@/lib/db/client";
 import { Permission } from "@/lib/rbac/permissions";
 import { ComplianceFramework, ControlStatus } from "@prisma/client";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { assertPermission, loadAuthContext, type ToolContext } from "./_ctx";
+import { assertKeyMay, assertPermission, loadAuthContext, type ToolContext } from "./_ctx";
 import { memberDisclosure } from "@/lib/members/scoped-roster.server";
 import { escapeLike } from "@/lib/query/like";
 
@@ -48,7 +49,7 @@ export async function queryComplianceControls(
     where: { ...where, ...(status ? { status } : {}) },
     take: Math.min(limit ?? 50, 200),
     orderBy: [{ framework: "asc" }, { controlId: "asc" }],
-    select: { controlId: true, framework: true, title: true, status: true, notes: true, dueDate: true },
+    select: { id: true, controlId: true, framework: true, title: true, status: true, notes: true, dueDate: true },
   });
 
   return { total, summary, count: controls.length, controls };
@@ -84,6 +85,9 @@ export async function updateComplianceControl(
     return { error: `No compliance control '${d.controlId}'${d.framework ? ` in ${d.framework}` : ""} found in this org.` };
   }
 
+  const signOff = signOffRefusal(ctx, "compliance_control", { from: existing.status, to: d.status });
+  if (signOff) return signOff;
+
   const statusChanged = d.status !== undefined && d.status !== existing.status;
   const updated = await prisma.complianceControl.update({
     where: { id: existing.id },
@@ -116,7 +120,7 @@ const listMembersSchema = z.object({
 export async function readableOrgMembersWhere(
   ctx: ToolContext,
 ): Promise<{ error: string } | { where: Prisma.OrgMemberWhereInput; emails: boolean }> {
-  const denied = await assertPermission(ctx, Permission.ORG_READ);
+  const denied = await assertKeyMay(ctx, "PROJECT_READ", "ORG_READ");
   if (denied) return denied;
   const auth = await loadAuthContext(ctx);
   if (!auth) return { error: "Insufficient permissions" };
@@ -128,7 +132,7 @@ export async function listOrgMembers(
   input: Record<string, unknown>,
   ctx: ToolContext
 ) {
-  const denied = await assertPermission(ctx, Permission.ORG_READ);
+  const denied = await assertKeyMay(ctx, "PROJECT_READ", "ORG_READ");
   if (denied) return denied;
   const parsed = listMembersSchema.safeParse(input ?? {});
   if (!parsed.success) {

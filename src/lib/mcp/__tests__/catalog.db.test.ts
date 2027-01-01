@@ -4,14 +4,13 @@ import { isConfirmClass } from "@/lib/ai/confirm-class";
 import { connectorToolNames } from "@/lib/ai/connectors";
 import { entityTypeForTool } from "@/lib/ai/egress/projection";
 import { executeTool } from "@/lib/ai/tool-executor";
-import { cosmosTools } from "@/lib/ai/tools";
 import { delegatedContext } from "@/lib/auth/api-key";
 import { GRANTABLE_SCOPES } from "@/lib/auth/oauth/scopes";
 import { loadEffectivePermissions } from "@/lib/rbac/effective-permissions";
-import { MCP_TOOLS } from "../catalog";
+import { MCP_TOOLS, toolDefinition } from "../catalog";
 import { world } from "./harness";
 
-const def = (name: string) => cosmosTools.find((t) => t.name === name)!;
+const def = (name: string) => toolDefinition(name)!;
 
 describe("the catalog", () => {
   it("names real tools once each, none that needs a person's yes, none of a connector's", () => {
@@ -27,13 +26,14 @@ describe("the catalog", () => {
 
   it("calls a tool a write when its name does", () => {
     for (const t of MCP_TOOLS) {
-      expect(t.write, t.name).toBe(!/^(list|get|search|query|describe)_/.test(t.name));
+      expect(t.write, t.name).toBe(!/^(list|get|search|semantic|query|describe)_/.test(t.name));
     }
   });
 
   it("can still be used by id where text is withheld", () => {
     const withheldWhole = MCP_TOOLS.filter((t) => !entityTypeForTool(t.name)).map((t) => t.name);
-    expect(withheldWhole).toEqual(["describe_cql"]);
+    // A risk's every useful field is text, so there is nothing structural to keep.
+    expect(withheldWhole.sort()).toEqual(["add_pm_comment", "create_risk", "describe_cql", "list_risks", "update_risk"]);
   });
 });
 
@@ -48,7 +48,7 @@ describe("every tool works with the scope it asks for", () => {
 
   it.each(MCP_TOOLS.map((t) => [t.name, t] as const))("%s", async (_name, tool) => {
     const eff = (await loadEffectivePermissions(w.org.id, userId, { forApiKey: true }))!;
-    const auth = delegatedContext(w.org.id, userId, eff, { scopes: ["mcp", "read", tool.scope], projectIds: [] });
+    const auth = delegatedContext(w.org.id, userId, eff, { scopes: ["mcp", "read", tool.scope], projectIds: [], viaMcp: true });
     const schema = def(tool.name).input_schema as { properties?: Record<string, { type?: string; enum?: string[] }>; required?: string[] };
     const input = Object.fromEntries((schema.required ?? []).map((k) => {
       const p = schema.properties?.[k];

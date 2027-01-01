@@ -13,12 +13,16 @@ import type { ApiKeyScope } from "@/lib/auth/api-key-scopes";
 
 export const GRANTABLE_SCOPES = [
   "read",
+  "notes:read",
+  "program:read",
+  "time:read",
+  "members:read",
   "items:write",
   "projects:create",
   "planning:write",
-  "time:read",
+  "notes:write",
+  "program:write",
   "time:write",
-  "members:read",
 ] as const satisfies readonly ApiKeyScope[];
 export type GrantableScope = (typeof GRANTABLE_SCOPES)[number];
 
@@ -40,12 +44,16 @@ export const SCOPE_LABEL: Record<GrantableScope, { title: string; detail: string
   "items:write": { title: "Create and edit work items", detail: "Includes comments, links and feedback. It can't delete anything." },
   "projects:create": { title: "Create projects", detail: "New projects are visible to your whole organization." },
   "planning:write": { title: "Change plans", detail: "Project details, sprints, milestones, objectives, goals and KPIs." },
+  "notes:read": { title: "Read meetings, notes and documents", detail: "Includes your private notes, transcripts of meetings you can see, and searching them all by meaning." },
+  "notes:write": { title: "Write meetings and notes", detail: "New notes are private to you. It can't invite people to meetings." },
+  "program:read": { title: "See people, boards, risks and compliance", detail: "Also what each person is working on, ceremonies, blockers, deliverables and change requests." },
+  "program:write": { title: "Change boards, risks and compliance", detail: "Also saved filters, ceremonies, blockers, deliverables and change requests." },
   "time:read": { title: "See time entries", detail: "The time entries you can see in Cosmos." },
   "time:write": { title: "Log time", detail: "Adds time entries as you." },
   "members:read": { title: "See members' email addresses", detail: "Names are always visible." },
 };
 
-const READ_ONLY: ReadonlySet<string> = new Set([MCP_SCOPE, OFFLINE_SCOPE, "read", "time:read", "members:read"]);
+const READ_ONLY: ReadonlySet<string> = new Set([MCP_SCOPE, OFFLINE_SCOPE, "read", "notes:read", "program:read", "time:read", "members:read"]);
 /** Does this scope only read? Anything not known to is a write, so a new scope is held back where writes are off. */
 export const isReadScope = (scope: string) => READ_ONLY.has(scope);
 

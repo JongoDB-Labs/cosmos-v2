@@ -245,6 +245,12 @@ describe("consent", () => {
 
   it("refuses a scope the person's role can't use, one never offered, and a project they can't see", async () => {
     const id = requestIdOf(await start(pkce().challenge));
+    // Changing without seeing would hand over reading the person turned down.
+    for (const change of ["notes:write", "program:write", "time:write"]) {
+      const half = await answer(id, yes({ scopes: ["read", change] }));
+      expect(half.status, change).toBe(400);
+      expect(JSON.stringify(half.body)).toContain("Allow both, or neither");
+    }
     expect((await answer(id, yes({ scopes: ["read", "items:delete"] }))).status).toBe(400);
     expect((await answer(id, yes({ projectIds: [ids.open, ids.hidden] }))).status).toBe(400);
     signIn("viewer");

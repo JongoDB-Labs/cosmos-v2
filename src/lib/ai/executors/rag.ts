@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db/client";
 import { Permission, hasPermission } from "@/lib/rbac/permissions";
 import { embedText, toVectorLiteral } from "@/lib/rag/embed";
 import { z } from "zod";
-import { assertPermission, loadAuthContext, type ToolContext } from "./_ctx";
+import { assertKeyMay, loadAuthContext, type ToolContext } from "./_ctx";
 import { getReadableProjectIds } from "@/lib/work-items/query/scope";
 import { readableContractsWhere } from "@/lib/crm/contract-scope";
 import { readableMeetingsWhere } from "@/lib/meetings/meeting-reader";
@@ -63,7 +63,7 @@ export async function semanticSearch(
   // ORG_READ is the floor. Each type below is then asked its own read action
   // (NOTE_READ, ITEM_READ, CRM_READ, MEETING_READ) through the same helper its
   // REST list uses, so a type the caller can't read in the app returns nothing.
-  const denied = await assertPermission(ctx, Permission.ORG_READ);
+  const denied = await assertKeyMay(ctx, "PROJECT_READ", "ORG_READ");
   if (denied) return denied;
   const auth = await loadAuthContext(ctx);
   if (!auth) return { error: "Insufficient permissions" };

@@ -69,6 +69,35 @@ export async function listMeetings(input: Record<string, unknown>, ctx: ToolCont
   return { count: meetings.length, meetings };
 }
 
+// ── get_meeting ───────────────────────────────────────────────────────────
+const getSchema = z.object({ meetingId: z.string().uuid(), includeTranscript: z.boolean().optional() });
+
+/** One meeting with its notes and who attends, under GET /meetings/[meetingId]'s own rule. */
+export async function getMeeting(input: Record<string, unknown>, ctx: ToolContext) {
+  const denied = await assertPermission(ctx, Permission.MEETING_READ);
+  if (denied) return denied;
+  const parsed = getSchema.safeParse(input);
+  if (!parsed.success) return invalid(parsed.error);
+  const auth = await loadAuthContext(ctx);
+  const meeting = await prisma.syncMeeting.findFirst({
+    where: { id: parsed.data.meetingId, orgId: ctx.orgId },
+    select: {
+      ...MEETING_SELECT, durationMinutes: true, notes: true, aiSummary: true, transcript: true,
+      attendees: { select: { userId: true, doneSinceLast: true, workingOn: true, blockers: true, notes: true } },
+    },
+  });
+  if (!meeting || !auth || !(await canReadMeeting(auth, meeting.projectId))) return { error: "Meeting not found" };
+  const { transcript, ...rest } = meeting;
+  return {
+    meeting: {
+      ...rest,
+      hasTranscript: !!transcript,
+      ...(parsed.data.includeTranscript && { transcript: transcript?.slice(0, MAX_TRANSCRIPT) ?? null, transcriptCut: (transcript?.length ?? 0) > MAX_TRANSCRIPT }),
+    },
+  };
+}
+const MAX_TRANSCRIPT = 60_000;
+
 // ── create_meeting ─────────────────────────────────────────────────────────
 const createSchema = z.object({
   title: z.string().min(1).max(200),
@@ -91,6 +120,7 @@ export async function createMeeting(input: Record<string, unknown>, ctx: ToolCon
   if (!parsed.success) return invalid(parsed.error);
   const data = parsed.data;
 
+  if (!data.projectId && ctx.auth.projectScope) return { error: "Access here is limited to some projects, so a meeting needs one of them." };
   // A supplied project must be in this org (defense-in-depth; projectId is optional).
   if (data.projectId) {
     const outOfScope = await assertProjectRead(ctx, data.projectId, "MEETING_CREATE");
@@ -131,6 +161,16 @@ export async function createMeeting(input: Record<string, unknown>, ctx: ToolCon
   return { created: true, id: made.meeting.id, calendarCopies: made.calendarCopies, meeting: made.meeting };
 }
 
+/** Would changing this meeting write to anyone's Outlook or Teams: has it attendees, a host, an invitation sent, or a copy out there already? */
+async function reachesCalendars(meetingId: string): Promise<boolean> {
+  const m = await prisma.syncMeeting.findUnique({
+    where: { id: meetingId }, select: { teamsHostId: true, teamsJoinUrl: true, inviteOrganizerId: true, _count: { select: { attendees: true } } },
+  });
+  if (m && (m._count.attendees > 0 || m.teamsHostId || m.teamsJoinUrl || m.inviteOrganizerId)) return true;
+  return (await prisma.externalEventLink.count({ where: { entityId: meetingId } })) > 0;
+}
+const IN_CALENDARS = "This meeting is in people's calendars, so an app can't move, rename, cancel or delete it: change it in Cosmos. Its notes can still be edited.";
+
 // ── update_meeting ─────────────────────────────────────────────────────────
 const updateSchema = z.object({
   meetingId: z.string().uuid(),
@@ -169,6 +209,9 @@ export async function updateMeeting(input: Record<string, unknown>, ctx: ToolCon
   });
   if (refused) return refused;
 
+  const synced = SYNCED_MEETING_FIELDS.some((f) => f in data);
+  if (synced && ctx.insideCosmosOnly && (await reachesCalendars(existing.id))) return { error: IN_CALENDARS };
+
   const updated = await prisma.syncMeeting.update({
     where: { id: existing.id },
     data: {
@@ -181,7 +224,7 @@ export async function updateMeeting(input: Record<string, unknown>, ctx: ToolCon
   });
   // Outlook copies follow, as a REST edit's do: a title that makes the meeting
   // classified ends its Teams meeting there, and nothing keeps a dead link.
-  if (SYNCED_MEETING_FIELDS.some((f) => f in data)) syncMeetingSoon(ctx.orgId, updated.id);
+  if (synced) syncMeetingSoon(ctx.orgId, updated.id);
   return { updated: true, id: updated.id, meeting: updated };
 }
 
@@ -215,6 +258,8 @@ export async function deleteMeeting(input: Record<string, unknown>, ctx: ToolCon
     projectId: existing.projectId,
   });
   if (refused) return refused;
+
+  if (ctx.insideCosmosOnly && (await reachesCalendars(existing.id))) return { error: IN_CALENDARS };
 
   await prisma.syncMeeting.delete({ where: { id: existing.id } });
   // The links outlive the meeting, so this removes everyone's Outlook copy (and its Teams meeting).

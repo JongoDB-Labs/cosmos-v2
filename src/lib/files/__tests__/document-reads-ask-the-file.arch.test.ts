@@ -160,6 +160,8 @@ const SYSTEM_READERS: Record<string, string> = {
   "src/lib/files/access.ts#readableDocument": "the rule itself",
   "src/lib/import/linear/run.server.ts#importDocuments": "asks which of its own file names are already filed, restricted ones too, so none is filed twice; returns a count",
   "src/lib/files/ingest.ts#ingestDocument": "reads back the blocks it has just written, inside the upload",
+  "src/lib/ai/whole-record.server.ts#markedBlocks": "the same, for the blocks it picked out: answers yes or no, never text",
+  "src/lib/ai/whole-record.server.ts#markedDocuments": "only takes text out of a result already allowed, and returns ids, never text",
 };
 /**
  * Library modules whose readers take a file id that their caller has already

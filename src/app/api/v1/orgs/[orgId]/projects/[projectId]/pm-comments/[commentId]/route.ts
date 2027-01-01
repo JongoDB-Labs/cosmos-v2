@@ -44,7 +44,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const data = updateSchema.parse(await readJsonBody(request));
     const updated = await prisma.comment.update({
       where: { id: commentId },
-      data: { content: data.content },
+      // When the words change, and only then: people read these times as evidence.
+      data: { content: data.content, ...(data.content !== existing.content && { editedAt: new Date() }) },
     });
     return success(updated);
   } catch (error) {

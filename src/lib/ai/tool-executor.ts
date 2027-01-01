@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db/client";
 import type { Prisma } from "@prisma/client";
 import { sumMoney, moneyToNumber } from "@/lib/money";
+import { entityTypeForTool, projectResult } from "./egress/projection";
+import { withoutMarkedRecords } from "./whole-record.server";
 import { connectorToolAccess, connectorToolNames, executeConnectorTool } from "./connectors";
 import {
   createWorkItem,
@@ -20,7 +22,7 @@ import { draftWorkItemBatch } from "./executors/work-item-batches";
 import { searchWorkItems, describeCql } from "./executors/cql";
 import { executePluginTool, pluginOwnerOf } from "./plugin-tools";
 import { badIdRefusal, internalFailureRefusal } from "./egress/refusal";
-import { listNotes, createNote, updateNote, shareNote, deleteNote } from "./executors/notes";
+import { listNotes, getNote, createNote, updateNote, shareNote, deleteNote } from "./executors/notes";
 import { addComment, listComments, deleteComment } from "./executors/comments";
 import { logTime, listTimeEntries } from "./executors/time";
 import { logRevenue, logExpense, getFinanceSummary } from "./executors/finance";
@@ -87,6 +89,7 @@ import { listTeams, teamFilter } from "./executors/teams";
 import { listFeedback, createFeedback, setFeedbackStatus } from "./executors/feedback";
 import {
   listMeetings,
+  getMeeting,
   createMeeting,
   updateMeeting,
   deleteMeeting,
@@ -117,7 +120,7 @@ import {
   promoteCeremonyActionTool,
 } from "./executors/ceremonies";
 import { listBoards, getBoardTool, createBoardTool, updateBoardTool, setBoardColumns, deleteBoardTool } from "./executors/boards";
-import { listDocuments } from "./executors/documents";
+import { getDocument, listDocuments } from "./executors/documents";
 import { escapeLike } from "@/lib/query/like";
 import {
   createCrmContact,
@@ -332,7 +335,14 @@ export async function executeTool(
   // trail so an AI action is as traceable as a human one. Best-effort — an
   // audit failure must never change the tool result the model sees.
   await auditAssistantToolUse(name, input, result, ctx);
-  return result;
+  if (ctx.original) ctx.original.value = result;
+  try {
+    return await withoutMarkedRecords(ctx.orgId, result, entityTypeForTool(name));
+  } catch (err) {
+    // Not judged, so no text: the ids still say what a write did.
+    console.error(`[executeTool] ${name} result not judged:`, (err as Error)?.message ?? err);
+    return projectResult(result, entityTypeForTool(name), name);
+  }
 }
 
 async function dispatchTool(
@@ -410,6 +420,8 @@ async function dispatchTool(
 
     case "list_notes":
       return listNotes(input, ctx);
+    case "get_note":
+      return getNote(input, ctx);
     case "create_note":
       return createNote(input, ctx);
     case "update_note":
@@ -607,6 +619,8 @@ async function dispatchTool(
     // Meetings
     case "list_meetings":
       return listMeetings(input, ctx);
+    case "get_meeting":
+      return getMeeting(input, ctx);
     case "create_meeting":
       return createMeeting(input, ctx);
     case "update_meeting":
@@ -643,6 +657,8 @@ async function dispatchTool(
       return deleteBoardTool(input, ctx);
     case "list_documents":
       return listDocuments(input, ctx);
+    case "get_document":
+      return getDocument(input, ctx);
 
     // CRM
     case "create_crm_contact":
@@ -780,10 +796,20 @@ function pickEntityId(result: unknown): string | undefined {
 
 /** Shallow, JSON-safe summary of tool arguments for audit metadata (long
  * strings truncated, nested values collapsed). */
-function summarizeArgs(input: Record<string, unknown>): Record<string, string | number | boolean> {
+/**
+ * Tools whose words may be private to a few people, or to one: a private note,
+ * what was said in a meeting, an unsigned retro complaint. The audit log is read
+ * by people who can't open those, so it keeps how long the words were and no more.
+ */
+const PRIVATE_WORDS = /_(note|meeting|ceremony_note|ceremony_action)$/;
+/** An id, a date or an enum's value: says what was done, not what was written. */
+const NOT_WORDS = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\d{4}-\d\d-\d\d(?:T[\d:.]+Z?)?|PRIVATE|TEAM|PROJECT|ORG)$/i;
+
+function summarizeArgs(name: string, input: Record<string, unknown>): Record<string, string | number | boolean> {
   const out: Record<string, string | number | boolean> = {};
   for (const [k, v] of Object.entries(input)) {
-    if (typeof v === "string") out[k] = v.length > 300 ? v.slice(0, 300) + "…" : v;
+    if (typeof v === "string" && PRIVATE_WORDS.test(name) && !NOT_WORDS.test(v)) out[k] = `[${v.length} characters]`;
+    else if (typeof v === "string") out[k] = v.length > 300 ? v.slice(0, 300) + "…" : v;
     else if (typeof v === "number" || typeof v === "boolean") out[k] = v;
     else if (Array.isArray(v)) out[k] = `[${v.length} items]`;
     else if (v && typeof v === "object") out[k] = "[object]";
@@ -822,7 +848,7 @@ async function auditAssistantToolUse(
       action: mapping.action,
       entity: mapping.entity,
       entityId: pickEntityId(result),
-      metadata: { via: "assistant", ...ctx.agent, tool: name, arguments: summarizeArgs(input) },
+      metadata: { via: "assistant", ...ctx.agent, tool: name, arguments: summarizeArgs(name, input) },
     });
   } catch (err) {
     console.warn(`[auditAssistantToolUse] failed to log ${name}:`, (err as Error).message);

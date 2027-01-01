@@ -31,6 +31,8 @@ export interface Suggestion {
    * was typed against it and still shows and inserts the new id.
    */
   match?: string;
+  /** The project, sprint or ticket this names, for a caller that judges what may leave (`withRecords`). */
+  recordId?: string;
 }
 
 const KEYWORD_WORDS = new Set(KEYWORDS.map((k) => k.name.toLowerCase()));
@@ -69,7 +71,7 @@ function functionsFor(kind: ValueKind, prefix: string): Suggestion[] {
 
 export async function suggestValues(
   ctx: AuthContext,
-  args: { field: string; prefix: string; limit: number },
+  args: { field: string; prefix: string; limit: number; withRecords?: boolean },
 ): Promise<Suggestion[]> {
   const prefix = args.prefix.trim().replace(/^["']/, "");
   const limit = Math.min(Math.max(args.limit, 1), 100);
@@ -126,7 +128,8 @@ export async function suggestValues(
       break;
   }
   if (allowEmpty && "empty".startsWith(p)) out.push({ label: "EMPTY", insert: "EMPTY", detail: "No value", kind: "keyword" });
-  return out.slice(0, limit);
+  if (args.withRecords) return out.slice(0, limit);
+  return out.slice(0, limit).map(({ recordId: _, ...s }) => s);
 }
 
 async function refSuggestions(
@@ -174,11 +177,11 @@ async function refSuggestions(
     case "project": {
       const rows = await prisma.project.findMany({
         where: { orgId, id: { in: readable }, ...(prefix ? { OR: [{ key: where }, { name: where }] } : {}) },
-        select: { key: true, name: true },
+        select: { id: true, key: true, name: true },
         take: limit,
         orderBy: { key: "asc" },
       });
-      return rows.map((r) => ({ label: r.key, insert: asValue(r.key), detail: r.name, kind: "project" as const }));
+      return rows.map((r) => ({ label: r.key, insert: asValue(r.key), detail: r.name, kind: "project" as const, recordId: r.id }));
     }
     case "type": {
       const rows = await prisma.workItemType.findMany({
@@ -230,7 +233,7 @@ async function refSuggestions(
             : {};
       const rows = await prisma.interval.findMany({
         where: { orgId, projectId: { in: readable }, ...kindWhere, ...(prefix ? { name: where } : {}) },
-        select: { name: true, status: true, intervalKind: true, project: { select: { key: true } } },
+        select: { id: true, name: true, status: true, intervalKind: true, project: { select: { key: true } } },
         take: limit,
         orderBy: [{ status: "asc" }, { startDate: "desc" }],
       });
@@ -241,6 +244,7 @@ async function refSuggestions(
         // "ACME · phase · active" beside "ACME · sprint · active".
         detail: `${r.project.key} · ${r.intervalKind.toLowerCase().replace(/_/g, " ")} · ${r.status.toLowerCase()}`,
         kind: "sprint" as const,
+        recordId: r.id,
       }));
     }
     case "team": {
@@ -284,13 +288,13 @@ async function refSuggestions(
         }
         const rows = await prisma.workItem.findMany({
           where: { orgId, projectId: mk.projectId, archivedAt: null, ticketNumber: numbers },
-          select: { projectId: true, ticketNumber: true, title: true },
+          select: { id: true, projectId: true, ticketNumber: true, title: true },
           take: limit,
           orderBy: { updatedAt: "desc" },
         });
         return rows.map((r) => {
           const key = `${keyOf.get(r.projectId) ?? "?"}-${r.ticketNumber}`;
-          return { label: key, insert: key, detail: r.title, kind: "item" as const, match: `${moved.key}-${r.ticketNumber - mk.offset}` };
+          return { label: key, insert: key, detail: r.title, kind: "item" as const, recordId: r.id, match: `${moved.key}-${r.ticketNumber - mk.offset}` };
         });
       }
       const project = m ? projects.find((p) => p.key.toLowerCase() === m[1].toLowerCase()) : undefined;
@@ -301,13 +305,13 @@ async function refSuggestions(
           archivedAt: null,
           ...(project && m?.[2] ? { ticketNumber: Number(m[2]) } : !project && prefix ? { title: where } : {}),
         },
-        select: { projectId: true, ticketNumber: true, title: true },
+        select: { id: true, projectId: true, ticketNumber: true, title: true },
         take: limit,
         orderBy: { updatedAt: "desc" },
       });
       return rows.map((r) => {
         const key = `${keyOf.get(r.projectId) ?? "?"}-${r.ticketNumber}`;
-        return { label: key, insert: key, detail: r.title, kind: "item" as const };
+        return { label: key, insert: key, detail: r.title, kind: "item" as const, recordId: r.id };
       });
     }
     default:

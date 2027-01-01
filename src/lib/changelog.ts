@@ -49,6 +49,37 @@ export interface Release {
  *  Never read this directly — `CHANGELOG` is the ordered view. */
 const RELEASES: Release[] = [
   {
+    version: "2.599.0",
+    date: "2027-01-01",
+    title: "AI apps can work with meetings, notes, documents and boards",
+    highlights: [
+      {
+        kind: "feature",
+        text: "If you allow it, apps you connect can now work with meetings, notes and documents, search them by meaning, look up people, and work with boards, sprint ceremonies, risks, blockers, deliverables, change requests and compliance controls. Approving, accepting, assessing and closing stay with people. Each is a separate choice when you connect, and an app still sees only what you can. Apps connected before this keep the access you gave them; connect again to add more.",
+      },
+      {
+        kind: "fix",
+        text: "An API key limited to some projects no longer reaches meetings that belong to no project.",
+      },
+      {
+        kind: "improvement",
+        text: "When something carries a classification marking anywhere in it, Cosmo and connected apps now leave out its title and text wherever it appears, and still show you the rest of the list.",
+      },
+      {
+        kind: "improvement",
+        text: "Editing a comment on a work item, risk or deliverable now records when it was edited, and Cosmo and connected apps can see it. Edits made before this release were not recorded.",
+      },
+      {
+        kind: "fix",
+        text: "The audit log no longer keeps the titles of notes, nor the first words of notes, meetings and ceremony notes written through Cosmo or a connected app. It records that they were written, and by whom.",
+      },
+      {
+        kind: "fix",
+        text: "A web address such as fedramp.gov is no longer mistaken for a classification marking.",
+      },
+    ],
+  },
+  {
     version: "2.598.1",
     date: "2027-01-01",
     title: "Connect Codex, Cursor, VS Code and Gemini CLI",

@@ -37,6 +37,9 @@ const EXEMPT: Record<string, string> = {
     "Merging a duplicate (COSMOS-207) MOVES its time entries to the surviving " +
     "item, voided ones included: it re-points history rather than counting hours, " +
     "and leaving the voids behind would split an entry's trail across two tickets.",
+  "src/lib/ai/whole-record.server.ts":
+    "Looks up entries a tool already returned, only to take out the text of a " +
+    "marked one. It counts no hours, and adds none to a result.",
 };
 
 function walk(dir: string): string[] {

@@ -56,8 +56,9 @@ async function apiKeySession(headers: Headers, authorization: string): Promise<M
   const prefix = parseKeyToken(authorization)!.prefix;
   const keys = await prisma.apiKey.findMany({ where: { prefix }, select: { id: true, name: true, orgId: true }, take: 5 });
   for (const key of keys) {
-    const ctx = await verifyApiKeyHeader(authorization, key.orgId, headers);
-    if (!ctx) continue;
+    const rest = await verifyApiKeyHeader(authorization, key.orgId, headers);
+    if (!rest) continue;
+    const ctx = atMcp(rest);
     if (!ctx.scopes?.includes(MCP_SCOPE)) {
       return { status: 403, error: "insufficient_scope", message: "This API key doesn't have the mcp scope." };
     }
@@ -74,11 +75,17 @@ async function apiKeySession(headers: Headers, authorization: string): Promise<M
   return INVALID;
 }
 
+/** A key's context here, where its MCP-only scopes count: still its maker's own permissions, narrowed. */
+function atMcp(ctx: AuthContext): AuthContext {
+  return { ...ctx, viaMcp: true, permissions: (ctx.ownerPermissions ?? ctx.permissions) & scopeMask(ctx.scopes ?? [], { viaMcp: true }) };
+}
+
 /** The same context with every scope that writes taken away, permissions included. */
 export function readOnly(ctx: AuthContext): AuthContext {
-  // Spelled out first: items:write also carries reading, which must survive.
-  const scopes = [...effectiveScopes(ctx.scopes ?? [])].filter(isReadScope);
-  const mask = scopeMask(scopes);
+  // items:write also carries plain reading, which must survive; no other reading comes unasked.
+  const held = ctx.scopes ?? [];
+  const scopes = [...new Set([...held, ...(effectiveScopes(held).has("read") ? ["read"] : [])])].filter(isReadScope);
+  const mask = scopeMask(scopes, { viaMcp: true });
   return {
     ...ctx, scopes,
     permissions: ctx.permissions & mask, basePermissions: ctx.basePermissions & mask,

@@ -129,7 +129,8 @@ export async function getCeremony(input: Record<string, unknown>, ctx: ToolConte
         kind: p.carried.kind,
         items: p.carried.items.map((i) => ({ id: i.id, ticketNumber: i.ticketNumber, title: i.title, statusLabel: i.statusLabel })),
       },
-      nextSprint: p.nextSprint,
+      // A suggested name is made from this sprint's, so it is that sprint's text.
+      nextSprint: "id" in p.nextSprint ? p.nextSprint : { ...p.nextSprint, basedOnId: p.sprint.id },
       ceremony: p.ceremony
         ? {
             id: p.ceremony.id,

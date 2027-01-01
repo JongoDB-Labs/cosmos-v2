@@ -295,5 +295,9 @@
   "projects:create": [
     "POST v1/orgs/[orgId]/projects"
   ],
-  "mcp": []
+  "mcp": [],
+  "notes:read": [],
+  "notes:write": [],
+  "program:read": [],
+  "program:write": []
 }
