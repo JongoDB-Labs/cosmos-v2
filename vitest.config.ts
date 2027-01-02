@@ -29,6 +29,7 @@ export default defineConfig({
       // src/plugins/foreman/daemon/*.test.mts — moved here from scripts/foreman/ in
       // the ADR-0003 P3 extraction; the neutral core has no such files).
       "src/**/*.test.{ts,tsx,mts}",
+      "scripts/ci/**/*.test.{ts,mts,mjs}",
       "scripts/cutover/**/*.test.{ts,mts}",
       "scripts/dsop/**/*.test.{ts,mts,mjs}",
       "scripts/plugins/**/*.test.{ts,mts,mjs}",

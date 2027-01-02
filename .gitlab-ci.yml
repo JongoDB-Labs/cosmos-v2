@@ -1,0 +1,296 @@
+# Checks on every merge request into main, and on every push to main. The GitLab version of
+# .github/workflows/{ci,security,pr-identity}.yml, with the same commands.
+#
+# scripts/ci/check-gitlab-pipeline.mjs guards this file: a check can't be dropped, skipped or made optional
+# without config-assertions failing. Adding a check: add it here, to `required-checks`, and to that script.
+
+# No other kind of run exists, so nothing can stand in for a merge request's own run.
+workflow:
+  auto_cancel: { on_new_commit: interruptible }
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "ci/gitlab"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+      auto_cancel: { on_new_commit: none }   # only this run scans these commits' messages
+
+stages: [secrets, checks, scan, done]
+
+default:
+  interruptible: true   # a newer push to the same merge request cancels this run
+  retry: { max: 2, when: [runner_system_failure, runner_interrupted, runner_external_dependency_failure, scheduler_failure] }
+  # A machine keeps a job's folder after the job: up to about 3.5 GB each. On 2026-12-16 a machine's 61 GB disk filled up.
+  # Runs after a failure too, and before reports are saved. The last line shows how full the disk is.
+  after_script:
+    - rm -rf node_modules .next test-results playwright-report
+    - df -h . || true
+
+variables:
+  # Docker Hub images through GitLab's own cache: the runners share one address and hit Docker Hub's limit.
+  HUB: $CI_DEPENDENCY_PROXY_DIRECT_GROUP_IMAGE_PREFIX
+  FF_NETWORK_PER_BUILD: "true"   # lets a job reach its services by name
+  # Skips a 301 MB download of GPU files we don't use; that site once blocked merges (see ci.yml).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+# --- Shared pieces ---
+
+.report:
+  artifacts: { paths: [reports/], when: always, expire_in: 90 days, access: developer }
+
+.node:
+  image: "$HUB/node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624"
+  variables: { NODE_OPTIONS: --max-old-space-size=6144 }
+
+# Settings the app needs to build or start. All made up.
+.app:
+  extends: .node
+  variables:
+    DATABASE_URL: postgres://ci:ci@db:5432/ci
+    DIRECT_URL: postgres://ci:ci@db:5432/ci
+    GOOGLE_CLIENT_ID: ci
+    GOOGLE_CLIENT_SECRET: ci
+    GOOGLE_REDIRECT_URI: http://localhost:3000/api/auth/google/callback
+    ALLOWED_EMAILS: ci@example.com
+
+.postgres:
+  services:
+    - name: "$HUB/pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30"
+      alias: db
+      variables: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: ci }
+
+# --- First and alone: nothing else prints or saves code that holds a secret ---
+
+secrets:
+  extends: .report
+  stage: secrets
+  needs: []
+  timeout: 20m
+  image: { name: "ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f", entrypoint: [""] }
+  variables:
+    GIT_DEPTH: "0"
+    GIT_STRATEGY: clone   # a reused copy could still hold a branch that is gone, and fail on its secret
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - sh scripts/ci/secrets.sh
+
+# --- Checks ---
+
+check:
+  extends: [.node, .postgres]
+  stage: checks
+  needs: [secrets]
+  timeout: 45m
+  variables:
+    GIT_DEPTH: "0"
+    DATABASE_URL: postgres://ci:ci@db:5432/ci
+    DIRECT_URL: postgres://ci:ci@db:5432/ci
+  script:
+    - npm ci --no-audit --no-fund
+    - npm run check:licenses
+    - npx prisma generate
+    - npx tsc --noEmit
+    - npm run lint
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
+        OPENAPI_BASE="$(sh scripts/ci/mr-base.sh)" || exit 1
+        export OPENAPI_BASE OPENAPI_BASE_REQUIRED=1
+      fi
+    - npm run check:openapi
+    - bash scripts/ci/prepare-db.sh
+    - >-
+      npm test --
+      --exclude src/lib/files/__tests__/convert.test.ts
+      --exclude src/lib/files/__tests__/ingest.test.ts
+      --exclude src/lib/files/__tests__/propose.test.ts
+      --exclude src/lib/ingest/__tests__/items.test.ts
+      --exclude src/lib/feedback/remediate.test.ts
+      --exclude src/lib/work-items/batch/commit-timing.db.test.ts
+    # One at a time. Not in ci.yml: commit-timing measures a lock that every other test file shares.
+    - >-
+      npx vitest run --no-file-parallelism
+      src/lib/files/__tests__/convert.test.ts
+      src/lib/files/__tests__/ingest.test.ts
+      src/lib/files/__tests__/propose.test.ts
+      src/lib/ingest/__tests__/items.test.ts
+      src/lib/feedback/remediate.test.ts
+      src/lib/work-items/batch/commit-timing.db.test.ts
+    - npm run check:examples
+
+# A breaking change to the public API. The api-breaking label waives it.
+api-breaking:
+  stage: checks
+  needs: [secrets]
+  timeout: 15m
+  image: "$HUB/golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff"
+  variables: { GIT_DEPTH: "0" }
+  script:
+    - GOBIN=/usr/local/bin go install github.com/oasdiff/oasdiff@v1.33.0
+    - sh scripts/ci/api-breaking.sh
+
+build:
+  extends: .app
+  stage: checks
+  needs: [secrets]
+  timeout: 30m
+  script:
+    - npm ci --no-audit --no-fund
+    - npx prisma generate
+    - npm run build
+
+build-alt-product:
+  extends: build
+  variables: { NEXT_PUBLIC_PRODUCT: alt }
+
+.e2e:
+  extends: [.app, .postgres]
+  stage: checks
+  needs: [secrets]
+  timeout: 1h
+  variables:
+    E2E_TEST_AUTH: "1"   # test sign-in; only these jobs may set it
+    JOBS_DISABLED: "1"
+  script:
+    - npm ci --no-audit --no-fund
+    - npx playwright install --with-deps chromium
+    - npx prisma generate
+    - bash scripts/ci/prepare-db.sh
+    - bash scripts/ci/with-dev-server.sh $E2E
+
+# 60 s a test, not 30: these machines are slower, and a test that opens four pages needs 22 to 30 s.
+e2e-1:
+  extends: .e2e
+  variables: { REALTIME_BUS: pg, E2E: "npm run e2e -- --shard=1/2 --timeout=60000" }
+
+# After e2e-1, not beside it: on one machine, both took twice as long and tests timed out.
+e2e-2:
+  extends: .e2e
+  needs: [secrets, e2e-1]
+  variables: { REALTIME_BUS: pg, E2E: "npm run e2e -- --shard=2/2 --timeout=60000" }
+
+# The drag test. Known to be flaky, so it may fail, as on GitHub. Nothing else may.
+e2e-interaction:
+  extends: .e2e
+  allow_failure: true
+  variables: { E2E_INCLUDE_INTERACTION: "1", E2E: "npx playwright test e2e/interaction/journey-work-item-drag.spec.ts" }
+
+# No client name in the merge request's title, text, branch name or commit messages.
+mr-identity:
+  extends: .node
+  stage: checks
+  needs: [secrets]
+  timeout: 10m
+  variables: { GIT_DEPTH: "0" }
+  script:
+    - node scripts/check-pr-identity.mjs
+
+config-assertions:
+  extends: [.node, .report]
+  stage: checks
+  needs: [secrets]
+  timeout: 15m
+  variables: { GIT_DEPTH: "0" }
+  script:
+    - npm ci --no-audit --no-fund
+    - bash scripts/ci/config-assertions.sh
+
+# --- Scans ---
+
+deps-scan:
+  extends: .report
+  stage: scan
+  needs: [secrets]
+  timeout: 20m
+  image: { name: "$HUB/aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e", entrypoint: [""] }
+  script:
+    - wget -q -O /usr/local/bin/osv-scanner https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+    - echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  /usr/local/bin/osv-scanner" | sha256sum -c -
+    - chmod +x /usr/local/bin/osv-scanner
+    - sh scripts/ci/deps-scan.sh
+
+# The app image, built as in the Phase 1 proof. Only for image-scan: nothing ever runs or releases it, and the
+# registry deletes it after 7 days.
+image-build:
+  stage: scan
+  # Two jobs share a machine. Next to this one, an e2e shard took twice as long and needed retries.
+  needs: [secrets, e2e-1, e2e-2]
+  dependencies: []   # so no report ends up in the image
+  timeout: 1h
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug@sha256:c3109d5926a997b100c4343944e06c6b30a6804b2f9abe0994d3de6ef92b028e
+    entrypoint: [""]
+  variables: { GIT_DEPTH: "1" }
+  script:
+    - mkdir -p /kaniko/.docker
+    - |
+      b64() { printf '%s:%s' "$1" "$2" | base64 | tr -d '\n'; }
+      P="$CI_DEPENDENCY_PROXY_DIRECT_GROUP_IMAGE_PREFIX"
+      printf '{"auths":{"%s":{"auth":"%s"},"%s":{"auth":"%s"}}}' "$CI_REGISTRY" "$(b64 "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD")" \
+        "${P%%/*}" "$(b64 "$CI_DEPENDENCY_PROXY_USER" "$CI_DEPENDENCY_PROXY_PASSWORD")" > /kaniko/.docker/config.json
+    - VERSION=$(sed -nE 's/^  "version":[ ]*"([^"]+)".*/\1/p' package.json | head -1); echo "version $VERSION"
+    # No --use-new-run: with v1.23.2, files deleted in a RUN come back.
+    - /kaniko/executor --context "dir://$CI_PROJECT_DIR" --dockerfile "$CI_PROJECT_DIR/Dockerfile" --target=runtime
+      --destination "$CI_REGISTRY_IMAGE/mr/app:mr-$CI_PIPELINE_ID" --build-arg "APP_VERSION=$VERSION" --build-arg PRODUCT=cosmos
+      --skip-unused-stages --image-download-retry 3 --push-retry 3 --digest-file /kaniko/digest "--registry-mirror=$P"
+    - echo "APP_IMAGE=$CI_REGISTRY_IMAGE/mr/app@$(cat /kaniko/digest)" | tee image.env
+  artifacts: { reports: { dotenv: image.env }, expire_in: 90 days, access: developer }
+
+image-scan:
+  extends: .report
+  stage: scan
+  needs: [secrets, image-build]
+  timeout: 20m
+  image: { name: "$HUB/aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e", entrypoint: [""] }
+  script:
+    - export TRIVY_USERNAME="$CI_REGISTRY_USER" TRIVY_PASSWORD="$CI_REGISTRY_PASSWORD"
+    - sh scripts/ci/image-scan.sh "$APP_IMAGE"
+
+semgrep:
+  extends: .report
+  stage: scan
+  needs: [secrets]
+  timeout: 30m
+  image: "$HUB/semgrep/semgrep:1.178.0@sha256:32e459968daabe7ab86968184a29109b9564aa00392401156f9788452b42786b"
+  variables:
+    EIO_BACKEND: posix   # its default needs more locked memory than a runner allows
+    SEMGREP_RULES_URL: https://github.com/semgrep/semgrep-rules/archive/bcee624f7732fd29d7fea9a3256a4aa9d3a9bbe3.tar.gz
+    SEMGREP_RULES_SHA256: 608db49226f57d2dc3ac0cf31ddfe1f1c7f45a2f42cf109388d8c8a6d6466ac4
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - sh scripts/ci/semgrep.sh
+
+iac:
+  extends: .report
+  stage: scan
+  needs: [secrets]
+  timeout: 15m
+  image: { name: "ghcr.io/bridgecrewio/checkov:3.4.0@sha256:ece5efac4443084ca273072909985dce988a81e8cc94faa305aeda0df27c68f9", entrypoint: [""] }
+  script:
+    - python3 -c "import urllib.request; urllib.request.urlretrieve('https://github.com/hadolint/hadolint/releases/download/v2.15.1/hadolint-linux-x86_64', '/usr/local/bin/hadolint')"
+    - echo "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  /usr/local/bin/hadolint" | sha256sum -c -
+    - chmod +x /usr/local/bin/hadolint
+    - sh scripts/ci/iac.sh
+
+# --- Last: GitLab refuses to start a pipeline in which one of these is missing ---
+
+required-checks:
+  stage: done
+  image: "$HUB/node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624"
+  variables: { GIT_STRATEGY: none }
+  dependencies: []
+  needs:
+    - secrets
+    - check
+    - api-breaking
+    - build
+    - build-alt-product
+    - e2e-1
+    - e2e-2
+    - e2e-interaction
+    - mr-identity
+    - deps-scan
+    - image-build
+    - image-scan
+    - semgrep
+    - iac
+    - config-assertions
+  script:
+    - echo "every required check ran"

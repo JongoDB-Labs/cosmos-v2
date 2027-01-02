@@ -136,7 +136,7 @@ The `audit_logs` and `egress_decisions` tables are append-only (enforced by DB t
 **Deferred (partial status):** cryptographic hash-chain / WORM anchor for tamper-evidence is designed (external Rekor anchor via the SBOM pipeline) but not yet implemented. Formal SIEM/log aggregation, automated alerting on audit-write failure, and log correlation tooling are planned for the observability phase.
 
 ### 3.4 Configuration Management (CM)
-Container configuration hardening: multi-stage Dockerfile, non-root user, minimal OS packages, no SSH daemon, HEALTHCHECK. hadolint + Checkov gate on every CI run. Syft SBOM (SPDX-JSON) attached to every GHCR image as attestation — the configuration inventory. Dependabot weekly for npm/github-actions/docker ecosystems. All GitHub Actions SHA-pinned. `E2E_TEST_AUTH` asserted absent from prod builds in `security.yml`.
+Container configuration hardening: multi-stage Dockerfile, non-root user, minimal OS packages, no SSH daemon, HEALTHCHECK. hadolint + Checkov gate on every CI run. Syft SBOM (SPDX-JSON) attached to every GHCR image as attestation — the configuration inventory. Dependabot weekly for npm/github-actions/docker ecosystems. All GitHub Actions SHA-pinned. `E2E_TEST_AUTH` asserted absent from prod builds in the `config-assertions` job.
 
 **Runtime configuration (design §8) — `OrgRuntimeConfig` store (3.4.2 / 3.4.3 / 3.4.8).** Per-tenant connector + agent configuration is now GUI/API-tunable at runtime instead of code/env, but bounded by **deny-by-default / allow-by-exception** gov guardrails (CM-7). The `OrgRuntimeConfig` store (`src/lib/runtime-config/`) carries a per-org connector allowlist (`enabledConnectors`; a MISSING row = all-enabled = today's behavior, so existing tenants are unaffected), the Nango `breadthEnabled` toggle, and `mcpEnabled`. The **gov designation** (`Organization.tenantClass`) is a PLATFORM-OWNER decision: only an internal admin (`isInternalAdmin` vs `INTERNAL_ADMINS`) may flip it via `PATCH /api/internal/orgs/[orgId]/tenant-class`, and a flip TO gov **atomically applies `applyGovGuardrails`** (`src/lib/runtime-config/guardrails.ts`) in the SAME transaction — forcing `breadthEnabled=false`, `mcpEnabled=false`, and stripping every commercial-only connector (Nango) from the allowlist — then audits `tenant_class.changed`. **Connector enablement** is a TENANT-ADMIN surface (`INTEGRATION_MANAGE`) at `GET/PATCH /api/v1/orgs/[orgId]/runtime-config`, but the gov guardrails are re-asserted SERVER-SIDE on every PATCH: a GOV org's attempt to re-enable breadth/MCP or list a commercial-only connector is rejected (400). The connector tool list the CUI-blind agent sees is gated by this config (`connectorToolDefs(tenantClass, enabled)`) AND the dispatch layer refuses a disabled connector (defense in depth, audited `connector_disabled_block`). This sits ON TOP of the unchanged D5 Nango gov-block + egress default-deny — a tenant-admin can never widen a gov org's surface.
 
@@ -169,10 +169,10 @@ Both practices (3.9.1–3.9.2) are **policy-required-not-yet-authored**. Personn
 All six practices (3.10.1–3.10.6) are **policy-required-not-yet-authored**. For hosted cloud deployment, physical controls are inherited from the cloud provider (GCC-High / Assured Workloads); the deploying organization must document that inheritance and any supplemental controls.
 
 ### 3.11 Risk Assessment (RA)
-3.11.2 (vulnerability scanning) is **implemented** via the CI pipeline: Trivy SCA (filesystem + image scan), OSV-Scanner, CodeQL SAST, Dependabot. Evidence artifacts written to `evidence/<sha>/` on every build. 3.11.1 (risk assessment process) and 3.11.3 (remediation SLA) require policy artifacts.
+3.11.2 (vulnerability scanning) is **implemented** via the CI pipeline: Trivy SCA (filesystem + image scan), OSV-Scanner, Semgrep SAST, Dependabot. Reports are kept for 90 days as artifacts of the `deps-scan`, `image-scan` and `semgrep` jobs in `.gitlab-ci.yml`. 3.11.1 (risk assessment process) and 3.11.3 (remediation SLA) require policy artifacts.
 
 ### 3.12 Security Assessment (CA)
-3.12.4 (SSP) is **implemented** — this document plus `control-coverage.csv`, enforced by the `check:control-coverage` CI gate. 3.12.2 (POA&M) is **partial** — security.yml auto-generates High-CVE POA&M artifacts; formal POA&M lifecycle management not yet implemented.
+3.12.4 (SSP) is **implemented** — this document plus `control-coverage.csv`, enforced by the `check:control-coverage` CI gate. 3.12.2 (POA&M) is **partial** — the `deps-scan` and `image-scan` jobs in `.gitlab-ci.yml` record High CVEs as POA&M artifacts; formal POA&M lifecycle management not yet implemented.
 
 **Current open POA&M items:**
 1. **5 Critical image CVEs** surfaced by the Trivy image-scan gate (base-image/dep vulnerabilities). These are HARD-fail in CI — the current GHCR image was built before the gate was hardened. Remediation: Dependabot base-image bumps + dep updates + re-pin base image digest.
@@ -189,7 +189,7 @@ The Caddy reverse proxy enforces TLS at the external boundary. Internal services
 Administrative SC practices (3.13.7 VPN/split-tunneling, 3.13.12 collaborative-device activation, 3.13.14 VoIP) are **policy-required-not-yet-authored**.
 
 ### 3.14 System and Information Integrity (SI)
-The CI pipeline provides automated vulnerability identification (3.14.1/3.14.2): Trivy SCA + image scan, OSV-Scanner, CodeQL SAST, Dependabot, gitleaks. Critical CVEs are HARD-fail (block promotion); High CVEs generate POA&M artifacts. The in-boundary classifier serves as the real-time DLP tripwire for the AI path (3.14.6 partial).
+The CI pipeline provides automated vulnerability identification (3.14.1/3.14.2): Trivy SCA + image scan, OSV-Scanner, Semgrep SAST, Dependabot, gitleaks. Critical CVEs are HARD-fail (block promotion); High CVEs generate POA&M artifacts. The in-boundary classifier serves as the real-time DLP tripwire for the AI path (3.14.6 partial).
 
 ---
 
@@ -205,7 +205,7 @@ The CI pipeline provides automated vulnerability identification (3.14.1/3.14.2):
 | **Identity infrastructure** | GCC-High/Okta/Entra managed service | COSMOS session management; SSO integration (planned) |
 | **Audit log immutability** | Cloud provider CloudTrail/audit (platform events) | COSMOS append-only DB triggers; gov retention floor |
 | **CUI content control** | N/A (cloud sees encrypted blobs or no CUI) | Egress chokepoint; classification markings; DLP classifier |
-| **Vulnerability management** | Cloud provider CVEs in managed services | COSMOS app/image CVEs via Trivy/OSV/CodeQL/Dependabot |
+| **Vulnerability management** | Cloud provider CVEs in managed services | COSMOS app/image CVEs via Trivy/OSV/Semgrep/Dependabot |
 | **Incident response** | Cloud provider (platform incidents) | COSMOS IR plan (policy-required-not-yet-authored) |
 | **Personnel screening** | Cloud provider for their employees | Deploying organization for COSMOS operators |
 
@@ -218,7 +218,7 @@ This SSP documents the **technical security controls** implemented in the COSMOS
 - The CUI-blind egress chokepoint (AC-4): single-path, fail-closed, arch-tested
 - Per-tool RBAC (AC-3/AC-6): 42 executors, assertPermission(), least-privilege DB role
 - Append-only audit logging + gov retention floor (AU-2/AU-3/AU-9/AU-11): DB triggers, role-split, 1095-day floor; in-DB hash-chain (per-row sha256 linked list) + offsite WORM anchor; AU-11 sanctioned owner-only retention-purge with a signed chain-checkpoint (verify_audit_chain re-anchors at the checkpoint so the chain stays verifiable across the purge boundary — the app still cannot delete audit rows)
-- SAST/SCA/secrets/image scan pipeline (RA-5/SI-2): CodeQL, Trivy, OSV, gitleaks, Dependabot
+- SAST/SCA/secrets/image scan pipeline (RA-5/SI-2): Semgrep, Trivy, OSV, gitleaks, Dependabot
 - Container configuration hardening + SBOM + code signing (CM-6/SR-3/SR-4): hadolint, Checkov, Syft, cosign
 - In-boundary content classifier / DLP tripwire (SI-4): MiniLM + pgvector, detector-not-declassifier
 - SSRF guard (SC-7/3.13.1): webhook-url.ts, gov external-connector code-block
