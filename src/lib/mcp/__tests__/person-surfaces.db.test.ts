@@ -23,7 +23,7 @@ vi.mock("react", async (orig) => ({ ...(await orig<typeof import("react")>()), c
 import { ProposalActionsContext, ProposalControls } from "@/components/assistant/proposal-controls";
 import { ApprovalCard } from "@/components/oauth/approval-card";
 import { confirmationGate, type GateInput } from "@/lib/ai/confirmation";
-import { confirmationViews, targetLabels } from "@/lib/ai/confirmation-view";
+import { confirmationViews, shownTargets, targetLabels } from "@/lib/ai/confirmation-view";
 import { grantContext } from "@/lib/auth/oauth/grants.server";
 import type { ConfirmationViewDto } from "@/lib/assistant/tool-status";
 import { loadEffectivePermissions } from "@/lib/rbac/effective-permissions";
@@ -324,4 +324,38 @@ it("says why a private note or a closed comment can't be deleted here, and who c
   // Nothing of the sort about other things.
   const gone = await proposeInChat("delete_milestone", { projectId: p.id, milestoneId: nowhere });
   expect(drawChip(gone.view as ConfirmationViewDto)).not.toMatch(/private note|ticket either/);
+});
+
+it("answers the same for what the viewer can't read as for what isn't there: not even which project it is in", async () => {
+  const author = await w.person("MEMBER"), viewer = await w.person("MEMBER");
+  const closed = await w.project("PSC", true);
+  const typeId = (await prisma.workItemType.findFirstOrThrow({ where: { orgId: null } })).id;
+  const i = await createFixtureWorkItem({ orgId: w.org.id, projectId: p.id, title: "t", columnKey: "todo", workItemTypeId: typeId, createdById: me.id });
+  const org = { orgId: w.org.id };
+  const comment = await prisma.comment.create({ data: { ...org, workItemId: i.id, authorId: author.id, content: "zz", hiddenAt: new Date() } });
+  const filter = await prisma.savedView.create({ data: { ...org, ownerId: author.id, name: "zz private", visibility: "PRIVATE", projectId: p.id } });
+  const meeting = await prisma.syncMeeting.create({ data: { ...org, projectId: closed.id, title: "zz", meetingDate: new Date("2027-01-05"), createdById: me.id } });
+  const note = await prisma.note.create({ data: { ...org, authorId: author.id, title: "zz", visibility: "PRIVATE" } });
+  const theirs = { ...(await loadEffectivePermissions(w.org.id, viewer.id))!, ...org, userId: viewer.id } as AuthContext;
+  const nowhere = "00000000-0000-4000-8000-000000000000";
+
+  const before = h.cookie;
+  h.cookie = await createTestSession({ userId: viewer.id });
+  try {
+    for (const [tool, key, id] of [["delete_comment", "commentId", comment.id], ["delete_saved_view", "viewId", filter.id], ["delete_meeting", "meetingId", meeting.id], ["delete_note", "noteId", note.id]] as const) {
+      // What both cards are made from, then the whole of the page; the id asked about is the one thing that may differ.
+      const plain = (v: unknown, asked: string) => JSON.parse(JSON.stringify(v).replaceAll(asked, "ID"));
+      const look = async (asked: string) => plain(await shownTargets(tool, { [key]: asked }, { ...org, userId: viewer.id, auth: theirs }), asked);
+      expect(await look(id), tool).toEqual([{ id: "ID", label: null, project: null }]);
+      expect(await look(id), tool).toEqual(await look(nowhere));
+      const view = async (asked: string) => {
+        const g = await grantContext((await w.token(viewer.id, ALL)).grantId);
+        if (g.refusal !== null) throw new Error(g.refusal);
+        const r = await propose({ ctx: g.ctx, access: g.access, credential: { kind: "oauth", id: g.grant.id, client: "spec" } }, MCP_TOOLS.find((t) => t.name === tool)!, { [key]: asked }, "https://cosmos.test");
+        const { id: _id, expiresAt: _at, seen: _seen, ...rest } = (await approvalView(viewer, (r.value as { actionId: string }).actionId))!;
+        return plain(rest, asked);
+      };
+      expect(await view(id), `${tool}, the page`).toEqual(await view(nowhere));
+    }
+  } finally { h.cookie = before; }
 });

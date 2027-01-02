@@ -72,7 +72,8 @@ export async function shownTargets(toolName: string, args: Record<string, unknow
   return labels.map((t): Target => {
     if (t.id === args.userId) return t;
     const place = places.get(t.id) ?? null;
-    if (t.id !== args.projectId) return { ...t, project: place };
+    // Where it is only for who may read it: said of what they can't, it would tell it from an id that is nothing.
+    if (t.id !== args.projectId) return { ...t, project: t.label === null ? null : place };
     // The project itself: its own place is its name.
     return t.label && place && place !== "none" ? { id: t.id, label: place.name, key: place.key } : { id: t.id, label: null };
   });
