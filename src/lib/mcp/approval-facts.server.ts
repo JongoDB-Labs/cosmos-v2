@@ -7,12 +7,22 @@
 import { assertProjectRead, type ToolContext } from "@/lib/ai/executors/_ctx";
 import { confirmationHash } from "@/lib/ai/confirmation-hash";
 import { prisma } from "@/lib/db/client";
-import { escapeLike } from "@/lib/query/like";
+import { memberDisclosure } from "@/lib/members/scoped-roster.server";
+import type { AuthContext } from "@/lib/rbac/check";
+import { cutShort, label, mixesAlphabets, nameKey, plainText, shownName, type Label, type Person } from "./person-name";
 
 type Args = Record<string, unknown>;
 const id = (v: unknown) => String(v ?? "");
 
+/** A project, its key apart from its name: a name can say anything, another's key included. */
+export interface Place {
+  name: string;
+  key: string;
+}
+
 export interface Facts {
+  /** Who a bulk change assigns to; their name is among the page's `names`. */
+  assignee?: Person;
   /** Their role on the project as it stands; absent when they aren't on it. */
   currentRole?: string;
   leadsTeam?: boolean;
@@ -28,24 +38,31 @@ export interface Facts {
 
 const EXCERPT = 400;
 const textFacts = (text: string): Facts => ({
-  ...(text.trim() && { excerpt: text.length > EXCERPT ? `${text.slice(0, EXCERPT)}…` : text }),
+  ...(text.trim() && { excerpt: cutShort(text, EXCERPT) }),
   textHash: confirmationHash(text),
 });
 
 /**
- * A person as the approver can tell them apart. A display name is whatever its
- * owner typed, so the address they sign in with is always beside it, and a
- * name two people share is said to be.
+ * A person as the approver can tell them apart: the name they chose
+ * (person-name.ts), and apart from it the address they sign in with, which is
+ * theirs alone. Who is shown, and whether with an address, is the member list's
+ * own rule (`memberDisclosure`). Names are compared as read, so in code and not
+ * by the database.
  */
-export async function personNamed(orgId: string, userId: string): Promise<string | null> {
-  const m = await prisma.orgMember.findFirst({ where: { orgId, userId, removedAt: null }, select: { user: { select: { displayName: true, email: true } } } });
+export async function personNamed(auth: AuthContext, id: string): Promise<({ name: string } & Person) | null> {
+  const userId = id.toLowerCase();
+  const disclosure = await memberDisclosure(auth);
+  if (!disclosure.inRoster(userId)) return null;
+  const members = await prisma.orgMember.findMany({ where: { orgId: auth.orgId, removedAt: null }, select: { userId: true, user: { select: { displayName: true, email: true } } } });
+  const m = members.find((x) => x.userId === userId);
   if (!m) return null;
-  const name = m.user.displayName.trim();
-  if (!name) return m.user.email;
-  const others = await prisma.orgMember.count({
-    where: { orgId, removedAt: null, userId: { not: userId }, user: { displayName: { equals: escapeLike(name), mode: "insensitive" } } },
-  });
-  return `${name} (${m.user.email})${others ? ` · ${others === 1 ? "someone else here has" : `${others} others here have`} the same name` : ""}`;
+  const key = nameKey(m.user.displayName);
+  return {
+    name: shownName(m.user.displayName), email: disclosure.emails ? plainText(m.user.email) : null,
+    // Two people with no usable name aren't namesakes.
+    sameName: key !== "" && members.some((x) => x.userId !== userId && nameKey(x.user.displayName) === key),
+    mixedAlphabets: mixesAlphabets(m.user.displayName),
+  };
 }
 
 /** The project each target is in, by target id; null for one in no project. */
@@ -83,6 +100,8 @@ async function projectIds(tool: string, args: Args, ids: readonly string[], orgI
         : await prisma.retroActionItem.findFirst({ where: { ...where, id: id(args.actionId) }, select });
       return one(note ? args.noteId : args.actionId, r?.ceremony.interval.projectId);
     }
+    case "close_ceremony":
+      return one(args.ceremonyId, (await prisma.sprintCeremony.findFirst({ where: { orgId, id: id(args.ceremonyId) }, select: { interval: { select: { projectId: true } } } }))?.interval.projectId);
     case "delete_note":
     case "share_note":
       return one(args.noteId, null);
@@ -97,15 +116,15 @@ async function projectIds(tool: string, args: Args, ids: readonly string[], orgI
   }
 }
 
-/** Where each target is: "Launch (LAU)", or that it is in no project. Null where they can't open the project. */
-export async function targetPlaces(tool: string, args: Args, ids: readonly string[], ctx: ToolContext): Promise<Map<string, string | null>> {
+/** Where each target is, or "none" for one in no project. Null where they can't open the project. */
+export async function targetPlaces(tool: string, args: Args, ids: readonly string[], ctx: ToolContext): Promise<Map<string, Place | "none" | null>> {
   const of = await projectIds(tool, args, ids, ctx.orgId);
   const wanted = [...new Set([...of.values()].filter((p) => p !== null))];
   // SCOPING NOTE: each is named only once assertProjectRead, below, lets this person open it.
   const rows = await prisma.project.findMany({ where: { orgId: ctx.orgId, id: { in: wanted } }, select: { id: true, key: true, name: true } });
-  const named = new Map<string, string | null>();
-  for (const p of rows) named.set(p.id, (await assertProjectRead(ctx, p.id, "PROJECT_READ")) ? null : `${p.name} (${p.key})`);
-  return new Map([...of].map(([target, p]) => [target, p === null ? "Not in a project" : (named.get(p) ?? null)]));
+  const named = new Map<string, Record<keyof Place, Label> | null>();
+  for (const p of rows) named.set(p.id, (await assertProjectRead(ctx, p.id, "PROJECT_READ")) ? null : { name: label`${p.name}`, key: label`${p.key}` });
+  return new Map([...of].map(([target, p]) => [target, p === null ? "none" : (named.get(p) ?? null)]));
 }
 
 /** How the thing is now. Called only for targets the person was shown to be able to open. */

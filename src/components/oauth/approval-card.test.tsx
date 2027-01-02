@@ -78,8 +78,54 @@ describe("ApprovalCard", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("puts a person's sign-in address on a line of its own, and says when the name isn't theirs alone", () => {
+    show({ tool: "remove_team_member", args: {}, targets: [{ id: "u", label: "Dana Lee", person: { email: "mallory@else.test", sameName: true, mixedAlphabets: true } }] });
+    expect(screen.getByText("Dana Lee")).toBeInTheDocument();
+    expect(screen.getByText("Signs in as: mallory@else.test")).toBeInTheDocument();
+    expect(screen.getByText("Careful: someone else here has the same name")).toBeInTheDocument();
+    expect(screen.getByText(/mixes alphabets/)).toBeInTheDocument();
+    cleanup();
+    show({ tool: "remove_team_member", args: {}, targets: [{ id: "u", label: "Dana Lee", person: { email: "dana@corp.test", sameName: false, mixedAlphabets: false } }] });
+    expect(screen.queryByText(/same name|mixes alphabets/)).toBeNull();
+  });
+
+  it("gives a project's key a line of its own, which its name can't imitate", () => {
+    show({ targets: [{ id: "i", label: "Board", project: { name: "Launch (LAU)", key: "EVL" } }] });
+    expect(screen.getByText("Project: Launch (LAU)")).toBeInTheDocument();
+    expect(screen.getByText("Project key: EVL")).toBeInTheDocument();
+    cleanup();
+    show({ targets: [{ id: "p", label: "Launch", key: "LAU" }] });
+    expect(screen.getByText("Project key: LAU")).toBeInTheDocument();
+  });
+
+  it("says the app's name is its own claim", () => {
+    show();
+    expect(screen.getByText(/the name this app gave itself/)).toBeInTheDocument();
+  });
+
+  it("starts the wait again when what it shows changes, so a second click can't approve it unread", () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = show();
+      act(() => { vi.advanceTimersByTime(500); });
+      const button = () => screen.getByRole("button", { name: "Approve" });
+      expect(button()).toBeEnabled();
+      // The same page drawn again is not a change.
+      rerender(<ApprovalCard view={{ ...view }} />);
+      expect(button()).toBeEnabled();
+      rerender(<ApprovalCard view={{ ...view, seen: "i".repeat(64), targets: [{ id: "i", label: "ACME-4 Something else" }] }} />);
+      expect(button()).toBeDisabled();
+      fireEvent.click(button());
+      expect(post).not.toHaveBeenCalled();
+      act(() => { vi.advanceTimersByTime(499); });
+      expect(button()).toBeDisabled();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(button()).toBeEnabled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("says where each thing is, and what a note says", () => {
-    show({ tool: "share_note", args: { noteId: "i", visibility: "ORG" }, targets: [{ id: "i", label: "Plan", project: "Not in a project" }], facts: { visibility: "PRIVATE", excerpt: "We will lay off two people" } });
+    show({ tool: "share_note", args: { noteId: "i", visibility: "ORG" }, targets: [{ id: "i", label: "Plan", project: "none" }], facts: { visibility: "PRIVATE", excerpt: "We will lay off two people" } });
     expect(screen.getByText("Not in a project")).toBeInTheDocument();
     expect(screen.getByLabelText("What it says")).toHaveTextContent("lay off two people");
     expect(screen.getByText("Until now: only you")).toBeInTheDocument();
@@ -153,7 +199,7 @@ const GOES_TOO: Record<string, [tool: string, Record<string, string | null>]> = 
   Comment: ["delete_comment", { CommentRevision: "versions", CommentReaction: "reactions", FeedbackAttachment: "attachments" }],
   Objective: ["delete_objective", { KeyResult: "key results", ObjectiveLink: "links", ObjectiveDependency: "other objectives" }],
   KeyResult: ["delete_objective", { KeyResultCheckin: "check-ins", KeyResultLink: "links" }],
-  Milestone: ["delete_milestone", { MilestoneLink: "links", MilestonePhase: "phases" }],
+  Milestone: ["delete_milestone", { MilestoneLink: "link to a phase and to work items", MilestonePhase: "link to a phase" }],
   Board: ["delete_board", { BoardColumn: "columns", DashboardWidget: "widgets", SprintCeremony: "ceremony", PersonalBoardLayout: null }],
   SprintCeremony: ["delete_board", { RetroNote: "notes", RetroActionItem: "actions" }],
   SavedView: ["delete_saved_view", { FilterSubscription: "subscriptions", SavedViewFavorite: null, SavedViewEditor: null }],
@@ -171,4 +217,16 @@ it("says what goes with each thing it deletes, as the schema has it", () => {
     const { title, detail } = approvalWords(tool, {}, 1);
     for (const word of Object.values(words)) if (word) expect(`${title} ${detail}`, `${model}: ${word}`).toContain(word);
   }
+});
+
+it("says who sees a private thing: a note, its author alone; a filter, its co-editors too", () => {
+  expect(approvalWords("share_note", { visibility: "PRIVATE" }, 1).changes[0]).toContain("only you");
+  const filter = approvalWords("share_saved_view", { visibility: "PRIVATE" }, 1, {}, { visibility: "ORG" }).changes.join();
+  expect(filter).toContain("its owner and co-editors");
+  expect(filter).not.toContain("only you");
+});
+
+it("names the new assignee, and their address apart from the name", () => {
+  const { changes } = approvalWords("bulk_update_work_items", { assigneeId: "u" }, 2, { assigneeId: "Dana Lee" }, { assignee: { email: "mallory@else.test", sameName: true, mixedAlphabets: false } });
+  expect(changes).toEqual(["Assigned to Dana Lee", "Signs in as: mallory@else.test", "Careful: someone else here has the same name"]);
 });

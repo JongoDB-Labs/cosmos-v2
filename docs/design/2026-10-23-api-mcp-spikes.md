@@ -235,12 +235,19 @@ Date: 2027-01-01. Signed in, and tools listed, against a running app: Codex 0.15
   person was reading sends them back to read again.
 - **Targets are resolved as the app and named as the person.** What they can't open is listed as
   something they can't open.
-- **A person is shown with their address**, and a shared name is said to be: a display name is
-  whatever its owner typed. A role change shows the role as it is, and a smaller one reads as a loss.
+- **A person's sign-in address is on its own line, apart from the name**: a display name is whatever
+  its owner typed, someone else's address included. Addresses, unseen characters and ones that turn
+  text around are taken out of the name, and names that read the same are said to be shared
+  (`person-name.ts`). Cosmo's own confirmations use the same lookup and rows. A role change shows the role as it is, and a smaller one reads as a loss.
+- **A label is made one way** (`label` in `person-name.ts`), which cleans each part before joining them;
+  what shows a name takes only that type. A part with nothing to see leaves the whole unnamed, and
+  what is unnamed can't be approved or confirmed.
+- **A project's key is on its own line too**, apart from names that could hold another's. Those labelled
+  lines are the protection; the checks on names only help, and a full table of lookalikes isn't worth it.
 - **Each thing says where it is**, a note shows how it starts (all of it is hashed), and a delete says
   what goes with it. A test reads the cascades from the schema.
 - **"Done" means something changed.** None changed is a failure; some skipped is "Partly done".
-- **Approve wakes half a second after the page appears or regains focus**, so a click or Enter meant
+- **Approve wakes half a second after the page appears, changes or regains focus**, so a click or Enter meant
   for something else can't land on it.
 - **Any app's call sweeps everyone's old requests**; there is no scheduler to hang it on.
 - **BROWSER mode only.** No ELICIT or NONE, so no setting for it.

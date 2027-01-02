@@ -19,6 +19,7 @@
  * explicit and default-closed: a chip is running ONLY when explicitly marked so;
  * everything else is done.
  */
+import { personRows, type Person } from "@/lib/mcp/person-name";
 
 export type ToolCallStatus = "running" | "done";
 
@@ -144,17 +145,22 @@ export interface ConfirmationViewDto {
   clickable?: boolean;
   toolName?: string;
   args?: Record<string, unknown>;
-  targets?: { id: string; label: string | null }[];
+  targets?: { id: string; label: string | null; person?: Person; key?: string; project?: { name: string; key: string } | "none" | null }[];
   expiresAt?: string;
   emailText?: string;
   newThread?: boolean;
   currentRole?: string | null;
+  /** Something it would change can't be named to this person: it can be cancelled, not confirmed. */
+  unnamed?: boolean;
 }
 
 /** May the buttons show for this view now? */
 export function canAnswer(view: ConfirmationViewDto | undefined, now = Date.now()): boolean {
   return !!view && view.state === "pending" && view.clickable === true && !!view.expiresAt && Date.parse(view.expiresAt) > now;
 }
+
+/** May it be confirmed, and not only cancelled? Not while part of it can't be named. */
+export const canConfirm = (view: ConfirmationViewDto | undefined, now = Date.now()) => canAnswer(view, now) && !view?.unnamed;
 
 /** Arguments shown with a default when the call leaves them out. */
 const SHOWN_DEFAULTS: Record<string, Record<string, { label: string; value: string }>> = {
@@ -228,13 +234,22 @@ export function confirmationDetails(view: ConfirmationViewDto): { details: Propo
   // The email's own text is shown whole below; its raw body would repeat it.
   if (tool === "send_email") done.add("body");
   const targetKeys = new Set((view.targets ?? []).map((t) => t.id));
+  const placed = (view.targets ?? []).some((t) => t.project && t.project !== "none");
   for (const [key, v] of Object.entries(args)) {
     if (done.has(key) || v === undefined || v === null || v === "") continue;
     if (typeof v === "string" && targetKeys.has(v)) continue; // shown by name below
+    if (key === "projectId" && placed) continue; // so is where it is
     const value = tool === "slack_post_message" && key === "text" && typeof v === "string" ? slackNotes(v).shown : showValue(v);
     push(key, value);
   }
-  for (const t of view.targets ?? []) push("Target", t.label ? `${t.label} (${t.id})` : t.id);
+  for (const t of view.targets ?? []) {
+    push("Target", t.label ? `${t.label} (${t.id})` : t.id);
+    if (t.person) for (const r of personRows(t.person)) push(r.label, r.value);
+    if (t.project === "none") push("Project", "not in one");
+    else if (t.project) push("Project", t.project.name);
+    const key = t.key ?? (t.project && t.project !== "none" ? t.project.key : undefined);
+    if (key) push("Project key", key);
+  }
 
   if (tool === "nango_proxy_write") notes.push(`Acts as your organization's ${show(args.provider) || "app"} connection.`);
   if (tool === "slack_post_message" && typeof args.text === "string") {

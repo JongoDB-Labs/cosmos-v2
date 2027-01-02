@@ -56,6 +56,13 @@ describe("proposal chips with buttons", () => {
     expect(screen.getByTestId("proposal-state").textContent).toBe(label);
   });
 
+  it("makes a warning about a person stand out from the rest", () => {
+    const person = { email: "mallory@else.test", sameName: true, mixedAlphabets: false };
+    renderWith(<ToolCallChip tc={tc("w", "remove_team_member", {})} />, { w: { id: "w", state: "pending", clickable: true, toolName: "remove_team_member", args: {}, targets: [{ id: "u", label: "Dana Lee", person }], expiresAt: future } });
+    expect(screen.getByText("Careful: someone else here has the same name")).toHaveClass("text-foreground");
+    expect(screen.getByText("Signs in as: mallory@else.test")).not.toHaveClass("text-foreground");
+  });
+
   it("no buttons past expiry even if the state still says pending", () => {
     renderWith(<ToolCallChip tc={tc("a", "delete_note", { noteId: "n-a" })} />, { a: noteView("a", "Plan A", "pending", past) });
     expect(screen.queryByRole("button", { name: /Confirm/ })).toBeNull();

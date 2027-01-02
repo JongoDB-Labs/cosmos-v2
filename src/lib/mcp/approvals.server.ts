@@ -12,7 +12,8 @@
 import type { McpActionStatus, McpPendingAction, Prisma } from "@prisma/client";
 import { confirmationHash } from "@/lib/ai/confirmation-hash";
 import { resolveTargets } from "@/lib/ai/confirmation";
-import { argumentNames, targetLabels } from "@/lib/ai/confirmation-view";
+import { argumentNames, hasClosed, hasUnnamed, shownTargets, type Target } from "@/lib/ai/confirmation-view";
+import { unnamedReason } from "@/lib/assistant/unnamed-reason";
 import { logAudit } from "@/lib/audit";
 import { grantContext } from "@/lib/auth/oauth/grants.server";
 import { getAuthContext, type SessionUser } from "@/lib/auth/session";
@@ -21,8 +22,9 @@ import { prisma } from "@/lib/db/client";
 import { rateLimit } from "@/lib/rate-limit/bucket";
 import type { AuthContext } from "@/lib/rbac/check";
 import type { McpSession } from "./auth.server";
+import { hasNoVisibleName, label, type Person } from "./person-name";
 import { nothingToDo, readApprovalArgs } from "./approval-args";
-import { factsOf, personNamed, targetPlaces, type Facts } from "./approval-facts.server";
+import { factsOf, personNamed, type Facts } from "./approval-facts.server";
 import { MCP_TOOLS, toolDefinition, type McpTool } from "./catalog";
 import { actorFor, execute, offeredTools, precheck, refuse, type CallResult, type Checked } from "./invoke.server";
 
@@ -191,8 +193,7 @@ export interface ApprovalView {
   tool: string;
   args: Record<string, unknown>;
   targetCount: number;
-  /** `project` says where it is; absent on a person, and on the project itself. */
-  targets: { id: string; label: string | null; project?: string | null }[];
+  targets: Target[];
   /** What an argument's id names, by argument: who it assigns to, where it moves. Null for what they can't open. */
   names: Record<string, string | null>;
   facts: Facts;
@@ -205,6 +206,8 @@ export interface ApprovalView {
   seen: string;
 }
 
+const personOf = ({ email, sameName, mixedAlphabets }: Person): Person => ({ email, sameName, mixedAlphabets });
+
 /**
  * The request in full. WHAT it would touch is resolved as the app, which is
  * what will run; each thing's NAME is read as the person, who may see less or
@@ -215,22 +218,21 @@ async function describe(row: WithGrant, ctx: AuthContext): Promise<Pick<Approval
   const ready = await readyToRun(row);
   const ids = "reason" in ready ? [] : ready.ids;
   const as = { orgId: ctx.orgId, userId: ctx.userId, auth: ctx };
-  const [labels, names, places] = await Promise.all([
-    targetLabels(row.tool, args, as, ids), argumentNames(row.tool, args, as, ids), targetPlaces(row.tool, args, ids, as),
-  ]);
-  const targets: ApprovalView["targets"] = [];
-  for (const t of labels) {
-    if (t.id === args.userId) targets.push({ id: t.id, label: await personNamed(ctx.orgId, t.id) });
-    // The project itself: its own place is its name.
-    else if (t.id === args.projectId) targets.push({ id: t.id, label: t.label && (places.get(t.id) ?? null) });
-    else targets.push({ ...t, project: places.get(t.id) ?? null });
-  }
-  if (typeof args.assigneeId === "string") names.assigneeId = await personNamed(ctx.orgId, args.assigneeId);
+  const [targets, named] = await Promise.all([shownTargets(row.tool, args, as, ids), argumentNames(row.tool, args, as, ids)]);
+  const names: ApprovalView["names"] = { ...named };
+  const assignee = typeof args.assigneeId === "string" ? await personNamed(ctx, args.assigneeId) : undefined;
+  if (assignee !== undefined) names.assigneeId = assignee && assignee.name;
   // Nobody approves what they can't be shown.
-  const unclear = targets.length === 0 || targets.some((t) => t.label === null || t.project === null) || Object.values(names).includes(null);
-  const facts = unclear ? {} : await factsOf(row.tool, args, ctx.orgId);
+  const unclear = targets.length === 0 || hasClosed(targets) || Object.values(names).includes(null);
+  const facts: Facts = unclear ? {} : {
+    ...(await factsOf(row.tool, args, ctx.orgId)),
+    ...(assignee && { assignee: personOf(assignee) }),
+  };
+  // Nor what has no name to tell it by. Not so a person, the new assignee included: their address tells who they are.
+  const unnamed = hasUnnamed(targets) || Object.values(named).some((shown) => shown !== null && hasNoVisibleName(shown));
   const problem = "reason" in ready ? ready.reason
-    : unclear ? "Part of this is gone, or is something you can't open, so it can't be approved here."
+    : unclear ? unnamedReason(row.tool, "approved here")
+    : unnamed ? "Part of this has no visible name, so there's no telling what it is, and it can't be approved here. Give it a name in Cosmos first."
     : await nothingToDo(row.tool, args, as);
   return { args, targets, names, facts, problem, seen: confirmationHash({ args, targets, names, facts, ids }) };
 }
@@ -241,7 +243,7 @@ export async function approvalView(user: Pick<SessionUser, "id">, id: string): P
   const { row, ctx } = found;
   const { args, targets, names, facts, problem, seen } = await describe(row, ctx);
   return {
-    id: row.id, clientName: row.grant.client.name, orgName: row.grant.org.name, orgSlug: row.grant.org.slug,
+    id: row.id, clientName: label`${row.grant.client.name}`, orgName: label`${row.grant.org.name}`, orgSlug: row.grant.org.slug,
     status: await settle(row), tool: row.tool, args, targetCount: row.targetCount, targets, names, facts, problem, result: countsOf(row.outcome),
     expiresAt: row.expiresAt.toISOString(), seen,
   };

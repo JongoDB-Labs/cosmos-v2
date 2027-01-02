@@ -5,6 +5,7 @@
  * them any other way would have a person approve words that aren't what runs.
  */
 import type { z } from "zod";
+import { plainIds } from "@/lib/ai/plain-ids";
 import { boardRef } from "@/lib/ai/executors/boards";
 import { readBulkInput } from "@/lib/ai/executors/bulk";
 import { actionRefSchema, deleteNoteSchema as deleteCeremonyNoteSchema } from "@/lib/ai/executors/ceremonies";
@@ -78,11 +79,6 @@ const READERS: Record<string, Reader> = {
   add_team_member: by(teamMemberSchema.transform((d) => ({ ...d, isLead: d.isLead ?? false }))),
   remove_team_member: by(removeTeamMemberSchema),
 };
-
-/** Ids as the database writes them, so that one in capitals is the same thing everywhere. */
-const plainIds = (args: Args): Args => Object.fromEntries(Object.entries(args).map(([k, v]) =>
-  /(^id|Id)$/.test(k) && typeof v === "string" ? [k, v.toLowerCase()]
-    : k === "ids" && Array.isArray(v) ? [k, [...new Set(v.map((id) => String(id).toLowerCase()))]] : [k, v]));
 
 /** `input` as it will be stored, shown and run, or why it can't be. */
 export async function readApprovalArgs(tool: string, input: Args, ctx: ToolContext): Promise<Read> {

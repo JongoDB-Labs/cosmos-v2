@@ -35,6 +35,19 @@ describe("what the chip shows for a click-eligible preview", () => {
     expect(d.details.some((x) => x.label === "noteId")).toBe(false);
   });
 
+  it("says which project a thing is in, by name and key, instead of by its raw id", () => {
+    const l = lines(view("delete_milestone", { projectId: "p-raw", milestoneId: "m1" }, { targets: [{ id: "m1", label: "Gate", project: { name: "Launch", key: "LAU" } }] }));
+    expect(l).toEqual(expect.arrayContaining(["Target: Gate (m1)", "Project: Launch", "Project key: LAU"]));
+    expect(l.join()).not.toContain("p-raw");
+    const note = lines(view("delete_note", { noteId: "n1" }, { targets: [{ id: "n1", label: "Plan", project: "none" }] }));
+    expect(note).toContain("Project: not in one");
+    // The project itself is the target: its key beside it, and no "project" of its own.
+    const member = lines(view("add_project_member", { projectId: "p1", userId: "u1" }, { targets: [{ id: "p1", label: "Launch", key: "LAU" }, { id: "u1", label: "Kim" }] }));
+    expect(member).toEqual(expect.arrayContaining(["Target: Launch (p1)", "Project key: LAU"]));
+    // With no project to show, the id it was given is still shown.
+    expect(lines(view("delete_milestone", { projectId: "p-raw", milestoneId: "m1" }, { targets: [{ id: "m1", label: null, project: null }] })).join()).toContain("p-raw");
+  });
+
   it("flags Slack mentions and shows hidden link targets", () => {
     const text = "<!channel> see <https://evil.example/x|docs> cc <@U123>";
     expect(slackNotes(text)).toEqual({ notifies: ["everyone in the channel (@channel)", "1 mentioned person"], shown: "<!channel> see docs → https://evil.example/x cc <@U123>" });
