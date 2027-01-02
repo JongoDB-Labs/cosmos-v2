@@ -11,8 +11,10 @@
 // exit status, never the gate's output. In CI the test reporter prints a
 // failing assertion's values into the public log and an annotation.
 import { afterAll, describe, expect, it } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { FORBIDDEN } from "../../../../scripts/client-identity.mjs";
@@ -131,5 +133,102 @@ describe("the PR identity gate", () => {
     ];
     expect(used.length).toBeGreaterThan(0);
     expect(used.filter((e) => !allowed.includes(e))).toEqual([]);
+  });
+});
+
+describe("the PR identity gate on GitLab", () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8" }).trim();
+  let repos = 0;
+  /** A clone with a branch that adds these commits to main. */
+  const clone = (...messages: string[]) => {
+    const origin = join(dir, `gl-origin-${repos}`);
+    const repo = join(dir, `gl-${repos++}`);
+    git(dir, "init", "-q", "-b", "main", origin);
+    git(origin, "commit", "-q", "--allow-empty", "-m", "base");
+    git(dir, "clone", "-q", origin, repo);
+    for (const m of messages) git(repo, "commit", "-q", "--allow-empty", "-m", m);
+    return repo;
+  };
+  const mr = (over: object = {}) => ({ iid: 7, title: "fix: a thing", description: "Nothing to see.", source_branch: "fix/a-thing", ...over });
+
+  /** Run the gate as a merge request job, against a stand-in for GitLab's API. */
+  const onGitlab = async (answer: unknown, env: Record<string, string> = {}, cwd = clone("fix: a thing"), status = 200) => {
+    const asked: { url?: string; token?: unknown }[] = [];
+    const server = createServer((req, res) => {
+      asked.push({ url: req.url, token: req.headers["job-token"] });
+      res.writeHead(status).end(typeof answer === "string" ? answer : JSON.stringify(answer));
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    try {
+      // Not spawnSync: it would stop the server above from answering.
+      const child = spawn("node", [SCRIPT], {
+        cwd,
+        env: {
+          PATH: process.env.PATH,
+          GITLAB_CI: "true",
+          CI_PIPELINE_SOURCE: "merge_request_event",
+          CI_API_V4_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v4`,
+          CI_MERGE_REQUEST_PROJECT_ID: "12",
+          CI_MERGE_REQUEST_IID: "7",
+          CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "main",
+          CI_JOB_TOKEN: "job-token",
+          ...env,
+        } as unknown as NodeJS.ProcessEnv,
+      });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.stderr.on("data", (d) => (out += d));
+      const code = await new Promise<number | null>((done) => child.on("close", done));
+      return { status: code, says: (s: string) => out.includes(s), names: FORBIDDEN.test(out), asked };
+    } finally {
+      server.close();
+    }
+  };
+  const caught = (r: Awaited<ReturnType<typeof onGitlab>>, where: string) => {
+    expect(r.status).toBe(1);
+    expect(r.says(where), "says where").toBe(true);
+    expect(r.names, "the output names the term it caught").toBe(false);
+  };
+
+  it("passes a clean merge request, read with the job's own token", async () => {
+    const r = await onGitlab(mr());
+    expect(r.status).toBe(0);
+    expect(r.says("1 commit message(s)"), "scanned the commit").toBe(true);
+    expect(r.asked).toEqual([{ url: "/api/v4/projects/12/merge_requests/7", token: "job-token" }]);
+  });
+
+  it("allows an empty text", async () => {
+    expect((await onGitlab(mr({ description: null }))).status).toBe(0);
+  });
+
+  it("fails on the title, text and branch name, saying where but never what", async () => {
+    caught(await onGitlab(mr({ title: `fix: ${term}` })), "PR title, line 1");
+    caught(await onGitlab(mr({ description: `Intro.\n\nSee ${term}.` })), "PR body, line 3");
+    caught(await onGitlab(mr({ source_branch: `feat/${term}` })), "branch name, line 1");
+  });
+
+  it("fails on a commit message that isn't the newest", async () => {
+    caught(await onGitlab(mr(), {}, clone(`fix: a thing\n\nMentions ${term}.`, "fix: another")), ", line 3");
+  });
+
+  it("fails when GitLab doesn't answer with a merge request", async () => {
+    for (const r of [await onGitlab({ message: "403 Forbidden" }, {}, undefined, 403), await onGitlab("not JSON MARKER-7f3a"), await onGitlab({})]) {
+      expect([r.status, r.says("no merge request to scan"), r.says("MARKER-7f3a")]).toEqual([1, true, false]);
+    }
+  });
+
+  it("fails when the commits can't be found", async () => {
+    const r = await onGitlab(mr(), { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: "gone" });
+    expect([r.status, r.says("branched off from")]).toEqual([1, true]);
+  });
+
+  it("on a push, scans the new commits, and fails when it isn't told which", async () => {
+    const repo = clone("fix: a thing", `docs: ${term}`, "fix: another");
+    const push = (before: string) => onGitlab({}, { CI_PIPELINE_SOURCE: "push", CI_COMMIT_BEFORE_SHA: before }, repo);
+    caught(await push(git(repo, "rev-parse", "main~3")), ", line 1");
+    expect((await push(git(repo, "rev-parse", "main~1"))).status).toBe(0);
+    expect((await push("0".repeat(40))).status).toBe(1);
+    expect((await push("1".repeat(40))).status).toBe(1);
   });
 });

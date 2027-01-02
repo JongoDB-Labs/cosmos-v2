@@ -6,6 +6,7 @@
 //      that isn't the one running);
 //   2. with OPENAPI_BASE set (a git ref: CI passes the PR base), fail if
 //      openapi/internal-routes.txt GREW. It is a ratchet; see routes.mjs.
+//      With OPENAPI_BASE_REQUIRED=1 (GitLab), a base that can't be read fails.
 // The structural rules (every operation covered, contracts pure, spec lint)
 // are vitest specs: src/lib/openapi/coverage.arch.test.ts and
 // __tests__/spec-lint.test.ts. Breaking changes are oasdiff's job, in CI.
@@ -31,6 +32,10 @@ if (base) {
     const text = execFileSync("git", ["show", `${base}:${INTERNAL_ROUTES_FILE}`], { encoding: "utf8" });
     before = text.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).length;
   } catch {
+    if (process.env.OPENAPI_BASE_REQUIRED === "1") {
+      console.error(`\ncheck:openapi: can't read ${INTERNAL_ROUTES_FILE} on ${base}, so there is nothing to compare with.`);
+      process.exit(1);
+    }
     console.log(`check:openapi: no ${INTERNAL_ROUTES_FILE} on ${base} yet; ratchet starts here.`);
   }
   const now = readInternalRoutes().length;
