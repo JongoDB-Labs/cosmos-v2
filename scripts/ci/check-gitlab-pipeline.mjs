@@ -18,6 +18,9 @@ export const REQUIRED = [
 const LAST = "required-checks";
 const MAY_FAIL = ["e2e-interaction"];
 const MAY_SIGN_IN = [".e2e", "e2e-1", "e2e-2", "e2e-interaction"];
+// On a push to main only these run: everything else already passed on the merge request, or on GitHub.
+const ON_MAIN_TOO = ["secrets", "mr-identity"];
+const MR_ONLY = [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }];
 const CAN_SKIP = ["rules", "when", "only", "except", "allow_failure", "start_in", "trigger", "parallel"];
 const NOT_JOBS = ["workflow", "stages", "default", "variables"];
 const target = (b) => ({ if: `$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "${b}"` });
@@ -77,11 +80,13 @@ export function problems(text) {
     if (!ci[name]) { out.push(`${name} is missing`); continue; }
     for (const [from, job] of chain(name)) {
       for (const key of CAN_SKIP) {
+        if (key === "rules") continue; // compared as a whole below
         if (!(key in job) || (key === "allow_failure" && from === name && MAY_FAIL.includes(name))) continue;
         out.push(`${name} has ${key}${from === name ? "" : ` (from ${from})`}`);
       }
       for (const p of list(job.extends)) if (!ci[p]) out.push(`${name} extends ${p}, which doesn't exist`);
     }
+    if (!isDeepStrictEqual(setting(name, "rules"), ON_MAIN_TOO.includes(name) ? undefined : MR_ONLY)) out.push(`${name} doesn't have the expected rules`);
     if (!list(setting(name, "script")).length) out.push(`${name} has no script`);
     if (name !== LAST && name !== "secrets" && !list(setting(name, "needs")).includes("secrets")) out.push(`${name} doesn't need secrets`);
   }

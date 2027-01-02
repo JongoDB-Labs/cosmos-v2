@@ -9,6 +9,8 @@ const edit = (from, to) => {
   expect(good.split(from).length, `"${from}" is in the file`).toBeGreaterThan(1);
   return good.replace(from, to);
 };
+/** The real file with another rules line for one job. */
+const rules = (job, line) => edit(`\n${job}:\n  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]\n`, `\n${job}:\n${line}`);
 const inJob = (job, line) => edit(`\n${job}:\n`, `\n${job}:\n  ${line}\n`);
 
 describe("the pipeline guard", () => {
@@ -22,8 +24,13 @@ describe("the pipeline guard", () => {
     ["a check off the list", () => edit("\n    - semgrep\n", "\n"), "the list in required-checks"],
     ["a check made optional on the list", () => edit("\n    - semgrep\n", "\n    - { job: semgrep, optional: true }\n"), "the list in required-checks"],
     ["no last job", () => edit("\nrequired-checks:\n", "\nother:\n"), "required-checks is missing"],
-    ["a rule on the last job", () => inJob("required-checks", "rules: [{ if: $X }]"), "required-checks has rules"],
-    ["a rule on a check", () => inJob("check", "rules: [{ when: always }]"), "check has rules"],
+    ["a rule on the last job", () => rules("required-checks", "  rules: [{ if: $X }]\n"), "required-checks doesn't have the expected rules"],
+    ["another rule on a check", () => rules("check", "  rules: [{ when: always }]\n"), "check doesn't have the expected rules"],
+    ["a check that may skip a merge request", () => rules("semgrep", "  rules: [{ if: $X, when: manual }]\n"), "semgrep doesn't have the expected rules"],
+    ["another rule, inherited", () => rules(".e2e", "  rules: [{ if: $X }]\n"), "e2e-1 doesn't have the expected rules"],
+    ["the full checks on main again", () => rules("check", ""), "check doesn't have the expected rules"],
+    ["the secret scan kept off main", () => inJob("secrets", `rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]`), "secrets doesn't have the expected rules"],
+    ["the name check kept off main", () => inJob("mr-identity", `rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]`), "mr-identity doesn't have the expected rules"],
     ["a manual check", () => inJob("semgrep", "when: manual"), "semgrep has when"],
     ["only", () => inJob("build", "only: [main]"), "build has only"],
     ["except", () => inJob("build", "except: [main]"), "build has except"],

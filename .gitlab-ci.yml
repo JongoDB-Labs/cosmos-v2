@@ -1,5 +1,8 @@
-# Checks on every merge request into main, and on every push to main. The GitLab version of
+# Checks on every merge request into main. The GitLab version of
 # .github/workflows/{ci,security,pr-identity}.yml, with the same commands.
+#
+# A push to main runs only `secrets` and `mr-identity`. What lands there passed the full checks first: here, or on
+# GitHub when the sync brought it over. GitHub also runs them again on its own main.
 #
 # scripts/ci/check-gitlab-pipeline.mjs guards this file: a check can't be dropped, skipped or made optional
 # without config-assertions failing. Adding a check: add it here, to `required-checks`, and to that script.
@@ -75,6 +78,7 @@ secrets:
 # --- Checks ---
 
 check:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: [.node, .postgres]
   stage: checks
   needs: [secrets]
@@ -117,6 +121,7 @@ check:
 
 # A breaking change to the public API. The api-breaking label waives it.
 api-breaking:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   stage: checks
   needs: [secrets]
   timeout: 15m
@@ -127,6 +132,7 @@ api-breaking:
     - sh scripts/ci/api-breaking.sh
 
 build:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: .app
   stage: checks
   needs: [secrets]
@@ -141,6 +147,7 @@ build-alt-product:
   variables: { NEXT_PUBLIC_PRODUCT: alt }
 
 .e2e:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: [.app, .postgres]
   stage: checks
   needs: [secrets]
@@ -183,6 +190,7 @@ mr-identity:
     - node scripts/check-pr-identity.mjs
 
 config-assertions:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: [.node, .report]
   stage: checks
   needs: [secrets]
@@ -195,6 +203,7 @@ config-assertions:
 # --- Scans ---
 
 deps-scan:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: .report
   stage: scan
   needs: [secrets]
@@ -209,6 +218,7 @@ deps-scan:
 # The app image, built as in the Phase 1 proof. Only for image-scan: nothing ever runs or releases it, and the
 # registry deletes it after 7 days.
 image-build:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   stage: scan
   # Two jobs share a machine. Next to this one, an e2e shard took twice as long and needed retries.
   needs: [secrets, e2e-1, e2e-2]
@@ -234,6 +244,7 @@ image-build:
   artifacts: { reports: { dotenv: image.env }, expire_in: 90 days, access: developer }
 
 image-scan:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: .report
   stage: scan
   needs: [secrets, image-build]
@@ -244,6 +255,7 @@ image-scan:
     - sh scripts/ci/image-scan.sh "$APP_IMAGE"
 
 semgrep:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: .report
   stage: scan
   needs: [secrets]
@@ -258,6 +270,7 @@ semgrep:
     - sh scripts/ci/semgrep.sh
 
 iac:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   extends: .report
   stage: scan
   needs: [secrets]
@@ -272,6 +285,7 @@ iac:
 # --- Last: GitLab refuses to start a pipeline in which one of these is missing ---
 
 required-checks:
+  rules: [{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]
   stage: done
   image: "$HUB/node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624"
   variables: { GIT_STRATEGY: none }
