@@ -42,7 +42,9 @@ jobs:
     #
     # The ceiling stays at 25 on purpose. The point of the move is headroom, and
     # lowering it again would re-create the coin-flip at a new threshold.
-    timeout-minutes: 25
+    # 40 since 2027-01-01: the unit tests alone took 12 to over 20 minutes that day,
+    # depending on the machine, and three runs were cut off at 25 with no test failing.
+    timeout-minutes: 40
     services:
       # The `Test (DB integration)` step runs a handful of Prisma specs against a
       # real database. pgvector image (the schema has a vector column) — mirrors
