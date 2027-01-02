@@ -4,10 +4,12 @@
  * inputs and authorization are the assistant's own (lib/ai/tools, executors);
  * this says only which are offered, to which scope, and whether they write.
  *
+ * What deletes, changes many things at once, shares something or changes who is
+ * on a project is offered as a REQUEST (`approval`): calling it changes
+ * nothing, and its person approves it in Cosmos (approvals.server.ts).
+ *
  * Left out on purpose:
- *  - anything that deletes, shares, or changes who has access (`confirm`
- *    tools), and removing links: a person must approve those, which MCP can't
- *    ask for yet;
+ *  - closing a ceremony: the facilitator's, in the room;
  *  - `fetch_url` and every connector (Google, Slack, Jira…): Cosmos would be
  *    lending out its network position and other services' tokens;
  *  - finance and CRM: money and people's contact details;
@@ -19,7 +21,7 @@
  */
 import { cosmosTools } from "@/lib/ai/tools";
 import { readingTools } from "@/lib/ai/tools/reading";
-import type { ApiKeyScope } from "@/lib/auth/api-key-scopes";
+import type { ApiKeyScope, ApprovalScope } from "@/lib/auth/api-key-scopes";
 
 /** The definition behind a name: the assistant's own, or one of the few made for here. */
 export const toolDefinition = (name: string) => [...cosmosTools, ...readingTools].find((t) => t.name === name);
@@ -28,8 +30,10 @@ export interface McpTool {
   name: string;
   title: string;
   /** The scope a token needs to be offered it. The executor still checks the person's permissions. */
-  scope: ApiKeyScope;
+  scope: ApiKeyScope | ApprovalScope;
   write: boolean;
+  /** Calling it only asks: nothing happens until the person approves it in Cosmos. */
+  approval?: boolean;
   /** Calling it again with the same arguments changes nothing more. */
   idempotent?: boolean;
   /**
@@ -48,6 +52,7 @@ export interface McpTool {
 
 const read = (name: string, title: string, scope: ApiKeyScope = "read"): McpTool => ({ name, title, scope, write: false });
 const write = (name: string, title: string, scope: ApiKeyScope, idempotent = false): McpTool => ({ name, title, scope, write: true, idempotent });
+const ask = (name: string, title: string, scope: ApprovalScope): McpTool => ({ name, title, scope, write: true, approval: true });
 const orgWide = (tool: McpTool): McpTool => ({ ...tool, orgWide: true });
 
 export const MCP_TOOLS: readonly McpTool[] = [
@@ -167,4 +172,24 @@ export const MCP_TOOLS: readonly McpTool[] = [
 
   read("list_time_entries", "List time entries", "time:read"),
   write("log_time", "Log time", "time:write"),
+
+  ask("delete_work_item", "Ask to delete an item", "destructive:ask"),
+  ask("bulk_update_work_items", "Ask to change many items", "destructive:ask"),
+  ask("unlink_items", "Ask to remove a link", "destructive:ask"),
+  ask("delete_comment", "Ask to delete a comment", "destructive:ask"),
+  ask("delete_objective", "Ask to delete an objective", "destructive:ask"),
+  ask("delete_milestone", "Ask to delete a milestone", "destructive:ask"),
+  ask("delete_board", "Ask to delete a board", "destructive:ask"),
+  ask("delete_saved_view", "Ask to delete a saved filter", "destructive:ask"),
+  ask("delete_meeting", "Ask to delete a meeting", "destructive:ask"),
+  ask("delete_ceremony_note", "Ask to delete a ceremony note", "destructive:ask"),
+  ask("delete_ceremony_action", "Ask to delete a ceremony action", "destructive:ask"),
+  orgWide(ask("delete_note", "Ask to delete a note", "destructive:ask")),
+
+  ask("share_saved_view", "Ask to share a saved filter", "access:ask"),
+  orgWide(ask("share_note", "Ask to share a note", "access:ask")),
+  ask("add_project_member", "Ask to add someone to a project", "access:ask"),
+  ask("remove_project_member", "Ask to remove someone from a project", "access:ask"),
+  ask("add_team_member", "Ask to add someone to a team", "access:ask"),
+  ask("remove_team_member", "Ask to remove someone from a team", "access:ask"),
 ];

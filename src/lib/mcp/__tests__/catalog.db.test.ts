@@ -13,12 +13,12 @@ import { world } from "./harness";
 const def = (name: string) => toolDefinition(name)!;
 
 describe("the catalog", () => {
-  it("names real tools once each, none that needs a person's yes, none of a connector's", () => {
+  it("names real tools once each, none of a connector's, and only asks for what needs a person's yes", () => {
     const connectors = connectorToolNames();
     expect(new Set(MCP_TOOLS.map((t) => t.name)).size).toBe(MCP_TOOLS.length);
     for (const t of MCP_TOOLS) {
       expect(def(t.name), t.name).toBeDefined();
-      expect(isConfirmClass(def(t.name)), t.name).toBe(false);
+      if (isConfirmClass(def(t.name))) expect(t.approval, t.name).toBe(true);
       expect(connectors.has(t.name), t.name).toBe(false);
       expect(GRANTABLE_SCOPES as readonly string[], t.name).toContain(t.scope);
     }

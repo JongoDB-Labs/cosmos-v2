@@ -153,7 +153,7 @@ interface ToolContext extends ExecutorToolContext {
    * Who is driving the tool when it isn't the in-app assistant: an outside app
    * at the MCP endpoint. Recorded on the audit row of everything it changes.
    */
-  agent?: { via: "mcp"; credential: "oauth" | "api_key"; credentialId: string; client: string };
+  agent?: { via: "mcp"; credential: "oauth" | "api_key"; credentialId: string; client: string; approvalId?: string };
   /** Conversation id for the connector-block audit record. */
   conversationId?: string;
   /**

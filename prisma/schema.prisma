@@ -3548,6 +3548,7 @@ model OAuthGrant {
   client OAuthClient              @relation(fields: [clientId], references: [id], onDelete: Cascade)
   codes  OAuthAuthorizationCode[]
   tokens OAuthToken[]
+  pendingActions McpPendingAction[]
 
   @@index([orgId, userId])
   @@index([userId])
@@ -3569,6 +3570,43 @@ model OAuthAuthorizationCode {
 
   @@index([grantId])
   @@map("oauth_codes")
+}
+
+enum McpActionStatus {
+  PENDING
+  /// Approved, and being carried out now.
+  RUNNING
+  DONE
+  /// Approved, but Cosmos refused it when it was tried.
+  FAILED
+  DENIED
+  EXPIRED
+}
+
+/// Something a connected app asked to do that needs its person's yes: a
+/// delete, a bulk change, or a change to who can see or reach something. What
+/// runs is what is stored here, never what the app sends later.
+model McpPendingAction {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grantId     String          @map("grant_id") @db.Uuid
+  tool        String
+  /// The arguments, sealed (lib/crypto/vault.ts): they can quote private text.
+  argsEnc     String          @map("args_enc")
+  /// Hash of the ids it resolved to when asked. Resolving to others later refuses it.
+  targetsHash String          @map("targets_hash")
+  targetCount Int             @map("target_count")
+  status      McpActionStatus @default(PENDING)
+  /// What the app is told once it has run: counts and ids, never a word of any
+  /// record. Who may see its text can change after this is written.
+  outcome     Json?
+  expiresAt   DateTime        @map("expires_at")
+  decidedAt   DateTime?       @map("decided_at")
+  createdAt   DateTime        @default(now()) @map("created_at")
+
+  grant OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId, status])
+  @@map("mcp_pending_actions")
 }
 
 model OAuthToken {

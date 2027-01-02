@@ -1,7 +1,12 @@
 import { prisma } from "@/lib/db/client";
 import type { AuthContext } from "@/lib/rbac/check";
 import { assertProjectRead, type ToolContext } from "./executors/_ctx";
+import { canReadMeeting } from "@/lib/meetings/meeting-reader";
+import { readableBoard } from "./executors/boards";
+import { statusNamed } from "@/lib/workflow/status-named.server";
+import { BULK_TOOL_MAX } from "./tools/bulk";
 import { isBoundEmail } from "./executors/google";
+import { listSavedViews } from "./executors/saved-views";
 import { confirmationState, type ConfirmationState } from "./confirmation";
 
 /**
@@ -26,6 +31,8 @@ export interface ConfirmationView {
   currentRole?: string | null;
 }
 
+/** A bulk change names every item: nobody should approve one they weren't shown. */
+const MAX_LABELS = BULK_TOOL_MAX;
 const clip = (s: string, n = 80) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
 
@@ -39,8 +46,37 @@ async function personLabel(orgId: string, userId: string | null): Promise<string
   return m ? m.user.displayName || m.user.email : null;
 }
 
+/** What the ids among a call's arguments name, beyond its targets: who it assigns to, where it moves or shares. */
+export async function argumentNames(toolName: string, args: Record<string, unknown>, ctx: ToolContext, targetIds: readonly string[]): Promise<Record<string, string | null>> {
+  const { orgId } = ctx;
+  if (toolName !== "bulk_update_work_items" && toolName !== "share_saved_view") return {};
+  const out: Record<string, string | null> = {};
+  const [assigneeId, intervalId, projectId, teamId] = [args.assigneeId, args.intervalId, args.projectId, args.teamId].map(str);
+  const status = str(args.status);
+  if (status) {
+    // A name or a key, which each project reads in its own workflow, as the executor will.
+    const projects = await prisma.workItem.findMany({ where: { orgId, id: { in: [...targetIds] } }, distinct: ["projectId"], select: { projectId: true } });
+    const found = await Promise.all(projects.map(async (p) => ((await projectReadable(ctx, p.projectId, "ITEM_READ")) ? statusNamed(p.projectId, status) : null)));
+    out.status = [...new Set(found.flatMap((s) => (s ? [s.name] : [])))].join(" or ") || null;
+  }
+  if (assigneeId) out.assigneeId = await personLabel(orgId, assigneeId);
+  if (intervalId) {
+    const i = await prisma.interval.findFirst({ where: { id: intervalId, orgId }, select: { name: true, projectId: true } });
+    out.intervalId = i && (await projectReadable(ctx, i.projectId, "SPRINT_READ")) ? i.name : null;
+  }
+  if (projectId) {
+    const p = await prisma.project.findFirst({ where: { id: projectId, orgId }, select: { name: true } });
+    out.projectId = p && (await projectReadable(ctx, projectId, "PROJECT_READ")) ? p.name : null;
+  }
+  if (teamId) {
+    const t = await prisma.team.findFirst({ where: { id: teamId, orgId }, select: { name: true, projectId: true } });
+    out.teamId = t && (await projectReadable(ctx, t.projectId, "PROJECT_READ")) ? t.name : null;
+  }
+  return out;
+}
+
 /** The names of what a click-eligible call acts on, each read with the caller's own access. */
-async function targetLabels(toolName: string, args: Record<string, unknown>, ctx: ToolContext): Promise<{ id: string; label: string | null }[]> {
+export async function targetLabels(toolName: string, args: Record<string, unknown>, ctx: ToolContext, resolved?: readonly string[]): Promise<{ id: string; label: string | null }[]> {
   const out: { id: string; label: string | null }[] = [];
   const add = (id: string | null, label: string | null) => {
     if (id) out.push({ id, label });
@@ -104,6 +140,59 @@ async function targetLabels(toolName: string, args: Record<string, unknown>, ctx
       const n = id ? await prisma.note.findFirst({ where: { id, orgId }, select: { title: true, authorId: true, visibility: true } }) : null;
       // Only a note the caller wrote, or one the whole org sees: never a title they couldn't open.
       add(id, n && (n.authorId === ctx.userId || n.visibility === "ORG") ? n.title || "(untitled note)" : null);
+      break;
+    }
+    // Below: asked for only from the approval page (lib/mcp/approvals.server.ts).
+    case "delete_work_item":
+    case "bulk_update_work_items": {
+      const ids = toolName === "delete_work_item" ? [str(args.itemId)].filter((x) => x !== null) : (resolved ?? []);
+      const rows = await prisma.workItem.findMany({
+        where: { orgId, id: { in: ids.slice(0, MAX_LABELS) } },
+        select: { id: true, ticketNumber: true, title: true, projectId: true, project: { select: { key: true } } },
+      });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      for (const id of ids.slice(0, MAX_LABELS)) {
+        const r = byId.get(id);
+        add(id, r && (await projectReadable(ctx, r.projectId, "ITEM_READ")) ? `${r.project.key}-${r.ticketNumber} ${clip(r.title)}` : null);
+      }
+      break;
+    }
+    case "unlink_items": {
+      const id = str(args.linkId);
+      const l = id ? await prisma.workItemLink.findFirst({ where: { id, orgId }, select: {
+        type: true,
+        sourceItem: { select: { ticketNumber: true, title: true, projectId: true, project: { select: { key: true } } } },
+        targetItem: { select: { ticketNumber: true, title: true, projectId: true, project: { select: { key: true } } } },
+      } }) : null;
+      const name = async (i: { ticketNumber: number; title: string; projectId: string; project: { key: string } }) =>
+        (await projectReadable(ctx, i.projectId, "ITEM_READ")) ? `${i.project.key}-${i.ticketNumber} ${clip(i.title, 50)}` : "an item you can't open";
+      add(id, l ? `${await name(l.sourceItem)} · ${l.type.toLowerCase().replace(/_/g, " ")} · ${await name(l.targetItem)}` : null);
+      break;
+    }
+    case "delete_objective": {
+      const id = str(args.objectiveId);
+      const o = id ? await prisma.objective.findFirst({ where: { id, orgId }, select: { title: true, projectId: true } }) : null;
+      add(id, o && (await projectReadable(ctx, o.projectId, "OKR_READ")) ? o.title : null);
+      break;
+    }
+    case "delete_meeting": {
+      const id = str(args.meetingId);
+      const m = id ? await prisma.syncMeeting.findFirst({ where: { id, orgId }, select: { title: true, projectId: true } }) : null;
+      add(id, m && (await canReadMeeting(ctx.auth, m.projectId)) ? m.title || "(untitled meeting)" : null);
+      break;
+    }
+    case "delete_board": {
+      const id = str(args.boardId);
+      const b = id ? await readableBoard(ctx, str(args.projectId) ?? "", id) : null;
+      add(id, b && !("error" in b) ? b.board.name : null);
+      break;
+    }
+    case "delete_saved_view":
+    case "share_saved_view": {
+      const id = str(args.viewId);
+      const list = id ? await listSavedViews({}, ctx) : null;
+      const views = list && "views" in list ? (list.views as { id: string; name: string }[]) : [];
+      add(id, views.find((v) => v.id === id)?.name ?? null);
       break;
     }
     default:

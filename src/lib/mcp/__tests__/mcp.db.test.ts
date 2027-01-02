@@ -15,6 +15,7 @@ vi.mock("next/cache", async (orig) => ({ ...(await orig<object>()), revalidateTa
 import { DELETE, GET, POST } from "@/app/api/mcp/route";
 import { POST as READONLY } from "@/app/api/mcp/readonly/route";
 import { GET as metadata } from "@/app/.well-known/oauth-protected-resource/[[...path]]/route";
+import { MCP_TOOLS } from "../catalog";
 import { ALL, connect, ORIGIN, post, RESOURCE, world } from "./harness";
 
 let w: Awaited<ReturnType<typeof world>>;
@@ -114,10 +115,13 @@ describe("what is offered", () => {
     for (const n of ["create_milestone", "update_project", "create_project"]) expect(items).not.toContain(n);
   });
 
-  it("never includes deleting, sharing, access changes, fetching links, money or connectors", async () => {
+  it("only asks for deleting, sharing and access changes, and has no fetching links, money or connectors", async () => {
     const names = await (await as(owner.id)).names();
-    expect(names.filter((n) => /^(delete|remove|share|unlink|bulk|fetch|log_rev|log_exp|slack|send|jira|github|query_crm)|member$|finance/.test(n))).toEqual([]);
+    const asks = new Set(MCP_TOOLS.filter((t) => t.approval).map((t) => t.name));
+    expect(names.filter((n) => !asks.has(n) && /^(delete|remove|share|unlink|bulk)|_member$/.test(n))).toEqual([]);
+    expect(names.filter((n) => /^(fetch|log_rev|log_exp|slack|send|jira|github|query_crm|draft)|finance/.test(n))).toEqual([]);
   });
+
 
   it("tells the app which tools only add, and which replace something", async () => {
     const c = await connect(POST, (await w.token(owner.id)).token);

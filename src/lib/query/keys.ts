@@ -20,7 +20,8 @@ export function useOrgSlug(): string | null {
     seg === "admin" ||
     seg === "internal" ||
     seg === "login" ||
-    seg === "oauth"
+    seg === "oauth" ||
+    seg === "approve"
   ) {
     return null;
   }

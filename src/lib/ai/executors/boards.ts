@@ -95,7 +95,7 @@ export async function listBoards(input: Record<string, unknown>, ctx: ToolContex
 
 // ── shared ──────────────────────────────────────────────────────────────────
 
-const boardRef = z.object({ projectId: z.string().uuid(), boardId: z.string().uuid() });
+export const boardRef = z.object({ projectId: z.string().uuid(), boardId: z.string().uuid() });
 
 /**
  * Where the board opens in the app, and its project's key (the chat's artifact

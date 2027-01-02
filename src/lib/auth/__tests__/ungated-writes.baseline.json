@@ -22,6 +22,7 @@
   "PATCH v1/orgs/[orgId]/calendar-feeds/[feedId]",
   "PATCH v1/orgs/[orgId]/chat/channels/[channelId]",
   "PATCH v1/orgs/[orgId]/feedback/[feedbackId]/comments/[commentId]",
+  "POST approvals/[actionId]",
   "POST auth/account-request",
   "POST auth/google/connect",
   "POST auth/logout",

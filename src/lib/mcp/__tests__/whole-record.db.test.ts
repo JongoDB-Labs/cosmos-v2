@@ -208,6 +208,9 @@ it("finds a marking however a document's pieces divide it, and lets a web addres
   };
   const marked = [await made(["S//", "NF"]), await made(["CONTROLLED", "UNCLASSIFIED", "INFORMATION"]), await made(["LAW ENFORCEMENT ", "SENSITIVE"]), await made(["x"], { cell: "a\nCUI" }),
     await made(["controlled unclassified", "", " ", "information"]),
+    // However far apart the pieces' words are.
+    await made([`controlled${" ".repeat(900)}`, `${"\n ".repeat(900)}unclassified${"\t".repeat(900)}information`]), await made([`S//${" ".repeat(500)}`, `${"\u00a0".repeat(500)}NF`]),
+    await made([`law${"\\n".repeat(400)}enforcement${" ".repeat(400)}`, `${" ".repeat(400)}sensitive`]),
     // More empty pieces than it looks past: not judged, so taken as marked.
     await made(["controlled unclassified", ...Array.from({ length: 12 }, () => ""), "information"]), await made(["as in\\nNOFORN"])];
   const plain = [await made(["see https://fedramp.gov and //les.example.com"]), await made(["the law", "of the land"]), await made(["https://", "example.com"]), await made(["controlled", "unclassified", "matters"]), await made(["the law"])];
@@ -232,6 +235,24 @@ it("reads past many megabytes of ordinary text in a moment, and still finds the 
   await prisma.documentBlock.updateMany({ where: { documentId: d.id, ordinal: 39_999 }, data: { text: "S//NF" } });
   expect(await markedDocuments(w.org.id, [d.id])).toEqual([d.id]);
 }, 60_000);
+
+it("isn't held up by a file made of near misses", async () => {
+  const d = await prisma.document.create({ data: { orgId: w.org.id, projectId: home, title: "crafted", storageKey: randomUUID(), filename: "c.docx", contentType: "text/markdown", size: 1, uploadedById: who } });
+  await prisma.$executeRaw`
+    INSERT INTO document_blocks (org_id, document_id, kind, text, ordinal, anchor)
+    SELECT ${w.org.id}::uuid, ${d.id}::uuid, 'PARAGRAPH', 'https://fedramp.gov and the law', g, 'n' || g FROM generate_series(1, 100000) g`;
+  // The longest the event loop was held: everyone else's requests wait that long.
+  let held = 0, last = performance.now();
+  const beat = setInterval(() => { const now = performance.now(); held = Math.max(held, now - last); last = now; }, 5);
+  const started = performance.now();
+  const marked = await markedDocuments(w.org.id, [d.id]);
+  clearInterval(beat);
+  const ms = Math.round(performance.now() - started);
+  console.info(`100,000 near misses: ${ms} ms, ${marked.length ? "ran out of time" : "judged plain"}, longest hold ${Math.round(held)} ms`);
+  // Five seconds for each stage at the very most; and no one else kept waiting for long.
+  expect(ms).toBeLessThan(12_000);
+  expect(held).toBeLessThan(1_000);
+}, 90_000);
 
 it("shows nothing of a document it ran out of time to judge", async () => {
   const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);

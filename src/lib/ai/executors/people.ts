@@ -192,7 +192,7 @@ export async function getPerson(input: Record<string, unknown>, ctx: ToolContext
 
 // ── add_project_member / remove_project_member ──────────────────────────────
 
-const setMemberSchema = z.object({
+export const setMemberSchema = z.object({
   projectId: z.string().uuid(),
   userId: z.string().uuid(),
   role: z.nativeEnum(ProjectRole).optional(),
@@ -223,7 +223,7 @@ export async function addProjectMember(input: Record<string, unknown>, ctx: Tool
   }
 }
 
-const removeMemberSchema = z.object({ projectId: z.string().uuid(), userId: z.string().uuid() });
+export const removeMemberSchema = z.object({ projectId: z.string().uuid(), userId: z.string().uuid() });
 
 export async function removeProjectMemberTool(input: Record<string, unknown>, ctx: ToolContext) {
   const parsed = removeMemberSchema.safeParse(input);
@@ -250,7 +250,7 @@ export async function removeProjectMemberTool(input: Record<string, unknown>, ct
 
 // ── add_team_member / remove_team_member ────────────────────────────────────
 
-const teamMemberSchema = z.object({
+export const teamMemberSchema = z.object({
   projectId: z.string().uuid(),
   teamId: z.string().uuid(),
   userId: z.string().uuid(),
@@ -290,7 +290,7 @@ export async function addTeamMemberTool(input: Record<string, unknown>, ctx: Too
   }
 }
 
-const removeTeamMemberSchema = teamMemberSchema.omit({ isLead: true });
+export const removeTeamMemberSchema = teamMemberSchema.omit({ isLead: true });
 
 export async function removeTeamMemberTool(input: Record<string, unknown>, ctx: ToolContext) {
   const parsed = removeTeamMemberSchema.safeParse(input);

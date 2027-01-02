@@ -15,7 +15,7 @@
  */
 import { EXPOSABLE_FIELDS } from "@/lib/ai/egress/projection";
 import { isMarkingLevel, type ClassificationLevel } from "@/lib/classification/levels";
-import { detectMarkings, MARKING_GUARD_SQL } from "@/lib/classification/markings";
+import { detectMarkings, GAP_SQL, MARKING_GUARD_SQL } from "@/lib/classification/markings";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 
@@ -94,42 +94,48 @@ async function kindsOf(ids: string[]): Promise<Set<string>> {
 /** What is judged in full: the test holds every tool's records to being here, or to having nothing left behind. */
 export const JUDGED_WHOLE = new Set([...Object.keys(RECORDS), "document"]);
 
-/** Long enough for hundreds of megabytes, short enough not to hold a caller. */
+/** Long enough for hundreds of megabytes, short enough not to hold a caller. Each of the two stages has it. */
 const SCAN_MS = 5_000;
 /** Text that stops partway through a marking. */
-const CUT = /(?:CONTROLLED(?:\s+UNCLASSIFIED)?|LAW(?:\s+ENFORCEMENT)?|\/\/)\s*$/i;
+const CUT = /(?:CONTROLLED(?: UNCLASSIFIED)?|LAW(?: ENFORCEMENT)?|\/\/) ?$/i;
+/** White space, however much and however written, as one space: what is compared is words, not their distance. */
+const closeUp = (text: string) => text.replace(/\\(?:[bfnrt]|u[0-9a-fA-F]{4})/g, " ").replace(/\s+/g, " ");
 
-/** Whether any of these blocks of a document is marked, alone or with the text that follows it. */
-async function markedBlocks(documentId: string, ids: string[]): Promise<boolean> {
+/** Whether any of these blocks of a document is marked, alone or with the text that follows it. Past `deadline`, yes. */
+async function markedBlocks(documentId: string, ids: string[], deadline: number): Promise<boolean> {
+  const late = () => Date.now() > deadline;
   const cut: { ordinal: number; end: string }[] = [];
-  for (let at = 0; at < ids.length; at += 200) {
-    const blocks = await prisma.documentBlock.findMany({ where: { documentId, id: { in: ids.slice(at, at + 200) } }, select: { ordinal: true, text: true, html: true, data: true } });
+  for (let at = 0; at < ids.length; at += 1_000) {
+    if (late()) return true;
+    const blocks = await prisma.documentBlock.findMany({ where: { documentId, id: { in: ids.slice(at, at + 1_000) } }, select: { ordinal: true, text: true, html: true, data: true } });
     for (const b of blocks) {
       if (detectMarkings(b.text) || detectMarkings(b.html ?? "") || detectMarkings(b.data ?? "")) return true;
-      const end = b.text.slice(-200).replace(/\\(?:[bfnrt]|u[0-9a-fA-F]{4})/g, " ");
+      const end = closeUp(b.text).slice(-200);
       if (CUT.test(end)) cut.push({ ordinal: b.ordinal, end });
     }
   }
-  if (cut.length === 0) return false;
   // No marking is longer than three words, so two more pieces with words in them settle it.
-  const wanted = [...new Set(cut.flatMap((c) => Array.from({ length: LOOK_ON }, (_, i) => c.ordinal + 1 + i)))];
-  const next = new Map<number, string>();
-  for (let at = 0; at < wanted.length; at += 2_000) {
+  for (let at = 0; at < cut.length; at += 500) {
+    if (late()) return true;
+    const some = cut.slice(at, at + 500);
+    const wanted = [...new Set(some.flatMap((c) => Array.from({ length: LOOK_ON }, (_, i) => c.ordinal + 1 + i)))];
     const rows = await prisma.$queryRaw<{ ordinal: number; start: string }[]>`
-      SELECT ordinal, left(text, 200) AS start FROM document_blocks WHERE document_id = ${documentId}::uuid AND ordinal = ANY(${wanted.slice(at, at + 2_000)}::int[])`;
-    for (const r of rows) next.set(r.ordinal, r.start);
-  }
-  return cut.some(({ ordinal, end }) => {
-    const pieces: string[] = [];
-    let blank = 0;
-    for (let i = 1; i <= LOOK_ON; i++) {
-      const piece = next.get(ordinal + i);
-      if (piece?.trim()) pieces.push(piece);
-      else if (piece !== undefined) blank++;
+      SELECT ordinal, left(regexp_replace(text, ${`${GAP_SQL}+`}, ' ', 'g'), 200) AS start
+      FROM document_blocks WHERE document_id = ${documentId}::uuid AND ordinal = ANY(${wanted}::int[])`;
+    const next = new Map(rows.map((r) => [r.ordinal, r.start]));
+    for (const { ordinal, end } of some) {
+      const pieces: string[] = [];
+      let blank = 0;
+      for (let i = 1; i <= LOOK_ON; i++) {
+        const piece = next.get(ordinal + i);
+        if (piece?.trim()) pieces.push(piece);
+        else if (piece !== undefined) blank++;
+      }
+      // Nothing but empty pieces for as far as this looks: not judged, so not shown.
+      if (detectMarkings([end, ...pieces].join(" ")) || (pieces.length < 2 && pieces.length + blank === LOOK_ON)) return true;
     }
-    // Nothing but empty pieces for as far as this looks: not judged, so not shown.
-    return detectMarkings([end, ...pieces].join(" ")) || (pieces.length < 2 && pieces.length + blank === LOOK_ON);
-  });
+  }
+  return false;
 }
 const LOOK_ON = 8;
 
@@ -151,8 +157,12 @@ export async function markedDocuments(orgId: string, ids: string[]): Promise<str
       ORDER BY document_id, ordinal`,
   ]);
   const byDocument = new Map<string, string[]>();
-  for (const h of hits) byDocument.set(h.documentId, [...(byDocument.get(h.documentId) ?? []), h.id]);
-  for (const [documentId, blocks] of byDocument) if (await markedBlocks(documentId, blocks)) marked.add(documentId);
+  for (const h of hits) {
+    const blocks = byDocument.get(h.documentId);
+    if (blocks) blocks.push(h.id); else byDocument.set(h.documentId, [h.id]);
+  }
+  const deadline = Date.now() + SCAN_MS;
+  for (const [documentId, blocks] of byDocument) if (await markedBlocks(documentId, blocks, deadline)) marked.add(documentId);
   return [...marked];
 }
 

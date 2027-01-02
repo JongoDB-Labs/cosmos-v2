@@ -249,6 +249,19 @@ export async function verifyAccessToken(
   };
 }
 
+/**
+ * A grant as it stands now, without a token: for what its person approves in
+ * their browser. They are checked there as anyone signed in is; this says what
+ * the app may still do.
+ */
+export async function grantContext(grantId: string): Promise<{ refusal: GrantRefusal } | ({ refusal: null } & VerifiedGrant)> {
+  const grant = await prisma.oAuthGrant.findUnique({ where: { id: grantId }, include: { client: true } });
+  if (!grant) return { refusal: "revoked" };
+  const s = await standing(grant);
+  if (s.refusal) return { refusal: s.refusal };
+  return { refusal: null, ctx: s.ctx, access: s.access, grant: { id: grant.id, clientId: grant.client.clientId, clientName: grant.client.name } };
+}
+
 // ─── Ending ──────────────────────────────────────────────────────────────────
 
 /** End a connection: its tokens are deleted, and the row stays to show it was there. */

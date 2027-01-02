@@ -12,7 +12,7 @@ import { assertProjectManage, assertProjectRead, loadAuthContext, type ToolConte
 import type { AuthContext } from "@/lib/rbac/check";
 import { cqlOrg, diagnosticsForModel } from "./cql";
 import { BULK_TOOL_MAX } from "../tools/bulk";
-import { escapeLike } from "@/lib/query/like";
+import { statusNamed } from "@/lib/workflow/status-named.server";
 
 /**
  * bulk_update_work_items — one change (status, assignee, sprint, labels,
@@ -93,7 +93,7 @@ type Parsed = z.infer<typeof schema>;
 type Refusal = { error: string; diagnostics?: unknown };
 
 /** The input as the executor reads it: "me" is the caller, "none" clears. */
-function parseInput(input: Record<string, unknown>, ctx: ToolContext): { d: Parsed } | Refusal {
+export function readBulkInput(input: Record<string, unknown>, ctx: ToolContext): { d: Parsed } | Refusal {
   const raw = { ...input };
   if (typeof raw.assigneeId === "string" && SELF.has(raw.assigneeId.trim().toLowerCase())) raw.assigneeId = ctx.userId;
   // "none" (or an empty string) clears: unassign, or take out of the sprint.
@@ -153,7 +153,7 @@ async function selectRows(d: Parsed, ctx: ToolContext, auth: AuthContext): Promi
  * comes back as that refusal, so the model gets the same answer either way.
  */
 export async function bulkTargetIds(input: Record<string, unknown>, ctx: ToolContext): Promise<{ ids: string[] } | { refusal: Refusal }> {
-  const p = parseInput(input, ctx);
+  const p = readBulkInput(input, ctx);
   if ("error" in p) return { refusal: p };
   const auth = await loadAuthContext(ctx);
   if (!auth) return { refusal: { error: "Insufficient permissions" } };
@@ -172,7 +172,7 @@ export async function bulkUpdateWorkItems(input: Record<string, unknown>, ctx: T
   // No org-wide pre-check: the gate is per PROJECT (below), and an org-wide bit
   // in front of it would refuse a project's manager before the manager branch
   // of `assertProjectManage` is reached, which the bulk route admits.
-  const p = parseInput(input, ctx);
+  const p = readBulkInput(input, ctx);
   if ("error" in p) return p;
   const d = p.d;
   const auth = await loadAuthContext(ctx);
@@ -227,14 +227,7 @@ export async function bulkUpdateWorkItems(input: Record<string, unknown>, ctx: T
     // projects only moves the items where they do.
     let columnKey: string | undefined;
     if (d.status !== undefined) {
-      const status = await prisma.workflowStatus.findFirst({
-        where: {
-          projectId,
-          archivedAt: null,
-          OR: [{ key: d.status }, { name: { equals: escapeLike(d.status), mode: "insensitive" } }],
-        },
-        select: { key: true },
-      });
+      const status = await statusNamed(projectId, d.status);
       if (!status) {
         skipAll(`This project has no status "${d.status}"`);
         continue;

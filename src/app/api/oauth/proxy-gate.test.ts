@@ -28,6 +28,13 @@ describe("what an app reaches with no session", () => {
   });
 });
 
+it("keeps the approval page and its answer behind the person's own session and site", async () => {
+  expect((await call("GET", "/approve/abc")).headers.get("location")).toContain(`/login?next=${encodeURIComponent("/approve/abc")}`);
+  expect((await call("POST", "/api/approvals/abc", { origin: "https://cosmos.test" })).status).toBe(401);
+  expect((await call("POST", "/api/approvals/abc", { origin: "https://elsewhere.test", cookie: "session=x" })).status).toBe(403);
+  expect((await call("POST", "/api/approvals/abc", { cookie: "session=x" })).status).toBe(403);
+});
+
 it("refuses another site answering the consent page for a signed-in person", async () => {
   const res = await call("POST", "/api/oauth/requests/abc", { origin: "https://elsewhere.test", cookie: "session=x" });
   expect(res.status).toBe(403);

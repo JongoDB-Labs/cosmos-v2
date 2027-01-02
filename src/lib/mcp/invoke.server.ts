@@ -29,7 +29,7 @@ export interface CallResult {
   value: unknown;
   isError: boolean;
 }
-const refuse = (error: string): CallResult => ({ value: { error }, isError: true });
+export const refuse = (error: string): CallResult => ({ value: { error }, isError: true });
 
 /**
  * The tools this session is offered: its scopes, the address it used, and the
@@ -39,64 +39,93 @@ const refuse = (error: string): CallResult => ({ value: { error }, isError: true
  * what changes work items, as it does for every key.
  */
 export function offeredTools(session: McpSession, policy: AgentPolicy, readonlyEndpoint: boolean): McpTool[] {
-  const granted = session.ctx.scopes ?? [];
+  const granted: readonly string[] = session.ctx.scopes ?? [];
   const reads = effectiveScopes(granted).has("read");
   return MCP_TOOLS.filter((t) =>
     (granted.includes(t.scope) || (t.scope === "read" && reads))
     && !(t.orgWide && (session.ctx.projectScope || policy.allowedProjectIds))
     && !(readonlyEndpoint && t.write)
+    // A key has nobody to ask, whatever scopes its row says.
+    && !(t.approval && session.credential.kind !== "oauth")
     && checkAgentPolicy(policy, t.name, {}).action !== "deny");
 }
 
-export async function callTool(
-  session: McpSession, tool: McpTool, input: Record<string, unknown>,
-): Promise<CallResult> {
-  const { ctx, access, credential } = session;
-  const conversationId = `mcp:${credential.id}`;
-  const tenantClass = access.tenantClass === "GOV" ? ("gov" as const) : ("commercial" as const);
+export async function callTool(session: McpSession, tool: McpTool, input: Record<string, unknown>): Promise<CallResult> {
+  const checked = await precheck(session, tool, input);
+  return "refused" in checked ? checked.refused : execute(session, tool, checked);
+}
+
+const conversationOf = (session: McpSession) => `mcp:${session.credential.id}`;
+const tenantOf = (session: McpSession) => (session.access.tenantClass === "GOV" ? ("gov" as const) : ("commercial" as const));
+
+export interface Checked {
+  args: Record<string, unknown>;
+  policy: AgentPolicy;
+}
+
+/**
+ * Everything that can stop a call before it does anything. Asked when an app
+ * calls and, for what waits for an approval, again when the person approves.
+ */
+export async function precheck(
+  session: McpSession, tool: McpTool, input: Record<string, unknown>, opts: { rated?: boolean } = {},
+): Promise<{ refused: CallResult } | Checked> {
+  const { ctx, credential } = session;
+  const no = (error: string) => ({ refused: refuse(error) });
   const log = (decidedBy: "agentpolicy" | "classification") => logEgressDecision({
-    conversationId, turn: 0, valueKind: "tool_args", toolName: tool.name, exposed: false, withheldCount: 1,
-    contentHash: sha256Hex(JSON.stringify(input)), decidedBy, tenantClass, mode: "enforced",
+    conversationId: conversationOf(session), turn: 0, valueKind: "tool_args", toolName: tool.name, exposed: false, withheldCount: 1,
+    contentHash: sha256Hex(JSON.stringify(input)), decidedBy, tenantClass: tenantOf(session), mode: "enforced",
   });
 
-  const kind = tool.write ? "write" : "read";
-  const rate = rateLimit(`mcp:${credential.id}|${kind}`, { capacity: PER_MINUTE[kind], refillPerSecond: PER_MINUTE[kind] / 60 });
-  if (!rate.allowed) return refuse(`Too many requests. Wait ${rate.retryAfter} seconds, then try again.`);
+  if (opts.rated !== false) {
+    const kind = tool.write ? "write" : "read";
+    const rate = rateLimit(`mcp:${credential.id}|${kind}`, { capacity: PER_MINUTE[kind], refillPerSecond: PER_MINUTE[kind] / 60 });
+    if (!rate.allowed) return no(`Too many requests. Wait ${rate.retryAfter} seconds, then try again.`);
+  }
 
   // The proxy's migration freeze reads the org from the URL; this URL has none.
   if (tool.write && (await prisma.frozenOrg.findUnique({ where: { orgId: ctx.orgId }, select: { id: true } }))) {
-    return refuse("This organization is being migrated and can't be changed right now. Try again shortly.");
+    return no("This organization is being migrated and can't be changed right now. Try again shortly.");
   }
 
   const policy = await getAgentPolicy(ctx.orgId);
   const decision = checkAgentPolicy(policy, tool.name, input);
   if (decision.action === "deny") {
     log("agentpolicy");
-    return refuse(`Your organization's agent policy doesn't allow this: ${decision.reason}`);
+    return no(`Your organization's agent policy doesn't allow this: ${decision.reason}`);
   }
   // Marked text shouldn't have been in an outside model at all; don't file it too.
   if (tool.write && detectMarkings(input)) {
     log("classification");
-    return refuse("This text carries a classification marking, so it can't be saved through a connected app. Nothing was changed.");
+    return no("This text carries a classification marking, so it can't be saved through a connected app. Nothing was changed.");
   }
-
   if (tool.orgWide && (ctx.projectScope || policy.allowedProjectIds)) {
-    return refuse("This belongs to no project, and access here is limited to some projects.");
+    return no("This belongs to no project, and access here is limited to some projects.");
   }
   const args = withinPolicy(tool, { ...(decision.clampedArgs ?? input) }, policy);
   if (!args) {
     log("agentpolicy");
-    return refuse("Your organization's agent policy doesn't allow searching these.");
+    return no("Your organization's agent policy doesn't allow searching these.");
   }
   // Refused by the schema already; not left to it alone.
   for (const k of tool.without ?? []) delete args[k];
+  return { args, policy };
+}
 
+/** Run a checked call, and cut what comes back to what may leave. */
+export async function execute(session: McpSession, tool: McpTool, { args, policy }: Checked, approvalId?: string): Promise<CallResult> {
+  const { ctx, access, credential } = session;
+  const conversationId = conversationOf(session);
+  const tenantClass = tenantOf(session);
   const output = await executeTool(tool.name, args, {
     orgId: ctx.orgId, userId: ctx.userId,
     auth: actorFor(session, policy, tool),
     insideCosmosOnly: true,
     tenantClass, conversationId, offered: new Set([tool.name]),
-    agent: { via: "mcp", credential: credential.kind, credentialId: credential.id, client: credential.client },
+    agent: {
+      via: "mcp", credential: credential.kind, credentialId: credential.id, client: credential.client,
+      ...(approvalId && { approvalId }),
+    },
   });
 
   const withheld = withheldRecords(output);
@@ -105,9 +134,8 @@ export async function callTool(
   });
   const full = gate.decision.exposed && access.mcpContentMode === "FULL";
   logEgressDecision(full ? { ...gate.decision, withheldCount: withheld } : { ...gate.decision, exposed: false, withheldCount: Math.max(1, withheld) });
-  const value = full ? output : projectResult(output, entityTypeForTool(tool.name), tool.name);
   return {
-    value,
+    value: full ? output : projectResult(output, entityTypeForTool(tool.name), tool.name),
     isError: !!output && typeof output === "object" && "error" in output,
   };
 }

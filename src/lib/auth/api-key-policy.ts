@@ -13,8 +13,10 @@
  */
 import type { OrgRole } from "@prisma/client";
 import { Permission, hasPermission } from "@/lib/rbac/permissions";
-import { API_KEY_SCOPES, scopeMask, type ApiKeyScope } from "./api-key-scopes";
+import { API_KEY_SCOPES, APPROVAL_SCOPES, scopeMask, type ApiKeyScope, type ApprovalScope } from "./api-key-scopes";
 import { missingSee } from "./scope-pairs";
+
+const isApprovalScope = (s: string): s is ApprovalScope => (APPROVAL_SCOPES as readonly string[]).includes(s);
 
 export const API_KEY_LIMITS = {
   /** Unexpired keys one person may hold in one org. */
@@ -250,7 +252,10 @@ export const SCOPE_PURPOSE: Record<ApiKeyScope, string> = {
  * A scope that would give them nothing it is named for is refused, so a key
  * never claims to do what its owner can't.
  */
-export function scopeGrantable(permissions: bigint, scope: ApiKeyScope): boolean {
+export function scopeGrantable(permissions: bigint, scope: ApiKeyScope | ApprovalScope): boolean {
+  // Each request is judged when it is approved; some (your own note, your own
+  // comment) any member may make.
+  if (isApprovalScope(scope)) return true;
   if (scope === "members:read") return EVERY_SESSION_SEES_MEMBER_EMAILS;
   // Useless without its other half (scope-pairs.ts), so not offered where that isn't.
   const half = missingSee([scope]);
@@ -266,8 +271,8 @@ export function scopeGrantable(permissions: bigint, scope: ApiKeyScope): boolean
 }
 
 /** Null when the person may put `scope` on a key; otherwise a short reason, from their side. */
-export function scopeRefusal(permissions: bigint, scope: ApiKeyScope): string | null {
-  return scopeGrantable(permissions, scope) ? null : `Your role can't ${SCOPE_PURPOSE[scope]}.`;
+export function scopeRefusal(permissions: bigint, scope: ApiKeyScope | ApprovalScope): string | null {
+  return isApprovalScope(scope) || scopeGrantable(permissions, scope) ? null : `Your role can't ${SCOPE_PURPOSE[scope]}.`;
 }
 
 /** Every scope's verdict, in display order, for the create form. */

@@ -72,7 +72,7 @@ const updateWorkItemSchema = z.object({
   tags: z.array(z.string()).optional(),
 });
 
-const deleteWorkItemSchema = z.object({
+export const deleteWorkItemSchema = z.object({
   itemId: z.string().uuid(),
 });
 
@@ -1066,7 +1066,7 @@ export async function linkItems(input: Record<string, unknown>, ctx: ToolContext
   return { created: true, id: link.id, link };
 }
 
-const unlinkItemsSchema = z.object({
+export const unlinkItemsSchema = z.object({
   projectId: z.string().uuid(),
   linkId: z.string().uuid(),
 });

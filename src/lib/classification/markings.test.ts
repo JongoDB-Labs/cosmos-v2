@@ -29,13 +29,13 @@ describe("detectMarkings", () => {
 
   it.each([
     "https://fedramp.gov/x", "see http://www.federalregister.gov", "HTTPS://LES.example.com", "http://nfs-server/share", "//fedramp.gov/logo.png",
-    'src="//les.example.com/a.js"', "(//nf-cdn.example.org)", "ftp://federal:8080/", "wss://fed-stream/x", "url:https://federal/x",
+    'src="//les.example.com/a.js"', "(//nf-cdn.example.org)", "ftp://federal:8080/", "wss://fed-stream/x", "s3://fed-data/x.csv", "ssh://les@host/x", "git+ssh://nf-host/r.git", "postgres://fed:pw@db/x", "postgresql://nf/x", "mongodb+srv://fed/x", "file:///fed/x", "rediss://les:6379", "url:https://federal/x",
   ])("reads %j as a web address", (text) => {
     expect(detectMarkings(text)).toBe(false);
     expect(detectMarkings({ text: `a\n${text}` })).toBe(false);
   });
 
-  it.each(["SECRET//NF", "S//NF.See below", "U//FED ONLY", "//LES", "// NF", "SECRET//SP-EXPT", "C//PROPIN", "(U//FEDCON)", "//NF see https://a.gov", "Classification://FED ONLY", "Handling: //NF", "Reviews://LES", "https://a.gov S//NF"])(
+  it.each(["SECRET//NF", "S//NF.See below", "U//FED ONLY", "//LES", "// NF", "SECRET//SP-EXPT", "C//PROPIN", "(U//FEDCON)", "//NF see https://a.gov", "Classification://FED ONLY", "Handling: //NF", "Reviews://LES", "Level://NF", "legit://FED ONLY", "ps3://NF", "https://a.gov S//NF"])(
     "still reads %j as a marking", (text) => {
       expect(detectMarkings(text)).toBe(true);
       expect(detectMarkings({ text: `a\n${text}` })).toBe(true);

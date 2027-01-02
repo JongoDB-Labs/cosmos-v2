@@ -10,7 +10,7 @@ import { DEFAULT_COLUMNS } from "@/lib/boards/default-columns";
 
 export const ORIGIN = "https://cosmos.test";
 export const RESOURCE = `${ORIGIN}/api/mcp`;
-export const ALL = ["mcp", "read", "items:write", "projects:create", "planning:write", "time:read", "time:write", "members:read", "notes:read", "notes:write", "program:read", "program:write"];
+export const ALL = ["mcp", "read", "items:write", "projects:create", "planning:write", "time:read", "time:write", "members:read", "notes:read", "notes:write", "program:read", "program:write", "destructive:ask", "access:ask"];
 
 export async function world() {
   const stamp = Math.random().toString(36).slice(2, 8);

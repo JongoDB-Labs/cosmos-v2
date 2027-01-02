@@ -180,7 +180,7 @@ export async function updateMilestone(input: Record<string, unknown>, ctx: ToolC
 }
 
 // ── delete_milestone ─────────────────────────────────────────────────────────
-const deleteSchema = z.object({
+export const deleteSchema = z.object({
   projectId: z.string().uuid(),
   milestoneId: z.string().uuid(),
 });
